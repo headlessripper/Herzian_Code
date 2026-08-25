@@ -1,0 +1,27 @@
+# Large model binaries — tracked out of band, never in git
+Alpha.gguf
+*.gguf
+all-MiniLM-L12-v2/
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.venv/
+venv/
+
+# Local databases / logs (runtime state, not source)
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*.db
+*.log
+
+# Backups / scratch
+*.bak
+*.bak_*
+Alpha.py.bak_*
+
+# Secrets
+.env

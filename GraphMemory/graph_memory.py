@@ -1,0 +1,308 @@
+"""
+GraphMemory: an associative, self-strengthening knowledge-graph memory.
+
+This is Phase 1 of the Alpha build. It is intentionally standalone and has no
+dependency on Alpha.py — it is developed and tested in isolation, then hooked
+into Alpha's Brain later.
+
+What it is, in brain terms:
+  * Nodes (entities/concepts) linked by weighted, typed edges (synapses).
+  * Storage on disk (SQLite) is long-term memory; a networkx graph in RAM is the
+    active working copy used for fast association.
+  * Recall works by cue -> vector match on a few nodes -> spreading activation
+    across strong edges -> the most-activated concepts and their raw memories.
+  * Hebbian learning: concepts recalled together get their connecting synapse
+    strengthened. Decay slowly weakens unused synapses (forgetting/pruning).
+
+What it deliberately does NOT do yet:
+  * It does not parse free text into entities/relations by itself. That step is
+    a clean seam (`extractor`) meant to be filled by Alpha's LLM later. For now
+    you provide structure explicitly, which keeps this layer testable and honest.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+import networkx as nx
+import numpy as np
+
+from .activation import spread_activation
+from .embeddings import Embedder, cosine, get_default_embedder
+from .storage import Storage
+
+
+@dataclass
+class RecalledConcept:
+    entity_id: int
+    name: str
+    type: str
+    activation: float
+    similarity: float  # direct cue similarity (0 if reached only by spreading)
+
+
+@dataclass
+class RecallResult:
+    query: str
+    concepts: list[RecalledConcept] = field(default_factory=list)
+    observations: list[str] = field(default_factory=list)
+
+    def as_context(self, max_concepts: int = 8, max_observations: int = 6) -> str:
+        """Render recall into a compact text block suitable for an LLM prompt."""
+        lines: list[str] = []
+        if self.concepts:
+            top = ", ".join(c.name for c in self.concepts[:max_concepts])
+            lines.append(f"Related concepts: {top}")
+        if self.observations:
+            lines.append("Relevant memories:")
+            for obs in self.observations[:max_observations]:
+                lines.append(f"  - {obs}")
+        return "\n".join(lines)
+
+
+class GraphMemory:
+    def __init__(
+        self,
+        path: str = "graph_memory.sqlite",
+        embedder: Embedder | None = None,
+    ):
+        self.storage = Storage(path)
+        self.embedder = embedder or get_default_embedder()
+        # MultiDiGraph, not DiGraph: two nodes can be joined by several edges of
+        # different relation types (e.g. "check" and "co_occurs"). A plain
+        # DiGraph would collapse them into one and silently lose relations.
+        self.graph = nx.MultiDiGraph()
+        self._load_graph()
+
+    # ---- load / sync ------------------------------------------------------
+    def _load_graph(self) -> None:
+        """Rebuild the in-memory working graph from durable storage."""
+        self.graph.clear()
+        for node in self.storage.all_entities():
+            self.graph.add_node(
+                node.id, name=node.name, type=node.type, embedding=node.embedding
+            )
+        for edge in self.storage.all_edges():
+            # key=relation type so parallel relations stay distinct and repeated
+            # upserts of the same relation update the same edge.
+            self.graph.add_edge(
+                edge.src,
+                edge.dst,
+                key=edge.type,
+                type=edge.type,
+                weight=edge.weight,
+                id=edge.id,
+            )
+
+    # ---- writing memory ---------------------------------------------------
+    def add_concept(self, name: str, type: str = "concept") -> int:
+        """Add or refresh a single concept node (embedded by its name)."""
+        emb = self.embedder.embed(name)
+        eid = self.storage.upsert_entity(name, type, emb)
+        self.graph.add_node(eid, name=name, type=type, embedding=emb)
+        return eid
+
+    def relate(
+        self,
+        src_name: str,
+        relation: str,
+        dst_name: str,
+        src_type: str = "concept",
+        dst_type: str = "concept",
+        weight_delta: float = 1.0,
+    ) -> None:
+        """Assert a relationship, strengthening the synapse if it already exists.
+
+        e.g. relate("Nate", "building", "Alpha")
+        """
+        src = self.add_concept(src_name, src_type)
+        dst = self.add_concept(dst_name, dst_type)
+        edge_id = self.storage.upsert_edge(src, dst, relation, weight_delta)
+        # keep working graph in sync with new weight
+        weight = self._edge_weight(src, dst, relation) or weight_delta
+        self.graph.add_edge(
+            src, dst, key=relation, type=relation, weight=weight, id=edge_id
+        )
+
+    def remember(
+        self,
+        text: str,
+        mentions: list[str] | None = None,
+        mention_type: str = "concept",
+    ) -> int:
+        """Store a raw memory (observation) and link it to the concepts it mentions.
+
+        `mentions` is the list of concept names this memory is about. Providing it
+        explicitly is the honest stand-in for LLM entity extraction, which Alpha
+        will supply later via `set_extractor`.
+        """
+        entity_ids: list[int] = []
+        names = mentions if mentions is not None else self._extract(text)
+        for name in names:
+            entity_ids.append(self.add_concept(name, mention_type))
+        # Co-mentioned concepts fire together -> wire together.
+        self._reinforce_group(entity_ids, relation="co_occurs", weight_delta=1.0)
+        emb = self.embedder.embed(text)
+        return self.storage.add_observation(text, emb, entity_ids)
+
+    # ---- extractor seam (LLM plugs in here later) -------------------------
+    def set_extractor(self, extractor) -> None:
+        """Install a callable text -> list[str] of concept names.
+
+        Alpha's LLM will provide a real one. Default extraction is empty on
+        purpose (no fake NLP)."""
+        self._extractor = extractor
+
+    def _extract(self, text: str) -> list[str]:
+        extractor = getattr(self, "_extractor", None)
+        if extractor is None:
+            return []
+        return list(extractor(text))
+
+    # ---- recall -----------------------------------------------------------
+    def recall(
+        self,
+        query: str,
+        top_k_seeds: int = 5,
+        hops: int = 2,
+        hop_decay: float = 0.5,
+        max_concepts: int = 12,
+        reinforce: bool = True,
+    ) -> RecallResult:
+        """Associative recall: cue -> vector seeds -> spreading activation."""
+        q = self.embedder.embed(query)
+
+        # 1. Sensory match: nearest concepts to the cue.
+        sims: list[tuple[int, float]] = []
+        for node_id, data in self.graph.nodes(data=True):
+            emb = data.get("embedding")
+            if emb is None:
+                continue
+            sims.append((node_id, cosine(q, emb)))
+        sims.sort(key=lambda x: x[1], reverse=True)
+        seeds_list = [(nid, s) for nid, s in sims[:top_k_seeds] if s > 0.0]
+        seeds = {nid: s for nid, s in seeds_list}
+        similarity_by_node = dict(seeds)
+
+        if not seeds:
+            return RecallResult(query=query)
+
+        # 2. Spreading activation across synapses.
+        activation = spread_activation(
+            self.graph, seeds, hops=hops, hop_decay=hop_decay
+        )
+
+        # 3. Hebbian: the seed concepts co-activated by this cue wire together.
+        if reinforce and len(seeds) > 1:
+            self._reinforce_group(
+                list(seeds.keys()), relation="co_recalled", weight_delta=0.25
+            )
+
+        # 4. Rank concepts by activation.
+        ranked = sorted(activation.items(), key=lambda x: x[1], reverse=True)
+        concepts: list[RecalledConcept] = []
+        for nid, act in ranked[:max_concepts]:
+            if nid not in self.graph:
+                continue
+            data = self.graph.nodes[nid]
+            concepts.append(
+                RecalledConcept(
+                    entity_id=nid,
+                    name=data.get("name", str(nid)),
+                    type=data.get("type", "concept"),
+                    activation=float(act),
+                    similarity=float(similarity_by_node.get(nid, 0.0)),
+                )
+            )
+
+        # 5. Pull raw memories attached to the most-activated concepts.
+        top_entity_ids = [c.entity_id for c in concepts]
+        obs = self.storage.observations_for_entities(top_entity_ids)
+        observations = [o.content for o in obs]
+
+        return RecallResult(query=query, concepts=concepts, observations=observations)
+
+    # ---- generic graph queries -------------------------------------------
+    def _node_id_by_name(self, name: str, type: str = "concept") -> int | None:
+        return self.storage.find_entity(name, type)
+
+    def neighbors(
+        self, name: str, relation: str | None = None, type: str = "concept"
+    ) -> list[tuple[str, float, str]]:
+        """Outgoing neighbors of a concept as (name, weight, relation),
+        strongest first. Optionally filtered to a single relation type."""
+        nid = self._node_id_by_name(name, type)
+        if nid is None or nid not in self.graph:
+            return []
+        out: list[tuple[str, float, str]] = []
+        for _, dst, data in self.graph.out_edges(nid, data=True):
+            rel = data.get("type", "related_to")
+            if relation is not None and rel != relation:
+                continue
+            out.append(
+                (self.graph.nodes[dst].get("name", str(dst)), float(data.get("weight", 0.0)), rel)
+            )
+        out.sort(key=lambda x: x[1], reverse=True)
+        return out
+
+    def total_outgoing_weight(self, name: str, relation: str | None = None) -> float:
+        return sum(w for _, w, _ in self.neighbors(name, relation))
+
+    # ---- learning / maintenance ------------------------------------------
+    def _reinforce_group(
+        self, entity_ids: list[int], relation: str, weight_delta: float
+    ) -> None:
+        """Strengthen pairwise synapses among a set of co-active concepts."""
+        unique = list(dict.fromkeys(entity_ids))
+        for i in range(len(unique)):
+            for j in range(i + 1, len(unique)):
+                a, b = unique[i], unique[j]
+                edge_id = self.storage.upsert_edge(a, b, relation, weight_delta)
+                w = self._edge_weight(a, b, relation) or weight_delta
+                self.graph.add_edge(
+                    a, b, key=relation, type=relation, weight=w, id=edge_id
+                )
+
+    def weaken(
+        self,
+        src_name: str,
+        relation: str,
+        dst_name: str,
+        factor: float = 0.5,
+        floor: float = 0.05,
+        type: str = "concept",
+    ) -> None:
+        """Weaken one specific association (extinction). Used when a prediction
+        turned out wrong: the mistaken synapse fades so the model can relearn."""
+        src = self._node_id_by_name(src_name, type)
+        dst = self._node_id_by_name(dst_name, type)
+        if src is None or dst is None:
+            return
+        self.storage.scale_edge(src, dst, relation, factor, floor)
+        new_w = self.storage.get_edge_weight(src, dst, relation)
+        if new_w is None:
+            if self.graph.has_edge(src, dst, key=relation):
+                self.graph.remove_edge(src, dst, key=relation)
+        else:
+            self.graph.add_edge(
+                src, dst, key=relation, type=relation, weight=new_w
+            )
+
+    def decay(self, factor: float = 0.95, floor: float = 0.05) -> int:
+        """Forgetting pass: weaken all synapses; prune the ones that fade out.
+
+        Returns the number of pruned edges. Call this on a slow timer (e.g. daily)
+        instead of the old brute-force 24h wipe."""
+        pruned = self.storage.decay_edges(factor, floor)
+        self._load_graph()  # resync working graph after structural change
+        return pruned
+
+    # ---- helpers ----------------------------------------------------------
+    def _edge_weight(self, src: int, dst: int, relation: str) -> float | None:
+        return self.storage.get_edge_weight(src, dst, relation)
+
+    def stats(self) -> dict[str, int]:
+        return self.storage.counts()
+
+    def close(self) -> None:
+        self.storage.close()

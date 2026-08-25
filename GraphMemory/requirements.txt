@@ -1,0 +1,19 @@
+# GraphMemory (Phase 1) dependencies
+
+# Required
+numpy>=1.24
+networkx>=3.0
+
+# Semantic embeddings — pick ONE path:
+#   (a) Use a local sentence-transformers model FOLDER (e.g. all-MiniLM-L12-v2)
+#       loaded via transformers + torch. This is what Alpha currently uses.
+transformers>=4.30
+torch>=2.0
+#   (b) OR install sentence-transformers to auto-download models:
+# sentence-transformers>=2.2
+
+# If neither semantic path is available, GraphMemory falls back to a built-in
+# dependency-free hashing embedder so it always runs.
+
+# Testing
+pytest>=7.0
