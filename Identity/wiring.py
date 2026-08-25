@@ -33,6 +33,15 @@ def apply_to_mind(identity, mind) -> None:
         if hasattr(planner, "horizon"):
             planner.horizon = t.planning_horizon
 
+    # Action selection: give the LLM reasoner this individual's persona so *what*
+    # it chooses to do — not only how it phrases a reply — reflects its character.
+    reasoner = getattr(mind, "llm_reasoner", None)
+    if reasoner is not None and hasattr(reasoner, "persona"):
+        try:
+            reasoner.persona = identity.system_prompt()
+        except Exception:
+            pass
+
     # Stash the identity and its knobs on the mind so the reasoner/response layer
     # can speak in-character and callers can read memory retention, exploration,
     # and reward/threat sensitivity.

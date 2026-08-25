@@ -109,13 +109,17 @@ def test_apply_to_mind_pushes_temperament_into_loop():
     # A tiny fake mind with the attributes AlphaMind exposes.
     class V: alpha = 0.3; gamma = 0.9
     class P: gamma = 0.9; horizon = 3
+    class R: persona = None
     class M: pass
-    m = M(); m.value = V(); m.planner = P()
+    m = M(); m.value = V(); m.planner = P(); m.llm_reasoner = R()
     idn = Identity.generate(seed=5)
     apply_to_mind(idn, m)
     assert m.value.alpha == idn.temperament.learning_rate
     assert m.planner.horizon == idn.temperament.planning_horizon
     assert m.identity is idn
+    # Persona is threaded into action selection, not just the reply voice.
+    assert m.llm_reasoner.persona == idn.system_prompt()
+    assert idn.name in m.llm_reasoner.persona
 
 
 if __name__ == "__main__":

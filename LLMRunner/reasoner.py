@@ -24,8 +24,18 @@ _SYS = (
 
 
 class LLMReasoner:
-    def __init__(self, llm: LocalLLM):
+    def __init__(self, llm: LocalLLM, persona: str | None = None):
         self.llm = llm
+        # Optional persona (Identity.system_prompt): when set, the choice of
+        # action — not just the wording of a reply — reflects who this agent is.
+        self.persona = persona
+
+    def _system(self) -> str:
+        """Reason as this individual: the persona goes first so its temperament
+        and values bias which action it picks, then the fixed selection contract."""
+        if self.persona:
+            return f"{self.persona}\n\n{_SYS}"
+        return _SYS
 
     def decide(
         self, percept: Percept, working_memory: WorkingMemory, actions: list[str]
@@ -46,7 +56,7 @@ class LLMReasoner:
             f"Allowed actions: {actions}\n"
             "Choose one allowed action and predict the outcome."
         )
-        data = self.llm.json(prompt, system=_SYS, max_tokens=128)
+        data = self.llm.json(prompt, system=self._system(), max_tokens=128)
 
         action = data.get("action") if isinstance(data, dict) else None
         if action not in actions:
