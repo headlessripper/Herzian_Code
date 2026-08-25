@@ -147,11 +147,12 @@ def get_local_llm():
         _LOCAL_LLM = LocalLLM()
     return _LOCAL_LLM
 
-def local_llm_chat(prompt, max_tokens=256, temperature=0.2):
-    """Run a single-turn prompt through the local model. Returns text, or None
-    on failure (callers already handle a None/empty result)."""
+def local_llm_chat(prompt, max_tokens=256, temperature=0.2, system=None):
+    """Run a single-turn prompt through the local model. `system` carries the
+    persona so replies speak in-character. Returns text, or None on failure
+    (callers already handle a None/empty result)."""
     try:
-        return get_local_llm().ask(prompt, max_tokens=max_tokens, temperature=temperature)
+        return get_local_llm().ask(prompt, system=system, max_tokens=max_tokens, temperature=temperature)
     except Exception as e:
         logging.error(f"Local LLM error: {e}")
         return None
@@ -457,7 +458,8 @@ class Brain:
         # through self.mind. Built defensively so a missing package can never stop
         # the assistant from booting.
         self.mind = None
-        self._init_mind()
+        self._load_identity()   # who Alpha is (persona + temperament)
+        self._init_mind()       # ...applied into the cognitive loop here
 
         # Loader set to off
         self.window = window
@@ -493,18 +495,20 @@ class Brain:
         external_speak(text)
 
     def respond(self, text):
-        """Alpha's default action: answer by reasoning over what it recalls.
-
-        Not a lookup — the local model is prompted with the concepts and memories
-        this input activates, so the reply is grounded in Alpha's own experience."""
+        """Alpha's default action: answer as *itself*, reasoning over what it
+        recalls. The reply is grounded in memory (the recalled concepts) and
+        voiced through this individual's persona — so it has a point of view, not
+        a generic assistant tone."""
         context = ""
         if self.mind is not None:
             try:
                 context = self.mind.recall_context(text)
             except Exception as e:
                 logging.error(f"recall for respond failed: {e}")
-        prompt = f"{context}\n\nUser: {text}\nAlpha:" if context else text
-        reply = local_llm_chat(prompt)
+        name = self.identity.name if self.identity is not None else "Alpha"
+        persona = self.identity.system_prompt() if self.identity is not None else None
+        prompt = f"{context}\n\nUser: {text}\n{name}:" if context else text
+        reply = local_llm_chat(prompt, system=persona)
         if reply:
             self.say(reply)
         return "assisted"
@@ -527,12 +531,25 @@ class Brain:
         memories = self.memory_cursor.fetchall()
         return [memory[0] for memory in memories]
 
+    def _load_identity(self):
+        """Be who Alpha is. Load the persisted self, or be born now (a unique
+        personality, values and temperament from a random genome) and remember it.
+        This individual's temperament will tune the cognitive loop; its persona
+        will color how it speaks."""
+        self.identity = None
+        try:
+            from Identity import Identity
+            self.identity = Identity.load_or_create("alpha_identity.json")
+            logging.info(f"I am {self.identity.name}. {self.identity.tagline}")
+        except Exception as e:
+            logging.warning(f"Identity unavailable, running without a persona: {e}")
+
     def _init_mind(self):
         """Assemble the brain. GraphMemory is Alpha's memory; the cognitive loop,
         reasoning with the local model over what it recalls, drives everything.
         There is no hardcoded command table — Alpha decides what to do by
-        thinking. Fails soft: if the packages aren't importable it degrades to a
-        plain memory-grounded reply."""
+        thinking. Its temperament (from its identity) tunes value learning,
+        planning depth and memory retention. Fails soft."""
         try:
             from mind import AlphaMind
         except Exception as e:
@@ -544,6 +561,14 @@ class Brain:
             self.mind = AlphaMind(memory_path="alpha_graph_memory.sqlite", llm=LazyLLM())
             self._register_capabilities(self.mind)
             self.mind.build()
+            # Make the personality causal: push its temperament into the value
+            # system, planner and memory so this Alpha thinks like itself.
+            if self.identity is not None:
+                try:
+                    from Identity import apply_to_mind
+                    apply_to_mind(self.identity, self.mind)
+                except Exception as e:
+                    logging.error(f"Failed to apply identity to mind: {e}")
             logging.info(f"AlphaMind online: {self.mind.stats()}")
         except Exception as e:
             logging.error(f"Failed to build AlphaMind: {e}")
@@ -608,7 +633,11 @@ class Brain:
             time.sleep(self.consolidation_interval)
             if self.mind is not None:
                 try:
-                    removed = self.mind.consolidate(decay=0.98, floor=0.05)
+                    # How much Alpha retains is part of its temperament
+                    # (conscientious minds hold on longer); default otherwise.
+                    identity = getattr(self, "identity", None)
+                    decay = identity.temperament.memory_retention if identity else 0.98
+                    removed = self.mind.consolidate(decay=decay, floor=0.05)
                     logging.info(f"Memory consolidated (pruned {removed} faded links).")
                 except Exception as e:
                     logging.error(f"Consolidation error: {e}")

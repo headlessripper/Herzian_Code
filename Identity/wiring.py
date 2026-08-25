@@ -1,0 +1,40 @@
+"""
+Wiring — push a personality into the already-built cognitive loop.
+
+This is the payoff of temperament: the same AlphaMind, given two different
+identities, will learn value at a different rate, discount the future
+differently, and plan to a different depth. Call this AFTER mind.build() so the
+Planner and ValueSystem exist.
+
+Kept out of mind.py so Identity stays an optional layer — the loop runs fine
+without a self; giving it one changes how it thinks.
+"""
+
+from __future__ import annotations
+
+
+def apply_to_mind(identity, mind) -> None:
+    """Tune a built AlphaMind's value system, planner and memory to a persona."""
+    t = identity.temperament
+
+    # Dopamine/value learning: how fast value updates, how much the future counts.
+    value = getattr(mind, "value", None)
+    if value is not None:
+        if hasattr(value, "alpha"):
+            value.alpha = t.learning_rate
+        if hasattr(value, "gamma"):
+            value.gamma = t.discount
+
+    # Prefrontal planning: lookahead depth and discounting.
+    planner = getattr(mind, "planner", None)
+    if planner is not None:
+        if hasattr(planner, "gamma"):
+            planner.gamma = t.discount
+        if hasattr(planner, "horizon"):
+            planner.horizon = t.planning_horizon
+
+    # Stash the identity and its knobs on the mind so the reasoner/response layer
+    # can speak in-character and callers can read memory retention, exploration,
+    # and reward/threat sensitivity.
+    mind.identity = identity
+    mind.temperament = t
