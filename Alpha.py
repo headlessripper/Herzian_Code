@@ -217,15 +217,25 @@ class _ReplySignals(QObject):
 
 
 class _ReplyWorker(QRunnable):
-    """Runs one model reply off the UI thread so the window never freezes."""
-    def __init__(self, prompt):
+    """Runs one turn off the UI thread so the window never freezes.
+
+    If the Brain is up, the prompt goes through the full cognitive loop
+    (`Brain.think_and_reply`) — the window perceives, recalls, reasons, acts and
+    *learns* exactly like the voice path, and shows what Alpha would say. Until
+    the Brain has finished booting, fall back to a plain model reply."""
+    def __init__(self, prompt, brain=None):
         super().__init__()
         self.prompt = prompt
+        self.brain = brain
         self.signals = _ReplySignals()
 
     def run(self):
         try:
-            reply = local_llm_chat(self.prompt) or "(no response)"
+            if self.brain is not None and self.brain.mind is not None:
+                reply = self.brain.think_and_reply(self.prompt)
+            else:
+                reply = local_llm_chat(self.prompt)
+            reply = reply or "(no response)"
         except Exception as e:
             reply = f"Error: {e}"
         self.signals.done.emit(reply)
@@ -243,6 +253,8 @@ class Window(QWidget):
         self.cli_window = cli_window
         self.is_dark_mode = True
         self.API_KEY = None
+        # Set by Brain.__init__ once it boots (so the window can think through it).
+        self.brain = None
         self._build_ui()
 
     def _build_ui(self):
@@ -289,14 +301,15 @@ class Window(QWidget):
         set_dark_theme(self)
 
     def execute_command(self):
-        """Send the typed prompt to the local model on a worker thread."""
+        """Send the typed prompt through Alpha's cognitive loop on a worker
+        thread (so a slow thought never freezes the UI)."""
         user_command = self.search_bar.text().strip()
         if not user_command:
             return
         self.search_bar.clear()
         self.text_browser.append(f"<b>You:</b> {user_command}")
         self.loader.setVisible(True)
-        self._worker = _ReplyWorker(user_command)
+        self._worker = _ReplyWorker(user_command, brain=self.brain)
         self._worker.signals.done.connect(self._on_reply)
         QThreadPool.globalInstance().start(self._worker)
 
@@ -407,6 +420,13 @@ class Brain:
         self.mutex = threading.Lock()
         self.suspended = False
         self.lock = threading.Lock()  # Ensure thread safety
+        # Serializes the cognitive loop: the voice thread and the GUI thread both
+        # call think(), and GraphMemory's in-memory graph isn't thread-safe.
+        # Reentrant so think_and_reply can hold it across its think() call.
+        self.mind_lock = threading.RLock()
+        # When a GUI turn is in flight this is a list that captures what Alpha
+        # would say, so the window can display it (voice turns leave it None).
+        self._reply_buffer = None
         self.listening = True
         self.processing = False
         self.processed_commands = set()
@@ -443,6 +463,8 @@ class Brain:
         self.window = window
         if self.window and hasattr(self.window, "loader"):  # Ensure window and loader exist
             self.window.loader.setVisible(False)
+            # Hand the window a reference so its input can think through this Brain.
+            self.window.brain = self
         else:
             logging.warning("Window or loader not initialized properly.")
 
@@ -461,12 +483,20 @@ class Brain:
         base_dir = os.path.dirname(os.path.abspath(__file__))
         return os.path.join(base_dir, relative_path)
         
+    def say(self, text):
+        """Everything Alpha says goes through here: it speaks aloud, and if a GUI
+        turn is capturing, the text is collected so the window can show it too."""
+        if not text:
+            return
+        if self._reply_buffer is not None:
+            self._reply_buffer.append(str(text))
+        external_speak(text)
+
     def respond(self, text):
         """Alpha's default action: answer by reasoning over what it recalls.
 
         Not a lookup — the local model is prompted with the concepts and memories
-        this input activates, so the reply is grounded in Alpha's own experience
-        and every exchange is spoken back."""
+        this input activates, so the reply is grounded in Alpha's own experience."""
         context = ""
         if self.mind is not None:
             try:
@@ -476,7 +506,7 @@ class Brain:
         prompt = f"{context}\n\nUser: {text}\nAlpha:" if context else text
         reply = local_llm_chat(prompt)
         if reply:
-            external_speak(reply)
+            self.say(reply)
         return "assisted"
 
     def setup_tables(self):
@@ -734,36 +764,20 @@ class Brain:
                 # Use the speak function to provide a verbal response
                 external_speak(response)
 
-    @staticmethod
     def remember_this(self, command):
+        """Store what the user asked to remember, straight into GraphMemory. No
+        spoken yes/no handshake — works identically for voice and the window."""
         try:
-            # Extract memory data from the command
             memory_data = self.extract_memory_data(command)
-
-            # Log memory data
+            if not memory_data:
+                self.say("There was nothing to remember.")
+                return
             self.log_memory(memory_data)
-            external_speak("Would you like to store memory? say yes or no.")
-
-            # Capture user response via speech
-            user_input = self.get_speech_input()
-
-            if user_input == 'yes':
-                # Store memory data in short-term memory database
-                self.store_short_term_memory(memory_data)
-                external_speak("Memory was stored.")
-
-            elif user_input == 'no':
-                external_speak("Memory was not stored.")
-
-            else:
-                external_speak("Invalid response, please respond with 'yes' or 'no'.")
-                
-
-            # Update in-memory list of memories
+            self.store_short_term_memory(memory_data)
             self.update_memories(memory_data)
-
+            self.say(f"I'll remember that: {memory_data}")
         except Exception as e:
-            logging.error(f"An error occurred while processing the command: {e}")
+            logging.error(f"An error occurred while storing a memory: {e}")
 
     def get_speech_input(self):
         """Use speech recognition to get a response from the user."""
@@ -833,11 +847,12 @@ class Brain:
                 external_speak(f"Remember this: {memory}")
 
     def clear_memories(self):
-        """Clear all stored memories."""
+        """Clear the legacy short-term list. The GraphMemory graph is left intact
+        — it is the durable memory and fades by consolidation, not by command."""
         self.memories.clear()
         self.memory_cursor.execute('DELETE FROM memory')
         self.memory_conn.commit()
-        external_speak("All stored memories have been deleted.")
+        self.say("Cleared my short-term notes.")
 
     def suspend_assistant(self):
         if hasattr(window, "loader"):
@@ -885,19 +900,19 @@ class Brain:
             try:
                 result = self.mind.recall(query)
                 if result.observations:
-                    external_speak("Here's what that brings to mind:")
+                    self.say("Here's what that brings to mind:")
                     for obs in result.observations[:5]:
-                        external_speak(obs)
+                        self.say(obs)
                     return
             except Exception as e:
                 logging.error(f"GraphMemory recall error: {e}")
 
         if self.memories:
-            external_speak("Here are the memories I have:")
+            self.say("Here are the memories I have:")
             for index, memory in enumerate(self.memories, start=1):
-                external_speak(f"Memory {index}: {memory}")
+                self.say(f"Memory {index}: {memory}")
         else:
-            external_speak("I don't seem to have any memories about that right now.")
+            self.say("I don't seem to have any memories about that right now.")
 
     def exit(self):
         import sys
@@ -923,19 +938,41 @@ class Brain:
         """Alpha's single entry point. Not a command processor — one cognitive
         cycle: perceive the input, recall what it activates in GraphMemory, reason
         with the local model to an action, act, and learn from the prediction
-        error. There is no command table to match against."""
+        error. There is no command table to match against.
+
+        Serialized by mind_lock: the voice loop and the GUI both call this, and
+        the working graph isn't thread-safe."""
         text = (text or "").strip()
         if not text:
             return
         logging.info(f"Thinking about: {text}")
-        if self.mind is not None:
+        with self.mind_lock:
+            if self.mind is not None:
+                try:
+                    self.mind.think(text)
+                    return
+                except Exception as e:
+                    logging.error(f"Cognitive loop error: {e}")
+            # Degraded path (mind failed to build): still answer from memory.
+            self.respond(text)
+
+    def think_and_reply(self, text):
+        """Run one cognitive cycle and return what Alpha would say, so the GUI can
+        display the same thought the voice path speaks. The window's input thus
+        flows through the full perceive→reason→act→reflect loop and GraphMemory —
+        it perceives and learns exactly like the voice channel."""
+        text = (text or "").strip()
+        if not text:
+            return ""
+        # Hold the lock across buffer-set + think so a concurrent voice turn can
+        # never write into this buffer (and vice versa).
+        with self.mind_lock:
+            self._reply_buffer = []
             try:
-                self.mind.think(text)
-                return
-            except Exception as e:
-                logging.error(f"Cognitive loop error: {e}")
-        # Degraded path (mind failed to build): still answer from memory.
-        self.respond(text)
+                self.think(text)
+                return "\n".join(self._reply_buffer).strip()
+            finally:
+                self._reply_buffer = None
 
     def log_message(self, message):
         import datetime
