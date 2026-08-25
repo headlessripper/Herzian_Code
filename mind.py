@@ -207,6 +207,17 @@ class AlphaMind:
         self.value = ValueSystem()
         self.reward_fn = make_reward_fn(self.goal_tree)
 
+        # --- Phase 6: affect ---------------------------------------------------
+        # Emotions shift with the same prediction error the loop already emits:
+        # valence from reward-prediction error, arousal from surprise. Optional —
+        # the loop runs fine without it; an identity gives it a temperament.
+        self.affect = None
+        try:
+            from Affect import AffectiveState
+            self.affect = AffectiveState()
+        except Exception as e:
+            log.warning("Affect unavailable, running without emotion: %s", e)
+
         # --- action machinery (filled by register(), finalized by build()) -----
         self.effector = Effector()
         self.router = CommandRouter()
@@ -341,12 +352,24 @@ class AlphaMind:
             data={"command": command},
         )
         cycle = self.loop.tick(observation)
+
+        # Emotion shifts with this cycle's prediction error: arousal from the
+        # outcome surprise, valence from the reward-prediction error the
+        # ValuedReflector just computed. Feeling is a readout of how the world is
+        # going relative to expectation.
+        if self.affect is not None:
+            rpe = float(getattr(self.loop.reflector, "last_rpe", 0.0) or 0.0)
+            feeling = self.affect.update(surprise=cycle.error.magnitude, rpe=rpe)
+        else:
+            feeling = None
+
         log.info(
-            "cycle: %r -> %s -> %s (err=%.2f)",
+            "cycle: %r -> %s -> %s (err=%.2f, feeling=%s)",
             command,
             cycle.decision.action,
             cycle.result.outcome,
             cycle.error.magnitude,
+            feeling,
         )
         return cycle
 
@@ -366,11 +389,16 @@ class AlphaMind:
         )
         return self.planner.decide(percept, WorkingMemory(), self.actions)
 
+    def feeling(self) -> str | None:
+        """Alpha's current emotion label, or None if affect is disabled."""
+        return self.affect.emotion() if self.affect is not None else None
+
     def stats(self) -> dict:
         s = dict(self.memory.stats())
         s["actions"] = len(self.actions)
         s["avg_error"] = round(self.loop.average_error(20), 3) if self.loop else None
         s["llm"] = self.llm is not None
+        s["feeling"] = self.feeling()
         return s
 
     def close(self) -> None:

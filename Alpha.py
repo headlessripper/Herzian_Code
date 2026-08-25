@@ -507,6 +507,11 @@ class Brain:
                 logging.error(f"recall for respond failed: {e}")
         name = self.identity.name if self.identity is not None else "Alpha"
         persona = self.identity.system_prompt() if self.identity is not None else None
+        # Let the current feeling color the tone (it shifted with the last
+        # cycle's prediction error). Don't name it — let it show.
+        if persona and self.mind is not None and getattr(self.mind, "affect", None) is not None:
+            persona += (f"\n\nRight now you feel {self.mind.affect.emotion()}. "
+                        f"Let that color your tone naturally, without naming it.")
         prompt = f"{context}\n\nUser: {text}\n{name}:" if context else text
         reply = local_llm_chat(prompt, system=persona)
         if reply:

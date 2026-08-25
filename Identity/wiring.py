@@ -42,6 +42,21 @@ def apply_to_mind(identity, mind) -> None:
         except Exception:
             pass
 
+    # Emotional set-point: how hard feelings swing and where they rest are part
+    # of temperament. Lazy import so Identity doesn't hard-depend on Affect.
+    affect = getattr(mind, "affect", None)
+    if affect is not None and hasattr(affect, "configure"):
+        try:
+            from Affect import arousal_baseline_from_traits, mood_baseline_from_traits
+            affect.configure(
+                reward_sensitivity=t.reward_sensitivity,
+                threat_sensitivity=t.threat_sensitivity,
+                mood_baseline=mood_baseline_from_traits(identity.traits),
+                arousal_baseline=arousal_baseline_from_traits(identity.traits),
+            )
+        except Exception:
+            pass
+
     # Stash the identity and its knobs on the mind so the reasoner/response layer
     # can speak in-character and callers can read memory retention, exploration,
     # and reward/threat sensitivity.
