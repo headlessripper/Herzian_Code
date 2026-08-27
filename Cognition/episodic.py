@@ -1,0 +1,42 @@
+"""EpisodicMemory — autobiographical events, layered on the durable GraphMemory.
+
+Encoding an episode both records a timestamped observation AND grows the semantic
+graph (its concept mentions), so episodic and semantic memory are one durable store.
+Recall surfaces relevant past episodes via spreading activation; recent() returns
+them newest-first.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+
+@dataclass
+class Episode:
+    text: str
+    created: float
+
+
+class EpisodicMemory:
+    def __init__(self, memory):
+        self.memory = memory
+
+    def encode(self, user_text: str, reply: str, feeling: str | None = None,
+               mentions: list[str] | None = None) -> int:
+        felt = f" | felt: {feeling}" if feeling else ""
+        text = f"[user] {user_text} | [alpha] {reply}{felt}"
+        return self.memory.remember(text, mentions=mentions or None)
+
+    def recall(self, cue: str, k: int = 3) -> list[Episode]:
+        try:
+            observations = self.memory.recall(cue).observations
+        except Exception:
+            observations = []
+        # RecallResult.observations is list[str]; timestamps aren't carried through
+        # spreading activation, so recalled episodes report created=0.0.
+        return [Episode(text=o, created=0.0) for o in observations[:k]]
+
+    def recent(self, k: int = 3) -> list[Episode]:
+        obs = self.memory.storage.all_observations()  # insertion order (ascending id)
+        latest = obs[-k:][::-1]                        # newest first, deterministic
+        return [Episode(text=o.content, created=o.created) for o in latest]
