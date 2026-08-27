@@ -1,0 +1,165 @@
+"""GlobalWorkspace — the centerpiece: one integrated cognitive moment per turn.
+
+It gathers what surfaces (recent dialogue + recalled memory), fuses it with identity
+and mood into a single natural reply, then reflects — encoding what mattered and
+letting the exchange shift affect. Conversation is what the mind does; recall and
+encoding are reflexes around it, not chosen actions.
+"""
+
+from __future__ import annotations
+
+import logging
+import re
+
+from .working_memory import WorkingMemory
+from .episodic import EpisodicMemory
+from .salience import SalienceGate
+
+log = logging.getLogger("alpha.cognition")
+
+_STOPWORDS = {
+    "this", "that", "with", "have", "from", "your", "about", "what", "when",
+    "where", "which", "would", "could", "there", "their", "them", "then",
+    "just", "like", "want", "need", "know", "tell", "make", "very", "really",
+}
+_POS = {"thanks", "thank", "good", "great", "love", "like", "happy", "nice",
+        "awesome", "cool", "yes", "please", "wonderful", "glad"}
+_NEG = {"no", "bad", "hate", "angry", "sad", "stop", "wrong", "terrible",
+        "awful", "annoying", "worse", "worst"}
+
+
+def _keywords(text: str, k: int = 6) -> list[str]:
+    seen: list[str] = []
+    for w in re.findall(r"[a-zA-Z]{4,}", (text or "").lower()):
+        if w not in _STOPWORDS and w not in seen:
+            seen.append(w)
+    return seen[:k]
+
+
+def _valence(text: str) -> float:
+    words = set(re.findall(r"[a-z']+", (text or "").lower()))
+    score = 0.3 * len(words & _POS) - 0.3 * len(words & _NEG)
+    return max(-1.0, min(1.0, score))
+
+
+class GlobalWorkspace:
+    def __init__(self, llm, memory, affect=None, identity=None, narrate=None,
+                 working=None, episodic=None, salience=None):
+        self.llm = llm
+        self.memory = memory
+        self.affect = affect
+        self.identity = identity
+        self.narrate = narrate or (lambda kind, text: None)
+        self.working = working or WorkingMemory()
+        self.episodic = episodic or EpisodicMemory(memory)
+        self.salience = salience or SalienceGate()
+
+    # ---- the turn ---------------------------------------------------------
+    def process(self, user_text: str) -> str:
+        user_text = (user_text or "").strip()
+        if not user_text:
+            return ""
+
+        self.working.add("user", user_text)
+        self._say_thought(f'perceiving "{user_text}"')
+
+        cues = _keywords(user_text)
+        semantic = self._recall_semantic(user_text)
+        episodes = self._recall_episodes(user_text)
+        recalled = semantic + [e.text for e in episodes]
+        if recalled:
+            self._say_thought("recalling: " + "; ".join(recalled[:2]))
+
+        reply = self._respond(user_text, recalled)
+        self.working.add("alpha", reply)
+
+        self._reflect(user_text, reply, recalled, cues)
+        return reply
+
+    # ---- recall -----------------------------------------------------------
+    def _recall_semantic(self, text: str) -> list[str]:
+        try:
+            return list(self.memory.recall(text).observations[:4])
+        except Exception as e:
+            log.error("semantic recall failed: %s", e)
+            return []
+
+    def _recall_episodes(self, text: str):
+        try:
+            return self.episodic.recall(text, k=3)
+        except Exception as e:
+            log.error("episodic recall failed: %s", e)
+            return []
+
+    # ---- integrate / respond ---------------------------------------------
+    def _respond(self, user_text: str, recalled: list[str]) -> str:
+        history = self.working.as_context()
+        parts: list[str] = []
+        if recalled:
+            parts.append("What comes to mind:\n"
+                         + "\n".join(f"- {r}" for r in recalled[:5]))
+        parts.append(history if history else f"User: {user_text}")
+        parts.append("Alpha:")
+        prompt = "\n\n".join(parts)
+        try:
+            reply = self.llm.ask(prompt, system=self._persona(),
+                                 max_tokens=200, temperature=0.7)
+            reply = (reply or "").strip()
+        except Exception as e:
+            log.error("LLM response failed: %s", e)
+            reply = ""
+        return reply or "…"  # never empty
+
+    def _persona(self):
+        base = None
+        if self.identity is not None:
+            try:
+                base = self.identity.system_prompt()
+            except Exception:
+                base = None
+        feeling = self._feeling()
+        if base and feeling:
+            base += (f"\n\nRight now you feel {feeling}. Let that color your tone "
+                     "naturally, without naming it.")
+        return base
+
+    def _feeling(self):
+        if self.affect is None:
+            return None
+        try:
+            return self.affect.emotion()
+        except Exception:
+            return None
+
+    # ---- reflect / encode -------------------------------------------------
+    def _reflect(self, user_text: str, reply: str, recalled: list[str],
+                 cues: list[str]) -> None:
+        feeling = self._feeling()
+        try:
+            sal = self.salience.assess(user_text, recalled, feeling)
+        except Exception as e:
+            log.error("salience failed: %s", e)
+            sal = None
+        if sal is not None and sal.worth_encoding:
+            try:
+                self.episodic.encode(user_text, reply, feeling, mentions=cues)
+                self.memory.checkpoint()
+                self._say_thought(f"remembering this ({sal.reason})")
+            except Exception as e:
+                log.error("encode failed: %s", e)
+
+        if self.affect is not None:
+            try:
+                novelty = 1.0 if not recalled else 0.3
+                new_feeling = self.affect.update(surprise=novelty,
+                                                 rpe=_valence(user_text))
+                self.narrate("feeling", new_feeling)
+            except Exception as e:
+                log.error("affect update failed: %s", e)
+
+    # ---- narration --------------------------------------------------------
+    def _say_thought(self, text: str) -> None:
+        try:
+            self.narrate("thought", text)
+        except Exception:
+            pass
