@@ -306,3 +306,7 @@ class GraphMemory:
 
     def close(self) -> None:
         self.storage.close()
+
+    def checkpoint(self) -> None:
+        """Persist pending WAL writes to the main file (see Storage.checkpoint)."""
+        self.storage.checkpoint()

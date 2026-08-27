@@ -334,3 +334,12 @@ class Storage:
 
     def close(self) -> None:
         self.conn.close()
+
+    def checkpoint(self) -> None:
+        """Fold the WAL into the main database file so writes survive an abrupt
+        process kill and the file is complete when inspected externally. Fails
+        soft — durability maintenance must never break a turn."""
+        try:
+            self.conn.execute("PRAGMA wal_checkpoint(TRUNCATE);")
+        except Exception:
+            pass
