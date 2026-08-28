@@ -17,12 +17,12 @@ import time
 
 log = logging.getLogger("alpha.cognition")
 
-# Self-disclosure openers: the utterance states a durable fact about the user.
+# Self-disclosure cues (matched anywhere in the utterance): the utterance states a durable fact about the user.
 _DISCLOSURE_CUES = (
     "my name is", "i am called", "i'm called",
     "i like", "i love", "i prefer", "i hate", "i enjoy",
-    "i live", "i work", "i am a", "i'm a", "my favorite", "my favourite",
-    "remember that i", "i have a",
+    "i live", "i work", "my favorite", "my favourite",
+    "remember that i",
 )
 
 

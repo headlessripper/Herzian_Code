@@ -36,3 +36,10 @@ def test_save_and_load_round_trip(tmp_path):
 def test_load_missing_file_starts_empty(tmp_path):
     um = UserModel.load(str(tmp_path / "nope.json"))
     assert um._facts == []
+
+
+def test_transient_statements_not_captured():
+    um = UserModel()
+    um.note("i'm a little confused right now")
+    um.note("i have a question about this")
+    assert um._facts == []
