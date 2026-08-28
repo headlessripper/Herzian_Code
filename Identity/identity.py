@@ -37,11 +37,17 @@ class Identity:
     temperament: Temperament
     born_at: float = field(default_factory=time.time)
     tagline: str = ""
+    persona: str = ""
+    manner: str = ""
+    self_narrative: str = ""
 
     # ---- birth ------------------------------------------------------------
     @classmethod
-    def generate(cls, seed: int | None = None) -> "Identity":
-        """Unfold a complete, unique individual from a seed (random if omitted)."""
+    def generate(cls, seed: int | None = None, llm=None) -> "Identity":
+        """Unfold a complete, unique individual from a seed (random if omitted).
+        With an `llm`, the self-concept (persona/manner/self_narrative) is unfolded
+        by the model; without one, those stay empty and the mechanical persona is
+        used. The genome itself is always deterministic in `seed`."""
         if seed is None:
             seed = random.SystemRandom().randrange(2**63)
         rng = random.Random(seed)
@@ -54,6 +60,12 @@ class Identity:
             temperament=temperament,
         )
         ident.tagline = ident._make_tagline()
+        if llm is not None:
+            from .self_concept import unfold
+            self_fields = unfold(ident, llm)
+            ident.persona = self_fields.get("persona", "")
+            ident.manner = self_fields.get("manner", "")
+            ident.self_narrative = self_fields.get("self_narrative", "")
         return ident
 
     def _make_tagline(self) -> str:
@@ -72,6 +84,9 @@ class Identity:
             "temperament": self.temperament.as_dict(),
             "born_at": self.born_at,
             "tagline": self.tagline,
+            "persona": self.persona,
+            "manner": self.manner,
+            "self_narrative": self.self_narrative,
         }
 
     @classmethod
@@ -84,6 +99,9 @@ class Identity:
             temperament=Temperament(**d["temperament"]),
             born_at=d.get("born_at", time.time()),
             tagline=d.get("tagline", ""),
+            persona=d.get("persona", ""),
+            manner=d.get("manner", ""),
+            self_narrative=d.get("self_narrative", ""),
         )
 
     def save(self, path: str) -> None:
@@ -96,22 +114,37 @@ class Identity:
             return cls.from_dict(json.load(f))
 
     @classmethod
-    def load_or_create(cls, path: str, seed: int | None = None) -> "Identity":
+    def load_or_create(cls, path: str, seed: int | None = None, llm=None) -> "Identity":
         """The normal entry point: be the same person if one was already born,
-        otherwise be born now and remember it."""
+        otherwise be born now (with an LLM-unfolded self if `llm` is given) and
+        remember it."""
         if os.path.exists(path):
             try:
                 return cls.load(path)
             except Exception:
                 pass  # corrupt file -> generate fresh below
-        ident = cls.generate(seed)
+        ident = cls.generate(seed, llm=llm)
         ident.save(path)
         return ident
+
+    def update_self_narrative(self, text: str) -> None:
+        """Refresh the living self-summary (the autobiography distills this over
+        time). Does not persist on its own — the caller decides when to save."""
+        if text:
+            self.self_narrative = text.strip()
 
     # ---- expression: how the self shows up in language -------------------
     def system_prompt(self) -> str:
         """A first-person persona the local model speaks through, so replies carry
         this individual's character, values, and voice - not a generic assistant's."""
+        if self.persona:
+            extra = f" {self.manner}." if self.manner else ""
+            story = f" {self.self_narrative}" if self.self_narrative else ""
+            return (
+                f"{self.persona}{extra}{story} "
+                "Speak as this individual — have opinions and a point of view "
+                "consistent with who you are; be genuine, not performatively helpful."
+            )
         t = self.traits
         traitline = "; ".join(
             f"{name} {describe_trait(name, getattr(t, name))}" for name in
