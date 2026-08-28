@@ -903,8 +903,8 @@ class Brain:
 
     def start_background_tasks(self):
         """Start background threads for reminders and memory consolidation."""
-        threading.Thread(target=self.reminder_loop, daemon=False).start()
-        threading.Thread(target=self.consolidation_loop, daemon=False).start()
+        threading.Thread(target=self.reminder_loop, daemon=True).start()
+        threading.Thread(target=self.consolidation_loop, daemon=True).start()
 
     def reminder_loop(self):
         import time
@@ -967,44 +967,48 @@ class Brain:
         is shown in the window ('heard'), but Alpha only acts on utterances that
         open with a wake word ('hey'/'hi'). While suspended it stays quiet until it
         hears 'unsuspend'. This one stream owns the mic; nothing else opens a
-        second one (which would contend for the device)."""
+        second one (which would contend for the device). A transient STT stream
+        error re-establishes the stream rather than ending listening for good."""
+        import time
         logging.info("Listening...")
         _ui("state", "listening")
         external_speak("I'm listening.")
 
-        try:
-            for event in get_stt_engine().stream():  # live from the microphone
-                if not self.listening:
-                    break
-                if event.is_partial:  # skip live partials, act only on finals
-                    continue
+        while self.listening:
+            try:
+                for event in get_stt_engine().stream():  # live from the microphone
+                    if not self.listening:
+                        break
+                    if event.is_partial:  # skip live partials, act only on finals
+                        continue
 
-                text = (event.text or "").strip()
-                if not text or len(text) < 3:  # Ignore extremely short phrases
-                    continue
+                    text = (event.text or "").strip()
+                    if not text or len(text) < 3:  # Ignore extremely short phrases
+                        continue
 
-                logging.info(f"User said: {text}")
-                _ui("heard", text)   # show everything it recognized, wake word or not
+                    logging.info(f"User said: {text}")
+                    _ui("heard", text)   # show everything it recognized, wake word or not
 
-                # While suspended, the only thing we react to is a resume phrase.
-                if self.suspended:
-                    if 'unsuspend' in text.lower():
-                        self.activate_assistant()
-                    continue
+                    # While suspended, the only thing we react to is a resume phrase.
+                    if self.suspended:
+                        if 'unsuspend' in text.lower():
+                            self.activate_assistant()
+                        continue
 
-                command = self._command_after_wake(text)
-                if command is None:
-                    logging.info("No wake word ('hey'/'hi'); not acting.")
-                    continue
+                    command = self._command_after_wake(text)
+                    if command is None:
+                        logging.info("No wake word ('hey'/'hi'); not acting.")
+                        continue
 
-                self.processing = True
-                _ui("state", "thinking")
-                logging.info(f"Recognized command: {command}")
-                self.think(command)
-                _ui("state", "listening")
-                self.processing = False
-        except Exception as e:
-            logging.error(f"Speech recognition error: {e}")
+                    self.processing = True
+                    _ui("state", "thinking")
+                    logging.info(f"Recognized command: {command}")
+                    self.think(command)
+                    _ui("state", "listening")
+                    self.processing = False
+            except Exception as e:
+                logging.error(f"Speech recognition error: {e}; restarting listen loop")
+                time.sleep(1)
 
         return None
 
@@ -1277,5 +1281,12 @@ if __name__ == '__main__':
             logging.error(f"Brain crashed: {e}")
 
     threading.Thread(target=_run_brain, daemon=True).start()
+
+    # Flush durable memory on a clean Qt quit too, not just at interpreter
+    # teardown. window.brain is set by Brain.__init__ once it boots; the
+    # guard covers the not-yet-booted case. atexit backup stays registered.
+    app.aboutToQuit.connect(
+        lambda: window.brain._shutdown_memory() if getattr(window, "brain", None) is not None else None
+    )
 
     sys.exit(app.exec())

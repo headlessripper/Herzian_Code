@@ -70,6 +70,17 @@ def test_llm_failure_still_returns_a_string(tmp_path):
     assert isinstance(reply, str) and reply
 
 
+def test_llm_failure_sentinel_not_kept_in_memory(tmp_path):
+    mem = GraphMemory(str(tmp_path / "m.sqlite"))
+    ws = GlobalWorkspace(llm=BoomLLM(), memory=mem)
+    reply = ws.process("hello there my friend")
+    assert isinstance(reply, str) and reply
+    ctx = ws.working.as_context()
+    assert "User: hello there my friend" in ctx
+    assert "Alpha:" not in ctx
+    assert mem.stats()["observations"] == 0
+
+
 def test_empty_input_returns_empty(tmp_path):
     mem = GraphMemory(str(tmp_path / "m.sqlite"))
     ws = GlobalWorkspace(llm=FakeLLM(), memory=mem)

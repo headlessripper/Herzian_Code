@@ -17,6 +17,11 @@ from .salience import SalienceGate
 
 log = logging.getLogger("alpha.cognition")
 
+# Sentinel returned by _respond when the LLM call fails or comes back empty.
+# Never worth remembering — process()/_reflect() check for it and skip
+# adding it to working memory / encoding it as an episode.
+_FAILED_REPLY = "…"
+
 _STOPWORDS = {
     "this", "that", "with", "have", "from", "your", "about", "what", "when",
     "where", "which", "would", "could", "there", "their", "them", "then",
@@ -77,7 +82,8 @@ class GlobalWorkspace:
             self._say_thought("recalling: " + "; ".join(recalled[:2]))
 
         reply = self._respond(user_text, recalled)
-        self.working.add("alpha", reply)
+        if reply != _FAILED_REPLY:
+            self.working.add("alpha", reply)
 
         self._reflect(user_text, reply, recalled, cues)
         return reply
@@ -114,7 +120,7 @@ class GlobalWorkspace:
         except Exception as e:
             log.error("LLM response failed: %s", e)
             reply = ""
-        return reply or "…"  # never empty
+        return reply or _FAILED_REPLY  # never empty
 
     def _persona(self):
         base = None
@@ -146,7 +152,7 @@ class GlobalWorkspace:
         except Exception as e:
             log.error("salience failed: %s", e)
             sal = None
-        if sal is not None and sal.worth_encoding:
+        if sal is not None and sal.worth_encoding and reply != _FAILED_REPLY:
             try:
                 self.episodic.encode(user_text, reply, feeling, mentions=cues)
                 self.memory.checkpoint()
