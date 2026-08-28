@@ -49,7 +49,8 @@ def _valence(text: str) -> float:
 
 class GlobalWorkspace:
     def __init__(self, llm, memory, affect=None, identity=None, narrate=None,
-                 working=None, episodic=None, salience=None):
+                 working=None, episodic=None, salience=None,
+                 self_model=None, user_model=None):
         self.llm = llm
         self.memory = memory
         self.affect = affect
@@ -58,6 +59,8 @@ class GlobalWorkspace:
         self.working = working or WorkingMemory()
         self.episodic = episodic or EpisodicMemory(memory)
         self.salience = salience or SalienceGate()
+        self.self_model = self_model
+        self.user_model = user_model
 
     # ---- the turn ---------------------------------------------------------
     def process(self, user_text: str) -> str:
@@ -81,7 +84,11 @@ class GlobalWorkspace:
         if recalled:
             self._say_thought("recalling: " + "; ".join(recalled[:2]))
 
-        reply = self._respond(user_text, recalled)
+        confidence = self.self_model.assess(recalled, self._feeling()) if self.self_model else None
+        if confidence is not None:
+            self._say_thought(f"confidence: {confidence.level} — {confidence.reason}")
+
+        reply = self._respond(user_text, recalled, confidence)
         if reply != _FAILED_REPLY:
             self.working.add("alpha", reply)
 
@@ -104,18 +111,29 @@ class GlobalWorkspace:
             return []
 
     # ---- integrate / respond ---------------------------------------------
-    def _respond(self, user_text: str, recalled: list[str]) -> str:
+    def _respond(self, user_text: str, recalled: list[str], confidence=None) -> str:
         history = self.working.as_context()
         parts: list[str] = []
+        if self.self_model is not None:
+            parts.append(self.self_model.introspect(self.identity, self._feeling()))
+        if self.user_model is not None:
+            you = self.user_model.summary()
+            if you:
+                parts.append(you)
         if recalled:
             parts.append("What comes to mind:\n"
                          + "\n".join(f"- {r}" for r in recalled[:5]))
         parts.append(history if history else f"User: {user_text}")
         parts.append("Alpha:")
         prompt = "\n\n".join(parts)
+
+        system = self._persona()
+        if confidence is not None and self.self_model is not None:
+            hint = self.self_model.hedging_hint(confidence)
+            if hint:
+                system = (system + "\n\n" + hint) if system else hint
         try:
-            reply = self.llm.ask(prompt, system=self._persona(),
-                                 max_tokens=200, temperature=0.7)
+            reply = self.llm.ask(prompt, system=system, max_tokens=200, temperature=0.7)
             reply = (reply or "").strip()
         except Exception as e:
             log.error("LLM response failed: %s", e)
@@ -159,6 +177,17 @@ class GlobalWorkspace:
                 self._say_thought(f"remembering this ({sal.reason})")
             except Exception as e:
                 log.error("encode failed: %s", e)
+
+        if self.user_model is not None:
+            try:
+                self.user_model.note(user_text)
+            except Exception as e:
+                log.error("user model note failed: %s", e)
+        if self.self_model is not None:
+            try:
+                self.self_model.record(self.self_model.assess(recalled, feeling))
+            except Exception as e:
+                log.error("self model record failed: %s", e)
 
         if self.affect is not None:
             try:
