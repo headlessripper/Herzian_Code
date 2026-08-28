@@ -67,6 +67,12 @@ class GlobalWorkspace:
         semantic = self._recall_semantic(user_text)
         episodes = self._recall_episodes(user_text)
         recalled = semantic + [e.text for e in episodes]
+        # Dedupe while preserving order
+        deduped = []
+        for r in recalled:
+            if r not in deduped:
+                deduped.append(r)
+        recalled = deduped
         if recalled:
             self._say_thought("recalling: " + "; ".join(recalled[:2]))
 
@@ -79,7 +85,7 @@ class GlobalWorkspace:
     # ---- recall -----------------------------------------------------------
     def _recall_semantic(self, text: str) -> list[str]:
         try:
-            return list(self.memory.recall(text).observations[:4])
+            return list(self.memory.recall(text, reinforce=False).observations[:4])
         except Exception as e:
             log.error("semantic recall failed: %s", e)
             return []

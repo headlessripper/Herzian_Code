@@ -74,3 +74,13 @@ def test_empty_input_returns_empty(tmp_path):
     mem = GraphMemory(str(tmp_path / "m.sqlite"))
     ws = GlobalWorkspace(llm=FakeLLM(), memory=mem)
     assert ws.process("   ") == ""
+
+
+def test_recalled_bullets_are_deduped(tmp_path):
+    mem = GraphMemory(str(tmp_path / "m.sqlite"))
+    mem.remember("nate loves cognitive science", mentions=["nate", "cognitive", "science"])
+    llm = FakeLLM("ok")
+    ws = GlobalWorkspace(llm=llm, memory=mem)
+    ws.process("tell me about nate and cognitive science")
+    prompt = llm.calls[-1][0]
+    assert prompt.count("nate loves cognitive science") <= 1
