@@ -5,13 +5,23 @@ WorldModel, LLMRunner) and is wired into the Brain class via mind.py.
 """
 
 from PySide6.QtCore import Qt, QTimer, Signal, QElapsedTimer, QObject, QThreadPool, QRunnable
-from PySide6.QtWidgets import QApplication, QWidget, QTextBrowser, QSplashScreen, QLineEdit, QGridLayout, QVBoxLayout
+from PySide6.QtWidgets import QApplication, QWidget, QTextBrowser, QSplashScreen, QLineEdit, QGridLayout, QVBoxLayout, QHBoxLayout, QLabel
 import logging
 import re
 import os
-import pyttsx3
 import asyncio
-import speech_recognition as sr
+
+# Load llama_cpp's native library BEFORE openvox. openvox pulls in torch, whose
+# bundled runtime DLLs otherwise shadow a dependency of llama.dll and break its
+# load with WinError 127 ("specified procedure could not be found"). Importing
+# llama_cpp first wins the DLL search order so the local model still loads.
+try:
+    import llama_cpp  # noqa: F401
+except Exception:
+    pass
+
+from openvox.tts import TTSEngine
+from openvox.stt import STTEngine
 import warnings
 warnings.filterwarnings("ignore", category=DeprecationWarning)
 warnings.filterwarnings("ignore", category=Warning)
@@ -66,13 +76,11 @@ def set_dark_theme(self):
     """)
 
 
-tts_engine = pyttsx3.init()
-tts_lock = threading.Lock()
-voices = tts_engine.getProperty('voices')
-
-# Initialize the TTS engine and a thread lock
+# OpenVox is the single, fully-offline voice stack for both speaking (TTS) and
+# listening (STT). No cloud, no API keys — audio never leaves the machine.
 tts_engine = None
 tts_lock = threading.Lock()  # Lock for thread-safe TTS
+_tts_speed = None            # cached speaking-rate multiplier (from settings)
 
 # Load TTS settings from tts_settings.json
 TTS_CONFIG_FILE = "tts_settings.json"
@@ -83,57 +91,92 @@ def load_tts_settings():
         with open(TTS_CONFIG_FILE, "r") as file:
             return json.load(file)
     except (FileNotFoundError, json.JSONDecodeError):
-        logging.warning("TTS settings file not found or invalid. Using default settings.")
+        logging.info("TTS settings file not found or invalid. Using default settings.")
         return {
-            "volume": None,
-            "rate": None,
-            "voice": None  # No voice selected (can be handled accordingly)
+            "voice": None,  # OpenVox built-in voice name (e.g. "af_heart") or an .ovx profile path
+            "speed": None,  # optional speaking rate multiplier
         }
 
 def initialize_tts():
-    global tts_engine
-    if tts_engine is None:
-        tts_engine = pyttsx3.init()
-    
-    # Load TTS settings from file
+    """Build the OpenVox TTS engine. It auto-selects the GPU when available and
+    falls back to CPU. The voice is a built-in name or an .ovx profile path.
+    Settings are read once here and cached, not re-read on every utterance."""
+    global tts_engine, _tts_speed
     tts_settings = load_tts_settings()
-    
-    # Get available voices
-    voices = tts_engine.getProperty('voices')
-    
-    # Set the voice based on the saved registry path
-    selected_voice_path = tts_settings.get("voice")
-    
-    if selected_voice_path:
-        # Iterate through available voices and match by registry path
-        for voice in voices:
-            if voice.id == selected_voice_path:
-                tts_engine.setProperty('voice', voice.id)
-                break
-    else:
-        # If no voice is set, default to the first available voice
-        tts_engine.setProperty('voice', voices[0].id)
-    
-    # Set volume and rate from settings
-    tts_engine.setProperty('rate', tts_settings.get("rate", 180))
-    tts_engine.setProperty('volume', tts_settings.get("volume", 1.0))
+    _tts_speed = tts_settings.get("speed")
+    voice = tts_settings.get("voice") or "af_heart"
+    if tts_engine is None:
+        tts_engine = TTSEngine(voice=voice)
 
 def external_speak(audio):
     with tts_lock:  # Ensure thread-safe operation of TTS engine
         if tts_engine is None:
-            logging.error("TTS engine is not initialized. Reinitializing now...")
+            logging.info("TTS engine not initialized yet; initializing now...")
             initialize_tts()
-        
+
         if tts_engine:
-            tts_engine.say(audio)
-            tts_engine.runAndWait()
+            if _tts_speed:
+                tts_engine.say(audio, speed=_tts_speed)
+            else:
+                tts_engine.say(audio)  # synthesize and speak, fully offline
         else:
             logging.error("Failed to initialize TTS engine.")
 
-# Speech recognition setup (left intact — to be replaced by a single voice
-# package in the next phase).
-recognizer = sr.Recognizer()
-microphone = sr.Microphone()
+# Speech recognition setup — OpenVox streaming STT (neural VAD, offline). Built
+# lazily so startup stays fast and the model only loads once we listen. The model
+# is configurable so you can switch it without editing code (see below); it
+# defaults to distil-large-v3 (near large-v3 accuracy at a fraction of the cost,
+# far more accurate than base, which mis-heard commands in earlier runs).
+stt_engine = None
+
+# STT settings live in stt_settings.json (mirrors tts_settings.json):
+#   {"model": "distil-large-v3", "language": "en", "device": null}
+# model    — tiny | base | small | distil-large-v3 | large-v3
+# device   — "cuda" | "cpu" | null (null = auto-detect, CPU fallback)
+# The ALPHA_STT_MODEL env var overrides "model" for quick one-off switches.
+STT_CONFIG_FILE = "stt_settings.json"
+
+def load_stt_settings():
+    import json
+    defaults = {"model": "distil-large-v3", "language": "en", "device": None}
+    try:
+        with open(STT_CONFIG_FILE, "r") as file:
+            file_settings = json.load(file)
+    except (FileNotFoundError, json.JSONDecodeError):
+        logging.info("STT settings file not found or invalid. Using default settings.")
+        file_settings = {}
+    # File values override defaults (ignore nulls); env var wins over everything.
+    merged = {**defaults, **{k: v for k, v in file_settings.items() if v is not None}}
+    env_model = os.environ.get("ALPHA_STT_MODEL")
+    if env_model:
+        merged["model"] = env_model
+    return merged
+
+def get_stt_engine():
+    global stt_engine
+    if stt_engine is None:
+        cfg = load_stt_settings()
+        kwargs = {"model": cfg["model"], "language": cfg["language"]}
+        # Only pass device when set; otherwise let OpenVox auto-detect (GPU with
+        # automatic CPU fallback).
+        if cfg.get("device"):
+            kwargs["device"] = cfg["device"]
+        logging.info(f"Loading STT model '{cfg['model']}' (device={cfg.get('device') or 'auto'})")
+        stt_engine = STTEngine(**kwargs)
+    return stt_engine
+
+
+def _ui(name, value=""):
+    """Narrate an event to the Window if one exists. Qt marshals the emit onto
+    the GUI thread, so this is safe to call from Brain's background threads.
+    A no-op when running headless (no window)."""
+    if window is not None and getattr(window, "signals", None) is not None:
+        sig = getattr(window.signals, name, None)
+        if sig is not None:
+            try:
+                sig.emit(value)
+            except Exception:
+                pass
 
 # --- Local LLM: Alpha.gguf (Llama 3.2 1B Instruct) via llama-cpp-python ---
 # Replaces the old OpenRouter cloud calls. Loaded lazily on first use so startup
@@ -177,12 +220,12 @@ class SplashScreen(QSplashScreen):
     def __init__(self):
         from PySide6.QtGui import QPixmap
         """Initialize the splash screen with a given image."""
-        splash_pix = pixmap_path = self.find_pixmap('background/icon.png')  # Try to find the icon
+        splash_pix = pixmap_path = self.find_pixmap('UI_Assets/icon.png')  # Try to find the icon
         # Set the icon if it's found, otherwise use a fallback
         if pixmap_path:
             QPixmap(pixmap_path)
         else:
-            QPixmap('background/icon.png')
+            QPixmap('UI_Assets/icon.png')
         splash_pix = QPixmap(pixmap_path)  # Path to the splash screen image
         super().__init__(splash_pix, Qt.WindowType.FramelessWindowHint)
 
@@ -198,7 +241,7 @@ class SplashScreen(QSplashScreen):
 
         possible_paths = [
             os.path.join(script_dir, icon_name),
-            os.path.join(script_dir, 'background', icon_name),
+            os.path.join(script_dir, 'UI_Assets', icon_name),
             os.path.abspath(os.path.join(script_dir, os.pardir, icon_name)),
         ]
 
@@ -242,13 +285,208 @@ class _ReplyWorker(QRunnable):
         self.signals.done.emit(reply)
 
 
-class Window(QWidget):
-    """Alpha's minimal shell: text in, the local model's reply out.
+class UISignals(QObject):
+    """Thread-safe bridge from Brain (running on a background thread) to the
+    Window. Qt marshals each emit onto the GUI thread via a queued connection,
+    so Brain can narrate itself from anywhere without touching widgets directly."""
+    state = Signal(str)     # 'listening' | 'thinking' | 'speaking' | 'waking'
+    heard = Signal(str)     # the raw text STT recognized (whether or not it woke Alpha)
+    thought = Signal(str)   # a line of Alpha's inner monologue
+    said = Signal(str)      # what Alpha speaks aloud
+    feeling = Signal(str)   # current emotion label -> tints the eye
 
-    The intelligence — associative memory, the cognitive loop, learning — lives in
-    Brain/mind. This window is a thin surface onto the local model; `self.loader`
-    is the shared busy indicator Brain toggles through the module-level `window`.
-    """
+
+# Map Alpha's feeling to an iris hue so the eye's color *is* its mood.
+_FEELING_COLORS = {
+    "excited": (255, 90, 40), "happy": (255, 170, 40), "content": (120, 210, 150),
+    "calm": (90, 190, 220), "curious": (150, 130, 255), "gloomy": (90, 110, 160),
+    "sad": (70, 90, 150), "anxious": (230, 200, 70), "angry": (255, 50, 50),
+}
+_DEFAULT_IRIS = (255, 40, 40)  # Alpha's signature red
+
+
+class AlphaEye(QWidget):
+    """Alpha, looking back at you through the glass.
+
+    An iris that emerges from darkness rather than a drawn-on cartoon eye: a deep
+    radial base, fine seeded fibers, a limbal ring and layered speculars give it
+    real depth. Its behavior reads its state — attentive and locked to you when
+    listening, wandering and churning while thinking, breathing while it speaks.
+    Colour is its mood. The fibers are precomputed with a fixed seed so they hold
+    still instead of flickering frame to frame."""
+    def __init__(self, parent=None):
+        import math, random
+        super().__init__(parent)
+        self.setMinimumSize(320, 320)
+        # Transparent so the iris blends into the window's gradient with no square.
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        self._state = "listening"
+        self._iris = _DEFAULT_IRIS
+        self._speak_energy = 0.0   # brief bump each time Alpha speaks
+        # Stable iris fibers: (angle, inner_frac, outer_frac, alpha, width).
+        rng = random.Random(7)
+        self._fibers = []
+        for _ in range(170):
+            self._fibers.append((
+                rng.uniform(0, 2 * math.pi),
+                rng.uniform(0.18, 0.36),
+                rng.uniform(0.70, 0.99),
+                rng.randint(14, 66),
+                rng.choice([1, 1, 1, 2]),
+            ))
+        self.time = QElapsedTimer(); self.time.start()
+        self.timer = QTimer(self)
+        self.timer.timeout.connect(self.update)
+        self.timer.start(16)  # ~60fps
+
+    def set_state(self, state):
+        self._state = state
+        if state == "speaking":
+            self._speak_energy = 1.0
+
+    def set_feeling(self, feeling):
+        if feeling:
+            self._iris = _FEELING_COLORS.get(str(feeling).lower(), self._iris)
+
+    def paintEvent(self, event):
+        from PySide6.QtGui import QColor, QPainter, QBrush, QPen, QRadialGradient
+        import math
+        t = self.time.elapsed() / 1000.0
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+
+        w, h = self.width(), self.height()
+        cx, cy = w / 2, h / 2
+        R = min(w, h) / 2 - 22
+        state = self._state
+        ir, ig, ib = self._iris
+        bright = lambda d: QColor(min(255, ir + d), min(255, ig + d), min(255, ib + d))
+        breathe = 0.5 + 0.5 * math.sin(t * 1.4)
+        self._speak_energy = max(0.0, self._speak_energy - 0.04)
+
+        # Pupil dilation, gaze drift, and overall "energy" per state.
+        if state == "listening":
+            dil = 0.30 + 0.04 * math.sin(t * 2.6); gx = gy = 0.0; energy = 0.60
+        elif state == "thinking":
+            dil = 0.19 + 0.02 * math.sin(t * 7.0)
+            gx = 0.08 * math.cos(t * 1.9); gy = 0.06 * math.sin(t * 1.5); energy = 0.45
+        elif state == "speaking":
+            dil = 0.26 + 0.12 * self._speak_energy; gx = gy = 0.0
+            energy = 0.5 + 0.5 * self._speak_energy
+        else:  # waking / idle
+            dil = 0.16 + 0.04 * breathe
+            gx = 0.05 * math.sin(t * 0.6); gy = 0.04 * math.cos(t * 0.5); energy = 0.32
+
+        px = cx + gx * R; py = cy + gy * R
+        iris_r = R * 0.66
+        p.setPen(Qt.PenStyle.NoPen)
+
+        # 1) atmosphere — a broad, soft mood glow that fades to nothing before the
+        # widget edge (radius bounded so it never clips into a visible square).
+        gr = min(w, h) * 0.5
+        glow = QRadialGradient(cx, cy, gr)
+        ga = int(46 * (0.6 + 0.7 * energy))
+        glow.setColorAt(0.0, QColor(ir, ig, ib, ga))
+        glow.setColorAt(0.42, QColor(ir, ig, ib, ga // 3))
+        glow.setColorAt(1.0, QColor(0, 0, 0, 0))
+        p.setBrush(QBrush(glow))
+        p.drawEllipse(int(cx - gr), int(cy - gr), int(2 * gr), int(2 * gr))
+
+        # 2) socket — a soft dark disc so the iris emerges from black (no hard rim).
+        socket = QRadialGradient(cx, cy, R * 1.1)
+        socket.setColorAt(0.0, QColor(15, 16, 22))
+        socket.setColorAt(0.70, QColor(8, 9, 13))
+        socket.setColorAt(1.0, QColor(0, 0, 0, 0))
+        p.setBrush(QBrush(socket))
+        p.drawEllipse(int(cx - R * 1.1), int(cy - R * 1.1), int(R * 2.2), int(R * 2.2))
+
+        # 3) iris base — dark around the pupil, luminous mid, dark limbal edge.
+        base = QRadialGradient(px, py, iris_r)
+        base.setColorAt(0.00, QColor(int(ir * 0.34), int(ig * 0.34), int(ib * 0.34)))
+        base.setColorAt(0.34, bright(28))
+        base.setColorAt(0.80, QColor(ir, ig, ib))
+        base.setColorAt(1.00, QColor(int(ir * 0.26), int(ig * 0.26), int(ib * 0.26)))
+        p.setBrush(QBrush(base))
+        p.drawEllipse(int(px - iris_r), int(py - iris_r), int(2 * iris_r), int(2 * iris_r))
+
+        # 4) fine fibers — stable, gently rotating; churn faster while thinking.
+        spin = t * (0.9 if state == "thinking" else 0.14)
+        for a, inner, outer, alpha, width in self._fibers:
+            aa = a + spin
+            x1 = px + math.cos(aa) * iris_r * inner; y1 = py + math.sin(aa) * iris_r * inner
+            x2 = px + math.cos(aa) * iris_r * outer; y2 = py + math.sin(aa) * iris_r * outer
+            c = bright(72); c.setAlpha(int(alpha * (0.7 + 0.6 * energy)))
+            p.setPen(QPen(c, width))
+            p.drawLine(int(x1), int(y1), int(x2), int(y2))
+
+        # 5) inner glow ring hugging the pupil.
+        inner_glow = QRadialGradient(px, py, iris_r * 0.52)
+        inner_glow.setColorAt(0.0, QColor(0, 0, 0, 0))
+        inner_glow.setColorAt(0.72, QColor(0, 0, 0, 0))
+        gc = bright(90); gc.setAlpha(110)
+        inner_glow.setColorAt(1.0, gc)
+        p.setBrush(QBrush(inner_glow)); p.setPen(Qt.PenStyle.NoPen)
+        p.drawEllipse(int(px - iris_r * 0.52), int(py - iris_r * 0.52), int(iris_r * 1.04), int(iris_r * 1.04))
+
+        # 6) limbal ring — a crisp dark edge, with a faint mood rim inside it.
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.setPen(QPen(QColor(0, 0, 0, 160), max(2, int(iris_r * 0.055))))
+        p.drawEllipse(int(px - iris_r), int(py - iris_r), int(2 * iris_r), int(2 * iris_r))
+        rim = QColor(ir, ig, ib); rim.setAlpha(90)
+        p.setPen(QPen(rim, 1))
+        p.drawEllipse(int(px - iris_r * 0.955), int(py - iris_r * 0.955), int(2 * iris_r * 0.955), int(2 * iris_r * 0.955))
+
+        # 7) pupil — near-black, with a faint mood rim.
+        pr = iris_r * dil
+        p.setBrush(QBrush(QColor(3, 3, 5))); p.setPen(Qt.PenStyle.NoPen)
+        p.drawEllipse(int(px - pr), int(py - pr), int(2 * pr), int(2 * pr))
+        pc = bright(40); pc.setAlpha(70)
+        p.setBrush(Qt.BrushStyle.NoBrush); p.setPen(QPen(pc, 1))
+        p.drawEllipse(int(px - pr), int(py - pr), int(2 * pr), int(2 * pr))
+
+        # 8) speculars — a soft sheen plus a crisp catch-light: the spark of life.
+        p.setPen(Qt.PenStyle.NoPen)
+        sheen = QRadialGradient(px - iris_r * 0.30, py - iris_r * 0.34, iris_r * 0.55)
+        sheen.setColorAt(0.0, QColor(255, 255, 255, 55))
+        sheen.setColorAt(1.0, QColor(255, 255, 255, 0))
+        p.setBrush(QBrush(sheen))
+        p.drawEllipse(int(px - iris_r * 0.85), int(py - iris_r * 0.89), int(iris_r * 1.1), int(iris_r * 1.1))
+        clr = max(1.6, pr * 0.40)
+        p.setBrush(QBrush(QColor(255, 255, 255, 235)))
+        p.drawEllipse(int(px - pr * 0.52 - clr), int(py - pr * 0.6 - clr), int(2 * clr), int(2 * clr))
+        p.setBrush(QBrush(QColor(255, 255, 255, 90)))
+        s2 = clr * 0.5
+        p.drawEllipse(int(px + pr * 0.32), int(py + pr * 0.18), int(2 * s2), int(2 * s2))
+
+        # 9) state accents, all rendered outside the iris so they never muddy it.
+        if state == "listening":
+            for k in range(2):
+                phase = ((t * 0.6) + k * 0.5) % 1.0
+                rr = iris_r * (1.14 + phase * 0.9)
+                p.setBrush(Qt.BrushStyle.NoBrush)
+                p.setPen(QPen(QColor(ir, ig, ib, int(85 * (1 - phase))), 1.4))
+                p.drawEllipse(int(cx - rr), int(cy - rr), int(2 * rr), int(2 * rr))
+        elif state == "thinking":
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.setPen(QPen(QColor(ir, ig, ib, 170), 2))
+            start = int((-t * 120) % 360) * 16
+            rr = R * 1.04
+            p.drawArc(int(cx - rr), int(cy - rr), int(2 * rr), int(2 * rr), start, 62 * 16)
+        elif state == "speaking":
+            rr = iris_r * (1.12 + 0.10 * self._speak_energy)
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.setPen(QPen(QColor(ir, ig, ib, int(120 * (0.4 + self._speak_energy))), 2))
+            p.drawEllipse(int(cx - rr), int(cy - rr), int(2 * rr), int(2 * rr))
+
+
+class Window(QWidget):
+    """Alpha's window: not a chat box but a presence. A living eye watches from
+    the glass; beneath it, Alpha names its state, shows what it just heard, and
+    streams its own thoughts and replies. Text input still works for a quiet turn.
+
+    Intelligence lives in Brain/mind; the Window subscribes to Brain via `signals`
+    (a UISignals) so the cognitive loop can narrate itself onto these widgets from
+    its background thread."""
     def __init__(self, cli_window=None):
         super().__init__()
         self.cli_window = cli_window
@@ -256,50 +494,123 @@ class Window(QWidget):
         self.API_KEY = None
         # Set by Brain.__init__ once it boots (so the window can think through it).
         self.brain = None
+        self.signals = UISignals()
         self._build_ui()
+        self._connect_signals()
 
     def _build_ui(self):
         from PySide6.QtGui import QFont, QIcon
         self.setWindowTitle('Alpha-X')
-        self.setFixedSize(600, 450)
+        self.setFixedSize(560, 700)
 
-        icon_path = self.find_icon('background/icon.png')
+        icon_path = self.find_icon('UI_Assets/icon.png')
         if icon_path:
             self.setWindowIcon(QIcon(icon_path))
 
-        layout = QGridLayout()
-        layout.setContentsMargins(20, 20, 20, 20)
-        layout.setSpacing(15)
+        # One cohesive dark surface — a whisper of a vertical gradient, scoped to
+        # this window so it never bleeds onto the children (which style themselves).
+        self.setObjectName("AlphaWindow")
+        self.setStyleSheet(
+            "#AlphaWindow{background:qlineargradient(x1:0,y1:0,x2:0,y2:1,"
+            " stop:0 #0a0b10, stop:1 #050608);}")
+        self._accent = _DEFAULT_IRIS
 
-        # Busy indicator (Brain toggles this via the shared `window` global).
-        self.loader = Loader()
-        self.loader.setFixedSize(30, 40)
-        self.loader.setVisible(False)
-        container = QWidget(self)
-        container.setStyleSheet("background-color: #000000; border-radius: 10px;")
-        container.setFixedSize(50, 50)
-        cl = QVBoxLayout(container)
-        cl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        cl.addWidget(self.loader)
-        layout.addWidget(container, 4, 0, 1, 3, Qt.AlignmentFlag.AlignCenter)
+        root = QVBoxLayout(self)
+        root.setContentsMargins(34, 30, 34, 26)
+        root.setSpacing(10)
 
-        # Input
-        self.search_bar = QLineEdit(self)
-        self.search_bar.setPlaceholderText('Ask Alpha-X')
-        self.search_bar.returnPressed.connect(self.execute_command)
-        self.search_bar.setStyleSheet(
-            "padding: 10px; font-size: 14px; border-radius: 5px; color: #FFFFFF;"
-        )
-        layout.addWidget(self.search_bar, 0, 0, 1, 2)
+        root.addStretch(1)
 
-        # Output
+        # The presence — Alpha's eye, watching. It fills the width so its glow sits
+        # on black (no square); height is fixed so min(w,h) drives the eye size.
+        self.eye = AlphaEye(self)
+        self.eye.setFixedHeight(360)
+        root.addWidget(self.eye)
+
+        # State line: what Alpha is doing right now (tinted by its mood).
+        self.state_label = QLabel("WAKING")
+        self.state_label.setAlignment(Qt.AlignmentFlag.AlignHCenter)
+        self._style_state_label(self._accent)
+        root.addWidget(self.state_label)
+
+        # What Alpha just heard (live caption of recognized speech).
+        self.heard_label = QLabel("")
+        self.heard_label.setAlignment(Qt.AlignmentFlag.AlignHCenter)
+        self.heard_label.setWordWrap(True)
+        self.heard_label.setStyleSheet(
+            "color:#dfe2ea; font-family:'Segoe UI'; font-size:17px;"
+            " font-weight:300; font-style:italic; padding:4px 12px;")
+        root.addWidget(self.heard_label)
+
+        root.addSpacing(6)
+
+        # The thought stream: Alpha's inner monologue and its replies — borderless,
+        # floating on the dark so it reads as subtitles, not a chat box.
         self.text_browser = QTextBrowser()
         self.text_browser.setOpenExternalLinks(True)
-        self.text_browser.setFont(QFont('Arial', 12))
-        layout.addWidget(self.text_browser, 1, 0, 3, 3)
+        self.text_browser.setFont(QFont('Segoe UI', 10))
+        self.text_browser.setFrameStyle(0)
+        self.text_browser.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        self.text_browser.setStyleSheet(
+            "QTextBrowser{background:transparent; border:none; color:#8a90a0;}"
+            "QScrollBar:vertical{background:transparent;width:6px;margin:0;}"
+            "QScrollBar::handle:vertical{background:#23262f;border-radius:3px;min-height:24px;}"
+            "QScrollBar::add-line:vertical,QScrollBar::sub-line:vertical{height:0;}")
+        root.addWidget(self.text_browser, 2)
 
-        self.setLayout(layout)
-        set_dark_theme(self)
+        # Input — a quiet way to speak to Alpha without the mic.
+        self.search_bar = QLineEdit(self)
+        self.search_bar.setPlaceholderText('type to Alpha…')
+        self.search_bar.returnPressed.connect(self.execute_command)
+        self.search_bar.setStyleSheet(
+            "QLineEdit{background:#111319; color:#e8eaf0; padding:12px 16px;"
+            " font-family:'Segoe UI'; font-size:13px; border:1px solid #1b1e27;"
+            " border-radius:13px; selection-background-color:#33240f;}"
+            "QLineEdit:focus{border:1px solid rgba(255,120,90,0.55);}")
+        root.addWidget(self.search_bar)
+
+        self.setLayout(root)
+        # keep the loader name alive for any legacy caller; it's a no-op stand-in.
+        self.loader = _LoaderShim(self.eye)
+
+    def _style_state_label(self, accent):
+        r, g, b = accent
+        self.state_label.setStyleSheet(
+            f"color:rgb({r},{g},{b}); font-family:'Segoe UI'; font-size:11px;"
+            " font-weight:700; letter-spacing:6px; padding-top:6px;")
+
+    def _connect_signals(self):
+        self.signals.state.connect(self._on_state)
+        self.signals.heard.connect(self._on_heard)
+        self.signals.thought.connect(self._on_thought)
+        self.signals.said.connect(self._on_said)
+        self.signals.feeling.connect(self._on_feeling)
+
+    # ---- slots (run on the GUI thread) -----------------------------------
+    def _on_state(self, state):
+        self.eye.set_state(state)
+        self.state_label.setText(str(state).upper())
+
+    def _on_feeling(self, feeling):
+        self.eye.set_feeling(feeling)
+        self._accent = _FEELING_COLORS.get(str(feeling).lower(), self._accent)
+        self._style_state_label(self._accent)
+
+    def _on_heard(self, text):
+        if text:
+            self.heard_label.setText(f"“{text}”")
+
+    def _on_thought(self, text):
+        if text:
+            self.text_browser.append(
+                f"<div style='color:#565b69; margin:3px 0'>— {text}</div>")
+
+    def _on_said(self, text):
+        if text:
+            r, g, b = self._accent
+            self.text_browser.append(
+                f"<div style='color:#e7e3df; margin:7px 0; font-size:14px'>"
+                f"<span style='color:rgb({r},{g},{b})'>▸ </span>{text}</div>")
 
     def execute_command(self):
         """Send the typed prompt through Alpha's cognitive loop on a worker
@@ -308,20 +619,23 @@ class Window(QWidget):
         if not user_command:
             return
         self.search_bar.clear()
-        self.text_browser.append(f"<b>You:</b> {user_command}")
-        self.loader.setVisible(True)
+        self.text_browser.append(
+            f"<div style='color:#6f7688; margin:7px 0; font-size:14px'>"
+            f"<span style='color:#464c5b'>you&nbsp;&nbsp;</span>{user_command}</div>")
+        self.heard_label.setText(f"“{user_command}”")
+        self.signals.state.emit("thinking")
         self._worker = _ReplyWorker(user_command, brain=self.brain)
         self._worker.signals.done.connect(self._on_reply)
         QThreadPool.globalInstance().start(self._worker)
 
     def _on_reply(self, reply):
-        self.loader.setVisible(False)
-        self.text_browser.append(f"<b>Alpha:</b> {reply}")
+        self.signals.state.emit("listening")
+        self._on_said(reply)
 
     def find_icon(self, icon_name):
         base = os.path.dirname(os.path.realpath(__file__))
         for p in (os.path.join(base, icon_name),
-                  os.path.join(base, 'background', icon_name)):
+                  os.path.join(base, 'UI_Assets', icon_name)):
             if os.path.exists(p):
                 return p
         return None
@@ -333,81 +647,13 @@ class Window(QWidget):
         event.accept()
 
 
-class Loader(QWidget):
-    def __init__(self):
-        super().__init__()
-
-        self.setWindowTitle("Speech Simulation Loader")
-        self.setFixedSize(100, 100)  # Set a smaller size for the loader
-        self.setStyleSheet("background-color: #ffffff; color: #E0E0E0; padding: 10px; border-radius: 5px;")  # Make the background transparent
-        self.setWindowFlags(Qt.WindowType.FramelessWindowHint | Qt.WindowType.Tool)
-        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
-
-        # Variables for animation
-        self.max_radius = 10  # Smaller max radius for the loader
-        self.min_radius = 5  # Smaller min radius for the loader
-        self.circles = []
-
-        # Use QElapsedTimer for accurate timing in PySide6
-        self.time = QElapsedTimer()
-        self.time.start()  # Start the timer
-
-        # Create the initial circles for animation
-        for i in range(5):
-            self.circles.append({
-                'radius': self.min_radius,
-                'angle': i * (360 / 5)
-            })
-
-        # Timer for animation
-        self.timer = QTimer(self)
-        self.timer.timeout.connect(self.update_loader)
-        self.timer.start(10)  # Update every 10 ms
-
-    def paintEvent(self, event):
-        from PySide6.QtGui import QColor, QPainter, QBrush
-        import math
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-
-        # Get center position of the window
-        center_x = self.width() / 2
-        center_y = self.height() / 2
-
-        # Draw each circle with its own properties
-        for circle in self.circles:
-            # Adjust position based on angle and a circular motion pattern
-            x = center_x + math.cos(math.radians(circle['angle'])) * 10  # Adjust for better spacing
-            y = center_y + math.sin(math.radians(circle['angle'])) * 10 # Adjust for better spacing
-
-            painter.setPen(Qt.PenStyle.NoPen)
-
-            # Color effect based on radius size
-            color = QColor(255, 0, 0)
-            color.setAlpha(180)  # Keep the opacity fixed for better effect
-            painter.setBrush(QBrush(color))
-
-            # Draw the circle
-            painter.drawEllipse(x - circle['radius'] / 2, y - circle['radius'] / 2, circle['radius'], circle['radius'])
-
-    def update_loader(self):
-        import math
-        # Update each circle to simulate speech-like pulsation
-        elapsed_time = self.time.elapsed()  # Get elapsed time in milliseconds
-        for circle in self.circles:
-            # Simulate a fluctuation similar to speech audio waveforms
-            fluctuation = math.sin(elapsed_time / 1000 * 2 * math.pi)  # Sine wave for smooth up/down motion
-            circle['radius'] = self.min_radius + fluctuation * (self.max_radius - self.min_radius)
-
-            # Make sure the radius stays within bounds
-            circle['radius'] = max(self.min_radius, min(circle['radius'], self.max_radius))
-
-            # Rotate the circle over time for dynamic effect
-            circle['angle'] += 3
-            if circle['angle'] >= 360:
-                circle['angle'] -= 360
-
-        self.update()  # Trigger a repaint
+class _LoaderShim:
+    """Back-compat stand-in for the old `window.loader`. The eye now conveys busy
+    state, so setVisible is a no-op that simply nudges the eye's state."""
+    def __init__(self, eye):
+        self._eye = eye
+    def setVisible(self, visible):
+        pass
 
 class Brain:
     def __init__(self, json_file="Alarm_sound.json", window=None):
@@ -437,9 +683,6 @@ class Brain:
         # Memory is no longer wiped. This is how often the graph is gently decayed
         # (consolidated), not deleted.
         self.consolidation_interval = 60 * 60  # 1 hour in seconds
-        self.sleep_event = threading.Event()
-        self.is_sleeping = False
-        self.listening_thread = threading.Thread(target=self.listen_for_wake_word, daemon=False)
 
         # Create cursors
         self.memory_cursor = self.memory_conn.cursor()
@@ -460,6 +703,9 @@ class Brain:
         self.mind = None
         self._load_identity()   # who Alpha is (persona + temperament)
         self._init_mind()       # ...applied into the cognitive loop here
+        self._init_workspace()  # conversational cognitive core (Global Workspace)
+        import atexit
+        atexit.register(self._shutdown_memory)  # durable memory flush on exit
 
         # Loader set to off
         self.window = window
@@ -486,13 +732,21 @@ class Brain:
         return os.path.join(base_dir, relative_path)
         
     def say(self, text):
-        """Everything Alpha says goes through here: it speaks aloud, and if a GUI
-        turn is capturing, the text is collected so the window can show it too."""
+        """Everything Alpha says goes through here: it speaks aloud, narrates the
+        line to the window, and — during a GUI turn — collects the text so the
+        worker can show it. The eye pulses 'speaking' for the duration."""
         if not text:
             return
-        if self._reply_buffer is not None:
+        gui_turn = self._reply_buffer is not None
+        if gui_turn:
+            # The GUI worker will display this reply; don't double-narrate it,
+            # just capture it.
             self._reply_buffer.append(str(text))
+        else:
+            _ui("said", str(text))
+        _ui("state", "speaking")
         external_speak(text)
+        _ui("state", "listening")
 
     def respond(self, text):
         """Alpha's default action: answer as *itself*, reasoning over what it
@@ -579,6 +833,38 @@ class Brain:
             logging.error(f"Failed to build AlphaMind: {e}")
             self.mind = None
 
+    def _init_workspace(self):
+        """Build the Global Workspace — Alpha's conversational cognitive core. It
+        reuses the mind's durable memory and affect, this individual's identity,
+        and the shared local model, and narrates its inner monologue to the UI."""
+        self.workspace = None
+        if self.mind is None:
+            logging.warning("No mind; workspace unavailable (degraded to respond()).")
+            return
+        try:
+            from Cognition import GlobalWorkspace
+            self.workspace = GlobalWorkspace(
+                llm=LazyLLM(),
+                memory=self.mind.memory,
+                affect=self.mind.affect,
+                identity=self.identity,
+                narrate=lambda kind, text: _ui(kind, text),
+            )
+            logging.info("GlobalWorkspace online.")
+        except Exception as e:
+            logging.error(f"Failed to build GlobalWorkspace: {e}")
+            self.workspace = None
+
+    def _shutdown_memory(self):
+        """Flush and close durable memory on exit so nothing is lost and the DB
+        file is complete. Registered with atexit; safe to call more than once."""
+        try:
+            if self.mind is not None and getattr(self.mind, "memory", None) is not None:
+                self.mind.memory.checkpoint()
+                self.mind.memory.close()
+        except Exception as e:
+            logging.error(f"Memory shutdown error: {e}")
+
     def _register_capabilities(self, mind):
         """Expose what Alpha can *do* to the cognitive loop — no keywords, no
         patterns, no command table. The model reasons over the situation and what
@@ -643,136 +929,85 @@ class Brain:
                     identity = getattr(self, "identity", None)
                     decay = identity.temperament.memory_retention if identity else 0.98
                     removed = self.mind.consolidate(decay=decay, floor=0.05)
+                    self.mind.memory.checkpoint()  # fold WAL into the main DB file
                     logging.info(f"Memory consolidated (pruned {removed} faded links).")
                 except Exception as e:
                     logging.error(f"Consolidation error: {e}")
 
     async def run_assistant(self):
-        import time
+        # Give the mind a moment to finish booting before we open the mic.
         await asyncio.sleep(10)
-        #self.wish_me()
+        # recognize_speech owns the microphone: it streams finals from OpenVox and
+        # acts on wake-word commands until self.listening goes False. It is the
+        # single listen loop — no busy-wait wrapper, no second stream elsewhere.
+        self.recognize_speech()
 
-        while True:
-            if not self.suspended:
-                # Ensure 'window' is initialized before accessing its attributes
-                if window is not None:
-                    if hasattr(window, "loader"):
-                        window.loader.setVisible(False)
-                    else:
-                        logging.error("Error: 'loader' not found in window!")
-                else:
-                    logging.error("Error: window is not initialized!")
+    def _set_loader(self, visible):
+        """Toggle the busy indicator if the window and its loader exist."""
+        if window is not None and hasattr(window, "loader"):
+            window.loader.setVisible(visible)
 
-                command = self.recognize_speech()
-                if command:
-                    if window is not None and hasattr(window, "loader"):
-                        window.loader.setVisible(True)
-                    self.think(command)
-                        
-            time.sleep(0.000001)  # Minimal sleep to prevent 100% CPU usage
+    # Wake words that open a turn. A bare "hey"/"hi" is treated as a greeting.
+    WAKE_WORDS = ("hey", "hi")
+
+    def _command_after_wake(self, text):
+        """If the utterance opens with a wake word ('hey'/'hi'), return the command
+        that follows it (or the greeting itself if nothing follows); otherwise
+        None. Matched on a word boundary so 'history' or 'height' don't trigger."""
+        low = text.lower().lstrip()
+        for w in self.WAKE_WORDS:
+            if low == w or low[:len(w) + 1] in (w + " ", w + ",", w + ".", w + "!", w + "?"):
+                rest = text.lstrip()[len(w):].lstrip(" ,.!?").strip()
+                return rest if rest else text.strip()
+        return None
 
     def recognize_speech(self):
-        import time
-        import urllib.error
-        recognizer = sr.Recognizer()
-        recognizer.energy_threshold = 500  # Adjust sensitivity
-        recognizer.dynamic_energy_threshold = True
-        recognizer.pause_threshold = 1.0  # Makes recognition more responsive
+        """The single microphone loop, on OpenVox streaming STT. Neural VAD gives
+        us finalized utterances directly — no cloud call, no internet. Every final
+        is shown in the window ('heard'), but Alpha only acts on utterances that
+        open with a wake word ('hey'/'hi'). While suspended it stays quiet until it
+        hears 'unsuspend'. This one stream owns the mic; nothing else opens a
+        second one (which would contend for the device)."""
+        logging.info("Listening...")
+        _ui("state", "listening")
+        external_speak("I'm listening.")
 
-        last_text = ""
-        wake_words = ["alpha", "hi alpha", "hey alpha", "hay alpha"]  # List of wake words
+        try:
+            for event in get_stt_engine().stream():  # live from the microphone
+                if not self.listening:
+                    break
+                if event.is_partial:  # skip live partials, act only on finals
+                    continue
 
-        with sr.Microphone() as source:
-            recognizer.adjust_for_ambient_noise(source, duration=1)  # Calibrate mic
-            logging.info("Listening...")
-            external_speak("I'm Listening...")
+                text = (event.text or "").strip()
+                if not text or len(text) < 3:  # Ignore extremely short phrases
+                    continue
 
-            while self.listening:
-                try:
-                    # Capture longer phrases to avoid truncation
-                    audio = recognizer.listen(source, timeout=None, phrase_time_limit=None)
+                logging.info(f"User said: {text}")
+                _ui("heard", text)   # show everything it recognized, wake word or not
 
-                    if not self.is_speech(audio):
-                        logging.warning("Ignored non-speech audio.")
-                        continue
+                # While suspended, the only thing we react to is a resume phrase.
+                if self.suspended:
+                    if 'unsuspend' in text.lower():
+                        self.activate_assistant()
+                    continue
 
-                    logging.info("Speech detected, recognizing...")
-                    self.processing = True
+                command = self._command_after_wake(text)
+                if command is None:
+                    logging.info("No wake word ('hey'/'hi'); not acting.")
+                    continue
 
-                    try:
-                        result = recognizer.recognize_google(audio, show_all=True)
-
-                        if not result or "alternative" not in result:
-                            logging.warning("Could not understand audio, retrying...")
-                            continue
-
-                        # Extract the best full-length transcription
-                        text = result["alternative"][0]["transcript"].lower().strip()
-                        logging.info(f"User said: {text}")
-
-                        if len(text) < 3:  # Ignore extremely short phrases
-                            logging.warning("Captured incomplete speech, retrying...")
-                            continue
-
-                        # Check if any wake word is at the beginning of the text
-                        for wake_word in wake_words:
-                            if text.startswith(wake_word):
-                                command = text[len(wake_word):].strip()
-                                if command:
-                                    window.loader.setVisible(True)
-                                    logging.info(f"Recognized command: {command}")
-                                    self.think(command)
-                                    last_text = command
-                                    window.loader.setVisible(False)
-                                else:
-                                    logging.warning("No command detected after wake word.")
-                                break  # Stop checking after detecting a wake word
-                        else:
-                            logging.warning("No valid wake word detected. Ignoring speech.")
-
-                    except sr.UnknownValueError:
-                        logging.warning("Could not understand audio, retrying...")
-                        continue  # Retry if recognition fails
-                    except sr.RequestError as e:
-                        logging.critical(f"Google Speech Recognition request failed: {e}")
-                        external_speak("Internet connection required for speech recognition.")
-                        logging.error("No internet connection detected. Entering standby mode.")
-                        time.sleep(5)  # Wait before retrying to avoid excessive retries
-                        continue
-                    except urllib.error.URLError:
-                        logging.critical("No internet connection. Retrying...")
-                        external_speak("Internet connection lost. Please check your connection.")
-                        time.sleep(5)
-                        continue
-                    except TimeoutError:
-                        logging.critical("Speech recognition request timed out. Retrying...")
-                        external_speak("Request timed out. Please check your internet connection.")
-                        time.sleep(5)
-                        continue
-
-                    self.processing = False
-                    time.sleep(0.5)  # Small delay to avoid immediate reprocessing
-
-                except sr.WaitTimeoutError:
-                    continue  # Keep listening if timeout occurs
+                self.processing = True
+                _ui("state", "thinking")
+                logging.info(f"Recognized command: {command}")
+                self.think(command)
+                _ui("state", "listening")
+                self.processing = False
+        except Exception as e:
+            logging.error(f"Speech recognition error: {e}")
 
         return None
 
-    @staticmethod
-    def is_speech(audio, threshold=0.000001):
-        import numpy as np
-        # Get raw data from audio
-        audio_data = np.frombuffer(audio.get_raw_data(), np.int16)
-
-        # Normalize audio data to range [0, 1]
-        audio_data = np.abs(audio_data) / 32768.0
-
-        # Calculate the average energy of the audio data
-        energy = np.mean(audio_data ** 2)
-
-        # Consider it as speech if the energy exceeds the threshold
-        return energy > threshold
-    
     def extract_link(self, response):
         import re
         """Extract the link from the response text"""
@@ -814,22 +1049,20 @@ class Brain:
             logging.error(f"An error occurred while storing a memory: {e}")
 
     def get_speech_input(self):
-        """Use speech recognition to get a response from the user."""
-        recognizer = sr.Recognizer()
-        with sr.Microphone() as source:
-            logging.info("Listening for response...")
-            audio = recognizer.listen(source)
-            try:
-                # Convert speech to text
-                response = recognizer.recognize_google(audio).lower()
-                logging.info(f"User said: {response}")
-                return response
-            except sr.UnknownValueError:
-                external_speak("Sorry, I could not understand your response. Please try again.")
-                return self.get_speech_input()  # Retry if speech is unclear
-            except sr.RequestError as e:
-                external_speak(f"Could not request results; {e}")
-                return 'no'  # Default to 'no' if there is a speech recognition issue
+        """Use OpenVox streaming STT to get a single spoken response from the
+        user. Returns the first finalized utterance."""
+        logging.info("Listening for response...")
+        try:
+            for event in get_stt_engine().stream():
+                if event.is_partial:
+                    continue
+                response = (event.text or "").lower().strip()
+                if response:
+                    logging.info(f"User said: {response}")
+                    return response
+        except Exception as e:
+            external_speak(f"Sorry, I could not understand your response; {e}")
+            return 'no'  # Default to 'no' on any speech recognition issue
         return None
 
     @staticmethod
@@ -889,42 +1122,19 @@ class Brain:
         self.say("Cleared my short-term notes.")
 
     def suspend_assistant(self):
-        if hasattr(window, "loader"):
-            window.loader.setVisible(False) #listening indicator
+        # Just set the flag. The single listen loop (recognize_speech) stays open
+        # and, while suspended, reacts only to an 'unsuspend'/'wake' phrase — so we
+        # never open a second microphone stream that would contend for the device.
+        self._set_loader(False)
         self.suspended = True
         external_speak("Assistant suspended.")
         logging.info("Assistant is suspended.")
-        self.listen_for_unsuspend()
 
     def activate_assistant(self):
-        if hasattr(window, "loader"):
-            window.loader.setVisible(False) #listening indicator
+        self._set_loader(False)
         self.suspended = False
         external_speak("Assistant unsuspended.")
         logging.info("Assistant is unsuspended.")
-
-    def listen_for_unsuspend(self):
-        import time
-        """Listen for the 'unsuspend' command while the assistant is suspended."""
-        while self.suspended:
-            with sr.Microphone() as source:
-                recognizer.adjust_for_ambient_noise(source)
-                if hasattr(window, "loader"):
-                    window.loader.setVisible(True)
-                audio = recognizer.listen(source)
-
-            try:
-                text = recognizer.recognize_google(audio)
-                logging.info(f"User said: {text}")
-
-                if 'unsuspend' in text.lower():
-                    self.activate_assistant()
-            except sr.UnknownValueError:
-                logging.error(f"Could not Recognize speeach.")
-            except sr.RequestError as e:
-                logging.error(f"Could not request results from Google Speech Recognition service; {e}")
-
-            time.sleep(1)  # Small delay to prevent excessive CPU usage
 
     def recall_memories(self, query=None):
         """Associatively recall from GraphMemory. If a cue is given, spreading
@@ -981,14 +1191,39 @@ class Brain:
             return
         logging.info(f"Thinking about: {text}")
         with self.mind_lock:
-            if self.mind is not None:
+            if self.workspace is not None:
                 try:
-                    self.mind.think(text)
+                    reply = self.workspace.process(text)
+                    if reply:
+                        self.say(reply)
                     return
                 except Exception as e:
-                    logging.error(f"Cognitive loop error: {e}")
-            # Degraded path (mind failed to build): still answer from memory.
+                    logging.error(f"Workspace error: {e}")
+            # Degraded path (workspace failed to build): answer from memory.
             self.respond(text)
+
+    def _narrate_cycle(self, cycle):
+        """Surface a cognitive cycle as inner monologue: which action Alpha chose,
+        and how it feels afterward (the feeling also re-tints the eye). Fails soft
+        — narration must never break a turn."""
+        try:
+            if cycle is None:
+                return
+            action = getattr(getattr(cycle, "decision", None), "action", None)
+            feeling = None
+            if self.mind is not None and getattr(self.mind, "affect", None) is not None:
+                feeling = self.mind.affect.emotion()
+            if feeling:
+                _ui("feeling", str(feeling))
+            bits = []
+            if action:
+                bits.append(f"chose to {str(action).replace('_', ' ')}")
+            if feeling:
+                bits.append(f"feeling {feeling}")
+            if bits:
+                _ui("thought", " · ".join(bits))
+        except Exception as e:
+            logging.error(f"narrate error: {e}")
 
     def think_and_reply(self, text):
         """Run one cognitive cycle and return what Alpha would say, so the GUI can
@@ -1017,47 +1252,6 @@ class Brain:
     def close_log(self):
         # Close the log file
         self.log_file.close()
-    
-    def wake(self):
-        """Wake up the assistant immediately."""
-        if self.is_sleeping:
-            logging.info("Waking up the assistant...")
-            external_speak("Waking up now...")
-            self.is_sleeping = False
-            self.sleep_event.set()  # Ensure that any waiting on the sleep event is notified
-        else:
-            logging.info("The assistant is already awake.")
-            external_speak("I am already awake.")
-
-    def listen_for_wake_word(self):
-        import time
-        """Continuously listen for the wake word."""
-        while self.is_sleeping:
-            with microphone as source:
-                recognizer.adjust_for_ambient_noise(source)
-                logging.info("Listening for wake word...")
-                if window is not None and hasattr(window, "loader"):
-                        window.loader.setVisible(True)
-                external_speak("Listening for wake word...")  # Notify that it's listening
-
-                audio = recognizer.listen(source)
-
-            try:
-                logging.info("Recognizing...")
-                if window is not None and hasattr(window, "loader"):
-                        window.loader.setVisible(False)
-                text = recognizer.recognize_google(audio)
-                logging.info(f"User said: {text}")
-
-                if 'wake' in text.lower():
-                    self.wake()  # Wake the assistant up
-            except sr.UnknownValueError:
-                logging.info("Google Speech Recognition could not understand audio")
-            except sr.RequestError as e:
-                logging.info(f"Could not request results from Google Speech Recognition service; {e}")
-
-        # Sleep briefly to avoid high CPU usage
-        time.sleep(1)
 
 if __name__ == '__main__':
     import sys
