@@ -703,6 +703,11 @@ class Brain:
         self.mind = None
         self._load_identity()   # who Alpha is (persona + temperament)
         self._init_mind()       # ...applied into the cognitive loop here
+        # Phase 2 — Self & Other: metacognition, a model of the user, a life story.
+        from Cognition import SelfModel, UserModel, Autobiography
+        self.self_model = SelfModel()
+        self.user_model = UserModel.load("alpha_user_model.json")
+        self.autobiography = Autobiography.load("alpha_autobiography.json")
         self._init_workspace()  # conversational cognitive core (Global Workspace)
         import atexit
         atexit.register(self._shutdown_memory)  # durable memory flush on exit
@@ -798,7 +803,7 @@ class Brain:
         self.identity = None
         try:
             from Identity import Identity
-            self.identity = Identity.load_or_create("alpha_identity.json")
+            self.identity = Identity.load_or_create("alpha_identity.json", llm=LazyLLM())
             logging.info(f"I am {self.identity.name}. {self.identity.tagline}")
         except Exception as e:
             logging.warning(f"Identity unavailable, running without a persona: {e}")
@@ -849,6 +854,8 @@ class Brain:
                 affect=self.mind.affect,
                 identity=self.identity,
                 narrate=lambda kind, text: _ui(kind, text),
+                self_model=self.self_model,
+                user_model=self.user_model,
             )
             logging.info("GlobalWorkspace online.")
         except Exception as e:
@@ -864,6 +871,13 @@ class Brain:
                 self.mind.memory.close()
         except Exception as e:
             logging.error(f"Memory shutdown error: {e}")
+        try:
+            if getattr(self, "user_model", None) is not None:
+                self.user_model.save()
+            if getattr(self, "autobiography", None) is not None:
+                self.autobiography.save()
+        except Exception as e:
+            logging.error(f"Phase 2 state flush error: {e}")
 
     def _register_capabilities(self, mind):
         """Expose what Alpha can *do* to the cognitive loop — no keywords, no
@@ -931,6 +945,21 @@ class Brain:
                     removed = self.mind.consolidate(decay=decay, floor=0.05)
                     self.mind.memory.checkpoint()  # fold WAL into the main DB file
                     logging.info(f"Memory consolidated (pruned {removed} faded links).")
+
+                    # Phase 2: reflect on recent life into an autobiographical chapter,
+                    # and let it refresh the living self-narrative.
+                    try:
+                        from Cognition import EpisodicMemory
+                        episodes = EpisodicMemory(self.mind.memory).recent(k=6)
+                        feeling = self.mind.affect.emotion() if getattr(self.mind, "affect", None) else None
+                        llm = LazyLLM()
+                        if self.autobiography.write_chapter(episodes, feeling, llm):
+                            narrative = self.autobiography.distill_narrative(llm)
+                            if narrative and self.identity is not None:
+                                self.identity.update_self_narrative(narrative)
+                                self.identity.save("alpha_identity.json")
+                    except Exception as e:
+                        logging.error(f"Autobiography update error: {e}")
                 except Exception as e:
                     logging.error(f"Consolidation error: {e}")
 
