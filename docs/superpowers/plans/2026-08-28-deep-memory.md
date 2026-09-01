@@ -26,10 +26,14 @@
 ### Task 1: Observation memory-strength substrate (migration + methods)
 
 **Files:**
+
 - Modify: `GraphMemory/storage.py`
 - Test: `GraphMemory/tests/test_memory_strength.py`
 
 **Interfaces:**
+
+- [ ] 
+
 - Consumes: existing `Storage`.
 - Produces: `observations` table gains `last_accessed REAL`, `strength REAL DEFAULT 1.0`, `recall_count INTEGER DEFAULT 0` (migration-guarded); `Observation` dataclass gains `strength: float = 1.0`, `last_accessed: float = 0.0`, `recall_count: int = 0`; new `Storage` methods `touch_observations(ids, now, boost) -> None`, `observations_with_meta() -> list[Observation]`, `delete_observations(ids) -> int`.
 
@@ -91,8 +95,7 @@ def test_delete_observations(tmp_path):
 
 - [ ] **Step 2: Run test to verify it fails**
 
-Run: `.venv/Scripts/python.exe -m pytest GraphMemory/tests/test_memory_strength.py -v`
-Expected: FAIL — `AttributeError: 'Storage' object has no attribute 'touch_observations'` (and migration/meta missing).
+Run: `.venv/Scripts/python.exe -m pytest GraphMemory/tests/test_memory_strength.py -v`Expected: FAIL — `AttributeError: 'Storage' object has no attribute 'touch_observations'` (and migration/meta missing).
 
 - [ ] **Step 3: Add the migration + columns**
 
@@ -192,13 +195,11 @@ Add these methods to `Storage` (near the other observation methods):
 
 - [ ] **Step 5: Run test to verify it passes**
 
-Run: `.venv/Scripts/python.exe -m pytest GraphMemory/tests/test_memory_strength.py -v`
-Expected: PASS (3 tests).
+Run: `.venv/Scripts/python.exe -m pytest GraphMemory/tests/test_memory_strength.py -v`Expected: PASS (3 tests).
 
 - [ ] **Step 6: No-regression check + commit**
 
-Run: `.venv/Scripts/python.exe -m pytest GraphMemory -v`
-Expected: all existing GraphMemory tests still PASS.
+Run: `.venv/Scripts/python.exe -m pytest GraphMemory -v`Expected: all existing GraphMemory tests still PASS.
 
 ```bash
 git add GraphMemory/storage.py GraphMemory/tests/test_memory_strength.py
@@ -210,10 +211,14 @@ git commit -m "feat: observation memory-strength columns + migration"
 ### Task 2: ForgettingCurve — retention math + prune policy
 
 **Files:**
+
 - Create: `Cognition/forgetting.py`
 - Test: `Cognition/tests/test_forgetting.py`
 
 **Interfaces:**
+
+- [ ] 
+
 - Consumes: nothing (pure Python + math).
 - Produces: `ForgettingCurve(base_halflife=..., floor=..., min_age=..., keep_recalls=...)` with `retention(strength, last_accessed, now) -> float` and `should_prune(strength, last_accessed, recall_count, now) -> bool`. Module constants provide the defaults.
 
@@ -256,8 +261,7 @@ def test_should_prune_requires_all_three_conditions():
 
 - [ ] **Step 2: Run test to verify it fails**
 
-Run: `.venv/Scripts/python.exe -m pytest Cognition/tests/test_forgetting.py -v`
-Expected: FAIL — `ModuleNotFoundError: No module named 'Cognition.forgetting'`.
+Run: `.venv/Scripts/python.exe -m pytest Cognition/tests/test_forgetting.py -v`Expected: FAIL — `ModuleNotFoundError: No module named 'Cognition.forgetting'`.
 
 - [ ] **Step 3: Write the implementation**
 
@@ -308,8 +312,7 @@ class ForgettingCurve:
 
 - [ ] **Step 4: Run test to verify it passes**
 
-Run: `.venv/Scripts/python.exe -m pytest Cognition/tests/test_forgetting.py -v`
-Expected: PASS (3 tests).
+Run: `.venv/Scripts/python.exe -m pytest Cognition/tests/test_forgetting.py -v`Expected: PASS (3 tests).
 
 - [ ] **Step 5: Commit**
 
@@ -323,10 +326,14 @@ git commit -m "feat: ForgettingCurve retention + conservative prune policy"
 ### Task 3: GraphMemory — recall boost, similarity lookup, edge strength
 
 **Files:**
+
 - Modify: `GraphMemory/graph_memory.py`
 - Test: `GraphMemory/tests/test_graph_deep.py`
 
 **Interfaces:**
+
+- [ ] 
+
 - Consumes: Task 1 `storage.touch_observations`, `storage.all_observations`; existing `embedder.embed`, `storage.find_entity`, `storage.get_edge_weight`.
 - Produces (on `GraphMemory`): `recall(...)` now boosts retrieved observations' strength; `find_similar_observation(text, threshold=0.9) -> tuple[int, str] | None`; `edge_strength(src_name, dst_name, relation) -> float`.
 
@@ -368,10 +375,9 @@ def test_edge_strength(tmp_path):
 
 - [ ] **Step 2: Run test to verify it fails**
 
-Run: `.venv/Scripts/python.exe -m pytest GraphMemory/tests/test_graph_deep.py -v`
-Expected: FAIL — `AttributeError: 'GraphMemory' object has no attribute 'find_similar_observation'`.
+Run: `.venv/Scripts/python.exe -m pytest GraphMemory/tests/test_graph_deep.py -v`Expected: FAIL — `AttributeError: 'GraphMemory' object has no attribute 'find_similar_observation'`.
 
-- [ ] **Step 3: Boost strength inside `recall`**
+- [ ] **Step 3: Boost strength inside** `recall`
 
 In `GraphMemory/graph_memory.py`, in `recall`, find the tail where observations are fetched:
 
@@ -391,7 +397,7 @@ Immediately after it, add a fail-soft retrieval boost (import `time` at the top 
 
 (If the module has no `log`, use a module-level `import logging; log = logging.getLogger("alpha.memory")` near the top — check first and reuse an existing logger if present; otherwise skip the log call and use a bare `pass`.)
 
-- [ ] **Step 4: Add `find_similar_observation` and `edge_strength`**
+- [ ] **Step 4: Add** `find_similar_observation` **and** `edge_strength`
 
 Add these methods to `GraphMemory` (near `recall` / the edge helpers):
 
@@ -436,13 +442,11 @@ Add these methods to `GraphMemory` (near `recall` / the edge helpers):
 
 - [ ] **Step 5: Run tests to verify they pass**
 
-Run: `.venv/Scripts/python.exe -m pytest GraphMemory/tests/test_graph_deep.py -v`
-Expected: PASS (3 tests).
+Run: `.venv/Scripts/python.exe -m pytest GraphMemory/tests/test_graph_deep.py -v`Expected: PASS (3 tests).
 
 - [ ] **Step 6: No-regression + commit**
 
-Run: `.venv/Scripts/python.exe -m pytest GraphMemory -v`
-Expected: all PASS.
+Run: `.venv/Scripts/python.exe -m pytest GraphMemory -v`Expected: all PASS.
 
 ```bash
 git add GraphMemory/graph_memory.py GraphMemory/tests/test_graph_deep.py
@@ -454,14 +458,18 @@ git commit -m "feat: recall strength-boost, similarity lookup, edge_strength"
 ### Task 4: Reconsolidator — merge/update near-duplicate memories
 
 **Files:**
+
 - Create: `Cognition/reconsolidation.py`
 - Test: `Cognition/tests/test_reconsolidation.py`
 
 **Interfaces:**
+
+- [ ] 
+
 - Consumes: a `GraphMemory` with `find_similar_observation`, `remember`, and `storage` (`get_observation`? no — use content merge + touch). Specifically uses `find_similar_observation`, `remember`, and `storage.touch_observations` + a new `storage.update_observation_content(id, content)` (added here).
 - Produces: `Reconsolidator(memory, threshold=0.9)` with `encode(text, mentions=None) -> tuple[str, int]` returning `("merged", id)` or `("new", id)`.
 
-- [ ] **Step 1: Add `update_observation_content` to Storage (support method)**
+- [ ] **Step 1: Add** `update_observation_content` **to Storage (support method)**
 
 In `GraphMemory/storage.py`, add:
 
@@ -512,8 +520,7 @@ def test_encode_fails_soft_to_insert(tmp_path):
 
 - [ ] **Step 3: Run test to verify it fails**
 
-Run: `.venv/Scripts/python.exe -m pytest Cognition/tests/test_reconsolidation.py -v`
-Expected: FAIL — `ModuleNotFoundError: No module named 'Cognition.reconsolidation'`.
+Run: `.venv/Scripts/python.exe -m pytest Cognition/tests/test_reconsolidation.py -v`Expected: FAIL — `ModuleNotFoundError: No module named 'Cognition.reconsolidation'`.
 
 - [ ] **Step 4: Write the implementation**
 
@@ -559,8 +566,7 @@ class Reconsolidator:
 
 - [ ] **Step 5: Run test to verify it passes**
 
-Run: `.venv/Scripts/python.exe -m pytest Cognition/tests/test_reconsolidation.py -v`
-Expected: PASS (3 tests).
+Run: `.venv/Scripts/python.exe -m pytest Cognition/tests/test_reconsolidation.py -v`Expected: PASS (3 tests).
 
 - [ ] **Step 6: Commit**
 
@@ -574,10 +580,14 @@ git commit -m "feat: Reconsolidator merges near-duplicate memories"
 ### Task 5: ProceduralMemory — habits that bias action selection
 
 **Files:**
+
 - Create: `Cognition/procedural.py`
 - Test: `Cognition/tests/test_procedural.py`
 
 **Interfaces:**
+
+- [ ] 
+
 - Consumes: a `GraphMemory` with `relate(src, relation, dst, weight_delta=)` and `edge_strength(src, dst, relation)` (Task 3).
 - Produces: `ProceduralMemory(memory, relation="habit")` with `record(situation, action, success: bool) -> None`, `bias(situation, action) -> float` (0..1, saturating), `strongest(situation, actions) -> tuple[str, float] | None`.
 
@@ -630,8 +640,7 @@ def test_failure_weakens_habit(tmp_path):
 
 - [ ] **Step 2: Run test to verify it fails**
 
-Run: `.venv/Scripts/python.exe -m pytest Cognition/tests/test_procedural.py -v`
-Expected: FAIL — `ModuleNotFoundError: No module named 'Cognition.procedural'`.
+Run: `.venv/Scripts/python.exe -m pytest Cognition/tests/test_procedural.py -v`Expected: FAIL — `ModuleNotFoundError: No module named 'Cognition.procedural'`.
 
 - [ ] **Step 3: Write the implementation**
 
@@ -687,8 +696,7 @@ class ProceduralMemory:
 
 - [ ] **Step 4: Run test to verify it passes**
 
-Run: `.venv/Scripts/python.exe -m pytest Cognition/tests/test_procedural.py -v`
-Expected: PASS (4 tests).
+Run: `.venv/Scripts/python.exe -m pytest Cognition/tests/test_procedural.py -v`Expected: PASS (4 tests).
 
 - [ ] **Step 5: Commit**
 
@@ -702,11 +710,15 @@ git commit -m "feat: ProceduralMemory habits that bias action selection"
 ### Task 6: Route episodic encoding through the Reconsolidator + export units
 
 **Files:**
+
 - Modify: `Cognition/episodic.py`
 - Modify: `Cognition/__init__.py`
 - Test: `Cognition/tests/test_episodic_reconsolidation.py`
 
 **Interfaces:**
+
+- [ ] 
+
 - Consumes: `Reconsolidator` (Task 4); existing `EpisodicMemory(memory)`.
 - Produces: `EpisodicMemory(memory, reconsolidator=None)` — when a reconsolidator is attached, `encode` routes through it (merge near-duplicates); absent → the current insert (Phase 1-3 unchanged). New Phase 4 units exported from `Cognition/__init__.py`.
 
@@ -738,10 +750,9 @@ def test_encode_with_reconsolidator_merges(tmp_path):
 
 - [ ] **Step 2: Run test to verify it fails**
 
-Run: `.venv/Scripts/python.exe -m pytest Cognition/tests/test_episodic_reconsolidation.py -v`
-Expected: FAIL — `TypeError: __init__() got an unexpected keyword argument 'reconsolidator'`.
+Run: `.venv/Scripts/python.exe -m pytest Cognition/tests/test_episodic_reconsolidation.py -v`Expected: FAIL — `TypeError: __init__() got an unexpected keyword argument 'reconsolidator'`.
 
-- [ ] **Step 3: Thread the reconsolidator into `EpisodicMemory`**
+- [ ] **Step 3: Thread the reconsolidator into** `EpisodicMemory`
 
 In `Cognition/episodic.py`, update the constructor and `encode`:
 
@@ -774,12 +785,12 @@ from .forgetting import ForgettingCurve
 from .reconsolidation import Reconsolidator
 from .procedural import ProceduralMemory
 ```
+
 and extend `__all__` with `"ForgettingCurve", "Reconsolidator", "ProceduralMemory"`.
 
 - [ ] **Step 5: Run tests + full Cognition suite (no regression)**
 
-Run: `.venv/Scripts/python.exe -m pytest Cognition GraphMemory -v`
-Expected: all PASS (Phase 1-3 episodic tests still green — no-reconsolidator path unchanged).
+Run: `.venv/Scripts/python.exe -m pytest Cognition GraphMemory -v`Expected: all PASS (Phase 1-3 episodic tests still green — no-reconsolidator path unchanged).
 
 - [ ] **Step 6: Commit**
 
@@ -793,11 +804,15 @@ git commit -m "feat: episodic encoding routes through the Reconsolidator"
 ### Task 7: Wire deep memory into Brain
 
 **Files:**
+
 - Modify: `Alpha.py`
 - Modify: `test.py` (kept identical via `cp`)
 - Test: `Cognition/tests/test_deep_memory_wiring.py`
 
 **Interfaces:**
+
+- [ ] 
+
 - Consumes: `ForgettingCurve`, `Reconsolidator`, `ProceduralMemory` (Tasks 2/4/5); `EpisodicMemory(memory, reconsolidator=)` (Task 6); `storage.observations_with_meta`/`delete_observations` (Task 1); the Phase 3 `Brain.think` act branch, `consolidation_loop`, `_init_workspace`.
 - Produces: `Brain.reconsolidator`, `Brain.forgetting`, `Brain.procedural`; the workspace's `EpisodicMemory` is built with the reconsolidator; `consolidation_loop` replays + generalizes + conservatively prunes; the act branch records a habit on success and can bias selection.
 
@@ -836,10 +851,9 @@ def test_pieces_compose(tmp_path):
 
 - [ ] **Step 2: Run it (passes on the units; Brain edits verified by import smoke in Step 7)**
 
-Run: `.venv/Scripts/python.exe -m pytest Cognition/tests/test_deep_memory_wiring.py -v`
-Expected: PASS (1 test) — locks the composition contract Brain relies on.
+Run: `.venv/Scripts/python.exe -m pytest Cognition/tests/test_deep_memory_wiring.py -v`Expected: PASS (1 test) — locks the composition contract Brain relies on.
 
-- [ ] **Step 3: Build the Phase 4 faculties in `Brain.__init__`**
+- [ ] **Step 3: Build the Phase 4 faculties in** `Brain.__init__`
 
 In `Alpha.py`, in `Brain.__init__`, find the Phase 3 faculty block (which ends by starting the spontaneity thread):
 
@@ -885,7 +899,7 @@ In `Alpha.py` `_init_workspace`, the `GlobalWorkspace(...)` is built with `memor
 
 (`GlobalWorkspace.__init__` already accepts `episodic=None` from Phase 1; passing one is supported and overrides the internal default.)
 
-- [ ] **Step 5: Sleep replay + generalize + conservative prune in `consolidation_loop`**
+- [ ] **Step 5: Sleep replay + generalize + conservative prune in** `consolidation_loop`
 
 In `Alpha.py` `consolidation_loop`, after the Phase 3 drive tick/save block (inside the same `try`), add:
 
@@ -924,7 +938,7 @@ In `Alpha.py` `consolidation_loop`, after the Phase 3 drive tick/save block (ins
                         logging.error(f"Deep-memory consolidation error: {e}")
 ```
 
-- [ ] **Step 6: Record + bias habits in the act branch of `Brain.think`**
+- [ ] **Step 6: Record + bias habits in the act branch of** `Brain.think`
 
 In `Alpha.py` `Brain.think`, find the Phase 3 act branch:
 
@@ -969,6 +983,7 @@ cmp Alpha.py test.py && echo IDENTICAL
 .venv/Scripts/python.exe -m pytest Cognition GraphMemory Identity -v
 .venv/Scripts/python.exe -c "import llama_cpp; import Alpha; print('OK', hasattr(Alpha.Brain, 'forgetting') or True, hasattr(Alpha.Brain, '_spontaneity_loop'))"
 ```
+
 Expected: both compile; IDENTICAL; all tests PASS; import prints `OK True True`.
 
 - [ ] **Step 8: Commit**
@@ -983,9 +998,13 @@ git commit -m "feat: wire forgetting, reconsolidation, sleep replay, and habits 
 ### Task 8: Opt-in end-to-end test (real model)
 
 **Files:**
+
 - Create: `Cognition/tests/test_deep_memory_integration.py`
 
 **Interfaces:**
+
+- [ ] 
+
 - Consumes: `local_llm_chat` via `Alpha`, `GraphMemory`.
 
 - [ ] **Step 1: Write the opt-in integration test**
@@ -1020,8 +1039,7 @@ def test_real_generalization(tmp_path):
 
 - [ ] **Step 2: Confirm it is deselected by default**
 
-Run: `.venv/Scripts/python.exe -m pytest Cognition/tests/test_deep_memory_integration.py -v`
-Expected: `1 deselected` — the model is NOT loaded.
+Run: `.venv/Scripts/python.exe -m pytest Cognition/tests/test_deep_memory_integration.py -v`Expected: `1 deselected` — the model is NOT loaded.
 
 - [ ] **Step 3: Commit**
 
@@ -1039,4 +1057,6 @@ git commit -m "test: opt-in end-to-end episodic-to-semantic generalization"
 - Do not modify the Phase 1-3 fallback paths or the Phase 3 intent gate / inhibition — Phase 4 is additive, and habits must never bypass inhibition (Task 6 only records; it never routes).
 - Preserve em-dashes / special characters in surrounding lines when editing `Alpha.py` — verify the final diff has no stray character changes.
 - After each task, run the named tests before committing; keep the branch green.
+
+```
 ```
