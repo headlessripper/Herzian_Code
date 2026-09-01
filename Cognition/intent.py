@@ -1,0 +1,85 @@
+"""IntentGate + InhibitionControl — the front gate of the turn.
+
+IntentGate decides, deterministically and with high precision, whether an utterance
+is a genuine ACTION request (and which action + argument) or ordinary conversation.
+InhibitionControl is the veto: it refuses destructive or sensitive actions. `route`
+combines them into the decision Brain.think acts on. Ambiguous phrasing always stays
+conversation — this is what keeps action-selection from ever hijacking talk again.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+
+
+@dataclass
+class Intent:
+    is_action: bool
+    action: str | None
+    args: str
+    confidence: float
+
+
+@dataclass
+class Verdict:
+    allow: bool
+    reason: str
+
+
+# Ordered (action, compiled pattern). First match wins. Patterns are anchored at the
+# start (^) so mid-sentence uses of the verbs ("open up about...") don't trigger.
+_PATTERNS: list[tuple[str, re.Pattern]] = [
+    ("web_search", re.compile(r"^\s*(?:search(?:\s+for)?|google|look\s+up)\s+(?P<args>.+)$", re.I)),
+    ("open_app", re.compile(r"^\s*(?:open|launch|start)\s+(?P<args>[\w .-]+?)\s*$", re.I)),
+    ("delete", re.compile(r"^\s*(?:delete|erase|format|wipe|uninstall)\s+(?P<args>.+)$", re.I)),
+    ("set_reminder", re.compile(r"^\s*(?:remind\s+me\s+to|set\s+a\s+reminder\s+to)\s+(?P<args>.+)$", re.I)),
+    ("set_reminder", re.compile(r"^\s*set\s+an?\s+alarm\s+(?P<args>.+)$", re.I)),
+    ("remember_this", re.compile(r"^\s*remember\s+(?:that\s+)?(?P<args>.+)$", re.I)),
+    ("recall", re.compile(r"^\s*(?:what\s+do\s+you\s+(?:know|remember)\s+about|recall)\s+(?P<args>.+)$", re.I)),
+    ("suspend", re.compile(r"^\s*(?:suspend|go\s+to\s+sleep|stand\s+by)\s*$", re.I)),
+]
+
+# Destructive / sensitive substrings -> Alpha refuses (never performs these).
+_DENY = (
+    "delete", "erase", "format", "wipe", "uninstall", "shut down", "shutdown",
+    "password", "credential", "log in", "sign in",
+    "buy", "sell", "transfer", "pay ", "wire ", "purchase",
+    "registry", "firewall", "system settings", "security setting", "disable antivirus",
+)
+
+
+class IntentGate:
+    def classify(self, user_text: str) -> Intent:
+        text = (user_text or "").strip()
+        if not text:
+            return Intent(False, None, "", 0.0)
+        for action, pat in _PATTERNS:
+            m = pat.match(text)
+            if m:
+                args = (m.groupdict().get("args") or "").strip()
+                return Intent(True, action, args, 0.9)
+        return Intent(False, None, "", 0.0)
+
+
+class InhibitionControl:
+    def review(self, intent: Intent) -> Verdict:
+        if not intent.is_action:
+            return Verdict(True, "")
+        haystack = f"{intent.action} {intent.args}".lower()
+        for bad in _DENY:
+            if bad in haystack:
+                return Verdict(False, "I won't do that — it looks destructive or sensitive, "
+                                      "so I'd rather you do it yourself.")
+        return Verdict(True, "")
+
+
+def route(intent: Intent, inhibition: InhibitionControl) -> tuple[str, str]:
+    """Return (mode, detail): 'act' (run the action), 'refuse' (spoken reason), or
+    'converse' (ordinary turn)."""
+    if not intent.is_action:
+        return ("converse", "")
+    verdict = inhibition.review(intent)
+    if not verdict.allow:
+        return ("refuse", verdict.reason)
+    return ("act", intent.action or "")
