@@ -66,6 +66,8 @@ class Observation:
     strength: float = 1.0
     last_accessed: float = 0.0
     recall_count: int = 0
+    valence: float | None = None
+    arousal: float | None = None
 
 
 class Storage:
@@ -78,6 +80,7 @@ class Storage:
         self.conn.row_factory = sqlite3.Row
         self.conn.execute("PRAGMA journal_mode=WAL;")
         self.conn.execute("PRAGMA foreign_keys=ON;")
+        self._has_emotion_cols = False
         self._setup()
 
     # ---- schema -----------------------------------------------------------
@@ -141,9 +144,18 @@ class Storage:
                 self.conn.execute("ALTER TABLE observations ADD COLUMN last_accessed REAL")
                 # backfill last_accessed = created for existing rows
                 self.conn.execute("UPDATE observations SET last_accessed = created WHERE last_accessed IS NULL")
+            if "valence" not in cols:
+                self.conn.execute("ALTER TABLE observations ADD COLUMN valence REAL")
+            if "arousal" not in cols:
+                self.conn.execute("ALTER TABLE observations ADD COLUMN arousal REAL")
             self.conn.commit()
         except Exception:
             pass  # store still opens; strength features simply no-op if a column is absent
+        try:
+            cols = {r[1] for r in self.conn.execute("PRAGMA table_info(observations)")}
+            self._has_emotion_cols = "valence" in cols and "arousal" in cols
+        except Exception:
+            self._has_emotion_cols = False
 
     # ---- entities ---------------------------------------------------------
     def upsert_entity(
@@ -292,13 +304,22 @@ class Storage:
         content: str,
         embedding: np.ndarray | None,
         entity_ids: list[int] | None = None,
+        valence: float | None = None,
+        arousal: float | None = None,
     ) -> int:
         now = time.time()
-        cur = self.conn.execute(
-            "INSERT INTO observations(content, embedding, created, last_accessed, strength, recall_count) "
-            "VALUES (?,?,?,?,1.0,0)",
-            (content, _to_blob(embedding), now, now),
-        )
+        if self._has_emotion_cols:
+            cur = self.conn.execute(
+                "INSERT INTO observations(content, embedding, created, last_accessed, strength, recall_count, valence, arousal) "
+                "VALUES (?,?,?,?,1.0,0,?,?)",
+                (content, _to_blob(embedding), now, now, valence, arousal),
+            )
+        else:
+            cur = self.conn.execute(
+                "INSERT INTO observations(content, embedding, created, last_accessed, strength, recall_count) "
+                "VALUES (?,?,?,?,1.0,0)",
+                (content, _to_blob(embedding), now, now),
+            )
         oid = int(cur.lastrowid)
         for eid in entity_ids or []:
             self.conn.execute(
@@ -365,20 +386,31 @@ class Storage:
         self.conn.commit()
 
     def observations_with_meta(self) -> list[Observation]:
-        rows = self.conn.execute(
-            "SELECT id, content, embedding, created, strength, last_accessed, recall_count "
-            "FROM observations"
-        ).fetchall()
-        return [
-            Observation(
-                id=int(r["id"]), content=r["content"], embedding=_from_blob(r["embedding"]),
-                created=float(r["created"]),
-                strength=float(r["strength"]) if r["strength"] is not None else 1.0,
-                last_accessed=float(r["last_accessed"]) if r["last_accessed"] is not None else float(r["created"]),
-                recall_count=int(r["recall_count"]) if r["recall_count"] is not None else 0,
+        if self._has_emotion_cols:
+            rows = self.conn.execute(
+                "SELECT id, content, embedding, created, strength, last_accessed, recall_count, valence, arousal "
+                "FROM observations"
+            ).fetchall()
+        else:
+            rows = self.conn.execute(
+                "SELECT id, content, embedding, created, strength, last_accessed, recall_count "
+                "FROM observations"
+            ).fetchall()
+        out: list[Observation] = []
+        for r in rows:
+            keys = r.keys()
+            out.append(
+                Observation(
+                    id=int(r["id"]), content=r["content"], embedding=_from_blob(r["embedding"]),
+                    created=float(r["created"]),
+                    strength=float(r["strength"]) if r["strength"] is not None else 1.0,
+                    last_accessed=float(r["last_accessed"]) if r["last_accessed"] is not None else float(r["created"]),
+                    recall_count=int(r["recall_count"]) if r["recall_count"] is not None else 0,
+                    valence=(float(r["valence"]) if ("valence" in keys and r["valence"] is not None) else None),
+                    arousal=(float(r["arousal"]) if ("arousal" in keys and r["arousal"] is not None) else None),
+                )
             )
-            for r in rows
-        ]
+        return out
 
     def delete_observations(self, ids: list[int]) -> int:
         n = 0
