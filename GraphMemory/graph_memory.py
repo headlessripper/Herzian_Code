@@ -22,10 +22,14 @@ What it deliberately does NOT do yet:
 
 from __future__ import annotations
 
+import logging
+import time
 from dataclasses import dataclass, field
 
 import networkx as nx
 import numpy as np
+
+log = logging.getLogger("alpha.memory")
 
 from .activation import spread_activation
 from .embeddings import Embedder, cosine, get_default_embedder
@@ -218,9 +222,51 @@ class GraphMemory:
         # 5. Pull raw memories attached to the most-activated concepts.
         top_entity_ids = [c.entity_id for c in concepts]
         obs = self.storage.observations_for_entities(top_entity_ids)
+        try:
+            self.storage.touch_observations([o.id for o in obs], now=time.time(), boost=0.5)
+        except Exception as e:
+            log.debug("recall boost skipped: %s", e)
         observations = [o.content for o in obs]
 
         return RecallResult(query=query, concepts=concepts, observations=observations)
+
+    def find_similar_observation(self, text: str, threshold: float = 0.9):
+        """Return (id, content) of the stored observation most similar to `text` above
+        `threshold` (cosine of the embedder's vectors), or None. Used for reconsolidation."""
+        try:
+            q = self.embedder.embed(text)
+            qn = np.linalg.norm(q)
+            if qn == 0:
+                return None
+            best = None
+            best_sim = 0.0
+            for o in self.storage.all_observations():
+                if o.embedding is None:
+                    continue
+                on = np.linalg.norm(o.embedding)
+                if on == 0:
+                    continue
+                sim = float(np.dot(q, o.embedding) / (qn * on))
+                if sim > best_sim:
+                    best_sim = sim
+                    best = o
+            if best is not None and best_sim >= threshold:
+                return (best.id, best.content)
+        except Exception:
+            pass
+        return None
+
+    def edge_strength(self, src_name: str, dst_name: str, relation: str) -> float:
+        """Weight of the src --relation--> dst synapse by name, or 0.0 if absent."""
+        try:
+            src = self.storage.find_entity(src_name)
+            dst = self.storage.find_entity(dst_name)
+            if src is None or dst is None:
+                return 0.0
+            w = self.storage.get_edge_weight(src, dst, relation)
+            return float(w) if w is not None else 0.0
+        except Exception:
+            return 0.0
 
     # ---- generic graph queries -------------------------------------------
     def _node_id_by_name(self, name: str, type: str = "concept") -> int | None:
