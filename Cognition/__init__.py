@@ -16,6 +16,7 @@ from .reconsolidation import Reconsolidator
 from .procedural import ProceduralMemory
 from .wandering import Wanderer, Dream
 from .regulation import EmotionRegulator
+from .memory_engine import MemoryController, MemoryHit
 
 __all__ = [
     "WorkingMemory", "Turn",
@@ -27,4 +28,5 @@ __all__ = [
     "Simulator", "Prediction", "open_app", "web_search", "schedule_reminder", "parse_delay",
     "ForgettingCurve", "Reconsolidator", "ProceduralMemory",
     "Wanderer", "Dream", "EmotionRegulator",
+    "MemoryController", "MemoryHit",
 ]
