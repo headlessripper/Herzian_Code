@@ -900,10 +900,13 @@ class Brain:
         not string-matching. Handlers return a short outcome label; 'assisted' is
         the goal state that rewards the value system."""
         mind.register("remember_this", self._wrap(
-            lambda c: self.remember_this(c.split('remember', 1)[-1].strip())))
-        mind.register("recall", self._wrap(self.recall_memories))
+            lambda c: self.remember_this(c.split('remember', 1)[-1].strip())),
+            patterns=[r"^\s*remember\s+(?:that\s+)?.+$"])
+        mind.register("recall", self._wrap(self.recall_memories),
+            patterns=[r"^\s*(?:what\s+do\s+you\s+(?:know|remember)\s+about|recall)\s+.+$"])
         mind.register("clear_memory", self._wrap(self.clear_memories))
-        mind.register("suspend", self._wrap(self.suspend_assistant))
+        mind.register("suspend", self._wrap(self.suspend_assistant),
+            patterns=[r"^\s*(?:suspend|go\s+to\s+sleep|stand\s+by)\s*$"])
         mind.register("exit", self._wrap(self.exit))
 
         from Cognition import open_app, web_search, schedule_reminder
