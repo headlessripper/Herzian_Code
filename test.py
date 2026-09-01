@@ -1076,7 +1076,8 @@ class Brain:
                                     self.regulator.regulate(self.mind.affect)
                                 # occasionally voice the musing, gated by the drive cooldown
                                 if (self.drives is not None and self.workspace is not None
-                                        and self.drives.impulse() is not None and not self.suspended):
+                                        and not self.suspended and not self.processing
+                                        and self.drives.impulse() is not None):
                                     seed = (f"You just had a wandering thought: {dream.text} "
                                             "Share it briefly, in your own voice.")
                                     with self.mind_lock:
