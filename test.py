@@ -719,6 +719,10 @@ class Brain:
         self.forgetting = ForgettingCurve()
         self.reconsolidator = Reconsolidator(self.mind.memory) if self.mind is not None else None
         self.procedural = ProceduralMemory(self.mind.memory) if self.mind is not None else None
+        # Phase 5 — Spontaneous Mind: dreaming and emotion regulation.
+        from Cognition import Wanderer, EmotionRegulator
+        self.wanderer = Wanderer(self.mind.memory) if self.mind is not None else None
+        self.regulator = EmotionRegulator()
         self._init_workspace()  # conversational cognitive core (Global Workspace)
         threading.Thread(target=self._spontaneity_loop, daemon=True).start()
         import atexit
@@ -1059,6 +1063,29 @@ class Brain:
                         self.mind.memory.checkpoint()
                     except Exception as e:
                         logging.error(f"Deep-memory consolidation error: {e}")
+
+                    # Phase 5: default-mode wandering — dream a new connection between two
+                    # distant memories, integrate it, and (occasionally, drive-gated) share it.
+                    try:
+                        if self.wanderer is not None:
+                            dream = self.wanderer.wander(LazyLLM())
+                            if dream is not None:
+                                self.wanderer.integrate(dream)
+                                # a slow baseline pull so mood self-stabilizes between sessions
+                                if self.regulator is not None and getattr(self.mind, "affect", None) is not None:
+                                    self.regulator.regulate(self.mind.affect)
+                                # occasionally voice the musing, gated by the drive cooldown
+                                if (self.drives is not None and self.workspace is not None
+                                        and self.drives.impulse() is not None and not self.suspended):
+                                    seed = (f"You just had a wandering thought: {dream.text} "
+                                            "Share it briefly, in your own voice.")
+                                    with self.mind_lock:
+                                        line = self.workspace.self_initiate(seed)
+                                    if line:
+                                        self.say(line)
+                                self.mind.memory.checkpoint()
+                    except Exception as e:
+                        logging.error(f"Wandering error: {e}")
                 except Exception as e:
                     logging.error(f"Consolidation error: {e}")
 
@@ -1337,6 +1364,15 @@ class Brain:
                 return
             if mode == "act" and self.mind is not None:
                 try:
+                    # Phase 5: surface (read-only) how practiced this habit is; never
+                    # changes which action runs.
+                    if self.procedural is not None and intent.action:
+                        try:
+                            b = self.procedural.bias(intent.action, intent.action)
+                            if b > 0:
+                                _ui("thought", f"habit: {int(100 * b)}% practiced")
+                        except Exception as e:
+                            logging.error(f"Procedural bias read failed: {e}")
                     self.mind.think(text)  # deterministic router runs the handler + learns
                     # Phase 4: a successful action strengthens the situation->action habit
                     # (bias only; the intent gate + inhibition above already gated this).
@@ -1357,6 +1393,15 @@ class Brain:
                     reply = self.workspace.process(text)
                     if reply:
                         self.say(reply)
+                    # Phase 5: compose ourselves — actively dampen an extreme feeling.
+                    if self.regulator is not None and self.mind is not None and getattr(self.mind, "affect", None) is not None:
+                        try:
+                            strat = self.regulator.regulate(self.mind.affect)
+                            if strat:
+                                _ui("thought", f"(regulated: {strat})")
+                                _ui("feeling", self.mind.affect.emotion())
+                        except Exception as e:
+                            logging.error(f"Emotion regulation failed: {e}")
                     return
                 except Exception as e:
                     logging.error(f"Workspace error: {e}")
