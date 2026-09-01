@@ -14,6 +14,8 @@ from .actions import open_app, web_search, schedule_reminder, parse_delay
 from .forgetting import ForgettingCurve
 from .reconsolidation import Reconsolidator
 from .procedural import ProceduralMemory
+from .wandering import Wanderer, Dream
+from .regulation import EmotionRegulator
 
 __all__ = [
     "WorkingMemory", "Turn",
@@ -24,4 +26,5 @@ __all__ = [
     "DriveSystem", "Impulse", "IntentGate", "InhibitionControl", "Intent", "Verdict", "route",
     "Simulator", "Prediction", "open_app", "web_search", "schedule_reminder", "parse_delay",
     "ForgettingCurve", "Reconsolidator", "ProceduralMemory",
+    "Wanderer", "Dream", "EmotionRegulator",
 ]
