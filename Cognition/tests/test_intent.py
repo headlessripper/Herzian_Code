@@ -43,3 +43,27 @@ def test_route_modes():
     assert route(gate.classify("open notepad"), inh)[0] == "act"
     assert route(gate.classify("delete everything now"), inh)[0] == "refuse"
     assert route(gate.classify("what's your favorite color?"), inh)[0] == "converse"
+
+
+def test_open_phrasal_verb_is_conversation():
+    g = IntentGate()
+    for line in ["open up about my feelings", "start talking about my day",
+                 "launch into a story about my childhood"]:
+        assert g.classify(line).is_action is False
+
+
+def test_open_known_app_still_acts():
+    it = IntentGate().classify("open notepad")
+    assert it.is_action and it.action == "open_app" and it.args == "notepad"
+
+
+def test_compound_destructive_open_not_acted():
+    mode, _ = route(IntentGate().classify("open cmd and kill explorer.exe"), InhibitionControl())
+    assert mode != "act"   # not launched: unknown app -> conversation (or refused)
+
+
+def test_action_verbs_have_coverage():
+    g = IntentGate()
+    assert g.classify("remember that I like pizza").action == "remember_this"
+    assert g.classify("what do you know about dogs").action == "recall"
+    assert g.classify("suspend").action == "suspend"

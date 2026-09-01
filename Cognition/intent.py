@@ -27,6 +27,14 @@ class Verdict:
     reason: str
 
 
+# Known benign apps that can be launched. Shells and power tools are excluded.
+_KNOWN_APPS = {
+    "notepad", "calculator", "calc", "paint", "explorer", "file explorer", "files",
+    "camera", "photos", "music", "spotify", "word", "excel", "powerpoint", "outlook",
+    "mail", "maps", "clock", "calendar", "browser", "chrome", "edge", "firefox",
+    "settings",
+}
+
 # Ordered (action, compiled pattern). First match wins. Patterns are anchored at the
 # start (^) so mid-sentence uses of the verbs ("open up about...") don't trigger.
 _PATTERNS: list[tuple[str, re.Pattern]] = [
@@ -46,6 +54,7 @@ _DENY = (
     "password", "credential", "log in", "sign in",
     "buy", "sell", "transfer", "pay ", "wire ", "purchase",
     "registry", "firewall", "system settings", "security setting", "disable antivirus",
+    "kill", "taskkill", "end task", "end all task",
 )
 
 
@@ -58,6 +67,11 @@ class IntentGate:
             m = pat.match(text)
             if m:
                 args = (m.groupdict().get("args") or "").strip()
+                # For open_app, only treat as action if the app is in the known apps allowlist
+                if action == "open_app":
+                    if args.lower() not in _KNOWN_APPS:
+                        # Not a known app; treat as conversation to avoid phrasal verb false positives
+                        continue
                 return Intent(True, action, args, 0.9)
         return Intent(False, None, "", 0.0)
 
