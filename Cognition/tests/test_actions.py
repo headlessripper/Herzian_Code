@@ -40,3 +40,13 @@ def test_schedule_reminder_fires():
 def test_schedule_reminder_bad_time():
     out = schedule_reminder("x", "whenever", speak=lambda m: None, timer_factory=None)
     assert out == "reminder_time_unclear"
+
+
+def test_parse_delay_non_string_is_none():
+    assert parse_delay(12345) is None
+    assert parse_delay(["in 5 minutes"]) is None
+
+
+def test_schedule_reminder_non_string_when_is_soft():
+    out = schedule_reminder("x", 12345, speak=lambda m: None, timer_factory=None)
+    assert out == "reminder_time_unclear"   # no exception raised

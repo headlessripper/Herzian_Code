@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import logging
 import re
-import time
 import urllib.parse
 
 log = logging.getLogger("alpha.actions")
@@ -52,7 +51,7 @@ _UNIT = {"second": 1, "sec": 1, "minute": 60, "min": 60, "hour": 3600, "hr": 360
 
 def parse_delay(when: str, now=None) -> "float | None":
     """Return seconds-from-now for 'in N sec/min/hour', or None if unparseable."""
-    if not when:
+    if not when or not isinstance(when, str):
         return None
     m = _REL.search(when)
     if m:
