@@ -355,6 +355,15 @@ class Storage:
             )
         self.conn.commit()
 
+    def update_observation_content(self, oid: int, content: str, now: float) -> None:
+        """Update an observation's content and refresh its access/strength metadata."""
+        self.conn.execute(
+            "UPDATE observations SET content=?, last_accessed=?, "
+            "strength=MIN(?, strength + 0.5), recall_count=recall_count+1 WHERE id=?",
+            (content, now, self._STRENGTH_CAP, oid),
+        )
+        self.conn.commit()
+
     def observations_with_meta(self) -> list[Observation]:
         rows = self.conn.execute(
             "SELECT id, content, embedding, created, strength, last_accessed, recall_count "
