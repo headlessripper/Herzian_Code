@@ -11,6 +11,9 @@ from .drives import DriveSystem, Impulse
 from .intent import IntentGate, InhibitionControl, Intent, Verdict, route
 from .imagination import Simulator, Prediction
 from .actions import open_app, web_search, schedule_reminder, parse_delay
+from .forgetting import ForgettingCurve
+from .reconsolidation import Reconsolidator
+from .procedural import ProceduralMemory
 
 __all__ = [
     "WorkingMemory", "Turn",
@@ -20,4 +23,5 @@ __all__ = [
     "SelfModel", "Confidence", "UserModel", "Autobiography", "Chapter",
     "DriveSystem", "Impulse", "IntentGate", "InhibitionControl", "Intent", "Verdict", "route",
     "Simulator", "Prediction", "open_app", "web_search", "schedule_reminder", "parse_delay",
+    "ForgettingCurve", "Reconsolidator", "ProceduralMemory",
 ]
