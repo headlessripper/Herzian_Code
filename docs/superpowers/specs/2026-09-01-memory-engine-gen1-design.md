@@ -117,7 +117,8 @@ class MemoryHit:
   2. **Signals per candidate.**
      - *semantic* = cosine(cue, obs.embedding), computed as one batched numpy product: stack
        the rows' embeddings into a matrix `M` and take `M @ embed(cue)` (both already unit
-       vectors, so the dot product is cosine). Rows with no embedding get semantic 0.
+       vectors, so the dot product is cosine), clamped to a floor of 0 so it stays in [0,1].
+       Rows with no embedding get semantic 0.
      - *activation* = a rank-based score from `memory.recall(cue, reinforce=False)`, whose
        `.observations` is an ordered `list[str]`. Build a map `content -> 1/(1+rank)`; a
        candidate whose `content` is in that map takes its rank score, else 0. (Content is the
@@ -130,9 +131,15 @@ class MemoryHit:
        `DIST_MAX` is the max possible distance over the space (valence in [-1,1], arousal in
        [0,1]) so congruence lands in [0,1]. `0` when the episode has NULL felt state or
        `affect` is absent (no boost, no penalty).
-  3. **Fuse.** Min-max normalize each signal across the candidate set (a signal that is
-     constant or all-zero contributes 0 uniformly, not NaN), then
+  3. **Fuse.** Weight the four **raw** signals directly:
      `score = W_SEM*sem + W_ACT*act + W_REC*rec + W_EMO*cong` with named module constants.
+     Every signal is already in a comparable [0,1] range by construction (clamped cosine,
+     `1/(1+rank)`, retention, congruence), so no per-query normalization is applied — and
+     the weights sum to 1.0, keeping `score` in [0,1]. (**Design note:** an earlier draft
+     min-max normalized each signal across the candidate set; testing showed that flattens
+     magnitude on small candidate sets — a microsecond recency difference could outweigh a
+     large semantic match — so it was dropped in favor of raw weighting. Min-max is the one
+     thing NOT to reintroduce here.)
      **Starting weights:** `W_SEM=0.45, W_ACT=0.30, W_REC=0.15, W_EMO=0.10`.
      **Conditional tuning:** if testing shows Alpha clinging to past conversational context
      instead of adapting to instructions given in recent turns, shift to
@@ -191,7 +198,7 @@ controller.retrieve(cue):
     act  = rank_map.get(row.content, 0.0)              #   associative activation
     rec  = forgetting.retention(row.strength, row.last_accessed, now)
     cong = emotional_congruence(row.valence, row.arousal, affect)   # 0 if NULL/absent
-  normalize each signal across rows; score = W_SEM*sem + W_ACT*act + W_REC*rec + W_EMO*cong
+  score = W_SEM*sem + W_ACT*act + W_REC*rec + W_EMO*cong   # raw [0,1] signals, no normalization
   return top-k MemoryHit                               # -> retrieve_texts -> _respond
 ```
 
