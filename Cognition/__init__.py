@@ -7,6 +7,10 @@ from .workspace import GlobalWorkspace
 from .self_model import SelfModel, Confidence
 from .user_model import UserModel
 from .autobiography import Autobiography, Chapter
+from .drives import DriveSystem, Impulse
+from .intent import IntentGate, InhibitionControl, Intent, Verdict, route
+from .imagination import Simulator, Prediction
+from .actions import open_app, web_search, schedule_reminder, parse_delay
 
 __all__ = [
     "WorkingMemory", "Turn",
@@ -14,4 +18,6 @@ __all__ = [
     "SalienceGate", "Salience",
     "GlobalWorkspace",
     "SelfModel", "Confidence", "UserModel", "Autobiography", "Chapter",
+    "DriveSystem", "Impulse", "IntentGate", "InhibitionControl", "Intent", "Verdict", "route",
+    "Simulator", "Prediction", "open_app", "web_search", "schedule_reminder", "parse_delay",
 ]

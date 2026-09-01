@@ -32,6 +32,9 @@ _POS = {"thanks", "thank", "good", "great", "love", "like", "happy", "nice",
 _NEG = {"no", "bad", "hate", "angry", "sad", "stop", "wrong", "terrible",
         "awful", "annoying", "worse", "worst"}
 
+# Feelings intense enough to be worth a "think before you speak" moment.
+_HIGH_AROUSAL = {"angry", "excited", "anxious", "afraid", "furious", "elated"}
+
 
 def _keywords(text: str, k: int = 6) -> list[str]:
     seen: list[str] = []
@@ -50,7 +53,7 @@ def _valence(text: str) -> float:
 class GlobalWorkspace:
     def __init__(self, llm, memory, affect=None, identity=None, narrate=None,
                  working=None, episodic=None, salience=None,
-                 self_model=None, user_model=None):
+                 self_model=None, user_model=None, drives=None, simulator=None):
         self.llm = llm
         self.memory = memory
         self.affect = affect
@@ -61,6 +64,8 @@ class GlobalWorkspace:
         self.salience = salience or SalienceGate()
         self.self_model = self_model
         self.user_model = user_model
+        self.drives = drives
+        self.simulator = simulator
 
     # ---- the turn ---------------------------------------------------------
     def process(self, user_text: str) -> str:
@@ -93,6 +98,7 @@ class GlobalWorkspace:
             self.working.add("alpha", reply)
 
         self._reflect(user_text, reply, recalled, cues)
+        reply = self._maybe_wonder(reply)
         return reply
 
     # ---- recall -----------------------------------------------------------
@@ -120,6 +126,10 @@ class GlobalWorkspace:
             you = self.user_model.summary()
             if you:
                 parts.append(you)
+        if self.drives is not None:
+            want = self.drives.wants()
+            if want:
+                parts.append(want)
         if recalled:
             parts.append("What comes to mind:\n"
                          + "\n".join(f"- {r}" for r in recalled[:5]))
@@ -138,6 +148,15 @@ class GlobalWorkspace:
         except Exception as e:
             log.error("LLM response failed: %s", e)
             reply = ""
+
+        if self.simulator is not None and self._feeling() in _HIGH_AROUSAL:
+            try:
+                note = self.simulator.consequence_check(user_text, reply, self.llm)
+                if note:
+                    self._say_thought(f"(imagining how that lands) {note}")
+            except Exception as e:
+                log.error("consequence check failed: %s", e)
+
         return reply or _FAILED_REPLY  # never empty
 
     def _persona(self):
@@ -198,9 +217,59 @@ class GlobalWorkspace:
             except Exception as e:
                 log.error("affect update failed: %s", e)
 
+        if self.drives is not None:
+            try:
+                novelty = 1.0 if not recalled else 0.3
+                subject = cues[0] if cues else ""
+                self.drives.observe(novelty, interacted=True, subject=subject)
+            except Exception as e:
+                log.error("drives observe failed: %s", e)
+
     # ---- narration --------------------------------------------------------
     def _say_thought(self, text: str) -> None:
         try:
             self.narrate("thought", text)
         except Exception:
             pass
+
+    # ---- curiosity / spontaneity -------------------------------------------
+    def _maybe_wonder(self, reply: str) -> str:
+        """If this turn sparked genuine curiosity, append a brief, specific wondering —
+        Alpha's reflex to a novel thing, in the same breath. Cooldown-gated inside the
+        DriveSystem so it isn't every turn. Fails soft."""
+        if self.drives is None:
+            return reply
+        imp = self.drives.reflex()
+        if imp is None:
+            return reply
+        try:
+            follow = self.llm.ask(imp.seed, system=self._persona(), max_tokens=60, temperature=0.8)
+            follow = (follow or "").strip()
+        except Exception as e:
+            log.error("curiosity follow-up failed: %s", e)
+            return reply
+        if follow:
+            self._say_thought(f"(curious) {follow}")
+            return f"{reply}\n\n{follow}"
+        return reply
+
+    def self_initiate(self, seed: str) -> str:
+        """Compose a self-initiated line from an impulse seed, in persona and aware of
+        recent dialogue, without treating the seed as a user utterance. Adds only
+        Alpha's line to working memory. Fails soft to ''."""
+        parts = []
+        history = self.working.as_context()
+        if history:
+            parts.append(history)
+        parts.append(seed)
+        parts.append("Alpha:")
+        try:
+            line = self.llm.ask("\n\n".join(parts), system=self._persona(),
+                                 max_tokens=120, temperature=0.85)
+            line = (line or "").strip()
+        except Exception as e:
+            log.error("self_initiate failed: %s", e)
+            return ""
+        if line:
+            self.working.add("alpha", line)
+        return line
