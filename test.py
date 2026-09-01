@@ -863,8 +863,14 @@ class Brain:
             logging.warning("No mind; workspace unavailable (degraded to respond()).")
             return
         try:
-            from Cognition import GlobalWorkspace, EpisodicMemory
+            from Cognition import GlobalWorkspace, EpisodicMemory, MemoryController
             episodic = EpisodicMemory(self.mind.memory, reconsolidator=self.reconsolidator)
+            controller = MemoryController(
+                memory=self.mind.memory,
+                episodic=episodic,
+                forgetting=self.forgetting,
+                affect=self.mind.affect,
+            )
             self.workspace = GlobalWorkspace(
                 llm=LazyLLM(),
                 memory=self.mind.memory,
@@ -876,8 +882,9 @@ class Brain:
                 drives=self.drives,
                 simulator=self.simulator,
                 episodic=episodic,
+                controller=controller,
             )
-            logging.info("GlobalWorkspace online.")
+            logging.info("GlobalWorkspace online (MemoryController Gen 1).")
         except Exception as e:
             logging.error(f"Failed to build GlobalWorkspace: {e}")
             self.workspace = None

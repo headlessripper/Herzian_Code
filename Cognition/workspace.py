@@ -53,7 +53,8 @@ def _valence(text: str) -> float:
 class GlobalWorkspace:
     def __init__(self, llm, memory, affect=None, identity=None, narrate=None,
                  working=None, episodic=None, salience=None,
-                 self_model=None, user_model=None, drives=None, simulator=None):
+                 self_model=None, user_model=None, drives=None, simulator=None,
+                 controller=None):
         self.llm = llm
         self.memory = memory
         self.affect = affect
@@ -66,6 +67,7 @@ class GlobalWorkspace:
         self.user_model = user_model
         self.drives = drives
         self.simulator = simulator
+        self.controller = controller
 
     # ---- the turn ---------------------------------------------------------
     def process(self, user_text: str) -> str:
@@ -77,9 +79,14 @@ class GlobalWorkspace:
         self._say_thought(f'perceiving "{user_text}"')
 
         cues = _keywords(user_text)
-        semantic = self._recall_semantic(user_text)
-        episodes = self._recall_episodes(user_text)
-        recalled = semantic + [e.text for e in episodes]
+        if self.controller is not None:
+            try:
+                recalled = self.controller.retrieve_texts(user_text, k=5)
+            except Exception as e:
+                log.error("controller retrieve failed, using fallback: %s", e)
+                recalled = self._recall_semantic(user_text) + [e2.text for e2 in self._recall_episodes(user_text)]
+        else:
+            recalled = self._recall_semantic(user_text) + [e2.text for e2 in self._recall_episodes(user_text)]
         # Dedupe while preserving order
         deduped = []
         for r in recalled:
@@ -191,7 +198,9 @@ class GlobalWorkspace:
             sal = None
         if sal is not None and sal.worth_encoding and reply != _FAILED_REPLY:
             try:
-                self.episodic.encode(user_text, reply, feeling, mentions=cues)
+                val = getattr(self.affect, "valence", None) if self.affect is not None else None
+                aro = getattr(self.affect, "arousal", None) if self.affect is not None else None
+                self.episodic.encode(user_text, reply, feeling, mentions=cues, valence=val, arousal=aro)
                 self.memory.checkpoint()
                 self._say_thought(f"remembering this ({sal.reason})")
             except Exception as e:
