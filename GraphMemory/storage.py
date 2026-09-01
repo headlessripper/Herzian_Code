@@ -63,6 +63,9 @@ class Observation:
     content: str
     embedding: np.ndarray | None
     created: float
+    strength: float = 1.0
+    last_accessed: float = 0.0
+    recall_count: int = 0
 
 
 class Storage:
@@ -123,6 +126,24 @@ class Storage:
             """
         )
         c.commit()
+        self._migrate()
+
+    def _migrate(self) -> None:
+        """Additive, idempotent schema upgrades for existing databases. Adds the
+        memory-strength columns to observations if missing and backfills. Fails soft."""
+        try:
+            cols = {r[1] for r in self.conn.execute("PRAGMA table_info(observations)")}
+            if "strength" not in cols:
+                self.conn.execute("ALTER TABLE observations ADD COLUMN strength REAL DEFAULT 1.0")
+            if "recall_count" not in cols:
+                self.conn.execute("ALTER TABLE observations ADD COLUMN recall_count INTEGER DEFAULT 0")
+            if "last_accessed" not in cols:
+                self.conn.execute("ALTER TABLE observations ADD COLUMN last_accessed REAL")
+                # backfill last_accessed = created for existing rows
+                self.conn.execute("UPDATE observations SET last_accessed = created WHERE last_accessed IS NULL")
+            self.conn.commit()
+        except Exception:
+            pass  # store still opens; strength features simply no-op if a column is absent
 
     # ---- entities ---------------------------------------------------------
     def upsert_entity(
@@ -274,8 +295,9 @@ class Storage:
     ) -> int:
         now = time.time()
         cur = self.conn.execute(
-            "INSERT INTO observations(content, embedding, created) VALUES (?,?,?)",
-            (content, _to_blob(embedding), now),
+            "INSERT INTO observations(content, embedding, created, last_accessed, strength, recall_count) "
+            "VALUES (?,?,?,?,1.0,0)",
+            (content, _to_blob(embedding), now, now),
         )
         oid = int(cur.lastrowid)
         for eid in entity_ids or []:
@@ -320,6 +342,42 @@ class Storage:
             )
             for r in rows
         ]
+
+    _STRENGTH_CAP = 3.0
+
+    def touch_observations(self, ids: list[int], now: float, boost: float = 0.5) -> None:
+        """Retrieval boost: strengthen recalled observations and record the access."""
+        for oid in ids or []:
+            self.conn.execute(
+                "UPDATE observations SET last_accessed=?, recall_count=recall_count+1, "
+                "strength=MIN(?, strength + ?) WHERE id=?",
+                (now, self._STRENGTH_CAP, boost, oid),
+            )
+        self.conn.commit()
+
+    def observations_with_meta(self) -> list[Observation]:
+        rows = self.conn.execute(
+            "SELECT id, content, embedding, created, strength, last_accessed, recall_count "
+            "FROM observations"
+        ).fetchall()
+        return [
+            Observation(
+                id=int(r["id"]), content=r["content"], embedding=_from_blob(r["embedding"]),
+                created=float(r["created"]),
+                strength=float(r["strength"]) if r["strength"] is not None else 1.0,
+                last_accessed=float(r["last_accessed"]) if r["last_accessed"] is not None else float(r["created"]),
+                recall_count=int(r["recall_count"]) if r["recall_count"] is not None else 0,
+            )
+            for r in rows
+        ]
+
+    def delete_observations(self, ids: list[int]) -> int:
+        n = 0
+        for oid in ids or []:
+            cur = self.conn.execute("DELETE FROM observations WHERE id=?", (oid,))
+            n += cur.rowcount
+        self.conn.commit()
+        return n
 
     # ---- housekeeping -----------------------------------------------------
     def counts(self) -> dict[str, int]:
