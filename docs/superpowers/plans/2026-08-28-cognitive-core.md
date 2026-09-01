@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Restructure Alpha's turn into a Global-Workspace-mediated human cognitive cycle — conversational working memory, automatic relevance-gated recall, salience-gated encoding, durable memory — so Alpha converses like a person and remembers automatically.
+**Goal:** Restructure Alpha's turn into a Global-Workspace-mediated human cognitive cycle conversational working memory, automatic relevance-gated recall, salience-gated encoding, durable memory so Alpha converses like a person and remembers automatically.
 
 **Architecture:** A new top-level `Cognition/` package with four focused units (`WorkingMemory`, `EpisodicMemory`, `SalienceGate`, `GlobalWorkspace`). `GlobalWorkspace.process(user_text)` runs one integrated turn (perceive → recall → integrate/respond → reflect/encode) using the existing `GraphMemory`, `Affect`, and `Identity`. `Brain.think()` routes conversation through the workspace instead of the old `LLMReasoner` action-menu. A WAL checkpoint makes the SQLite memory durable.
 
@@ -13,13 +13,13 @@
 - Fully offline; **no new third-party dependencies**. Only Python stdlib + existing project packages.
 - Platform Windows; run Python via the project venv: `.venv/Scripts/python.exe`.
 - Unit tests must pass with **no model, no GUI, no audio device** (use fakes/temp DBs). Heavy end-to-end checks go behind `@pytest.mark.integration`.
-- Every stage fails soft — a raising LLM/memory/affect call is logged and skipped; a turn always returns a string. Match the codebase's defensive style.
+- Every stage fails soft a raising LLM/memory/affect call is logged and skipped; a turn always returns a string. Match the codebase's defensive style.
 - `Alpha.py` and `test.py` are kept **byte-identical** (test.py is a working copy). Any edit to `Alpha.py` is followed by `cp Alpha.py test.py`.
 - Run a single test: `.venv/Scripts/python.exe -m pytest <path>::<name> -v`. Compile check: `.venv/Scripts/python.exe -m py_compile <file>`.
 
 ---
 
-### Task 1: Durable memory — WAL checkpoint
+### Task 1: Durable memory WAL checkpoint
 
 **Files:**
 - Modify: `GraphMemory/storage.py` (add `Storage.checkpoint`)
@@ -61,7 +61,7 @@ def test_memory_survives_checkpoint_and_reopen(tmp_path):
 - [ ] **Step 2: Run test to verify it fails**
 
 Run: `.venv/Scripts/python.exe -m pytest GraphMemory/tests/test_persistence.py -v`
-Expected: FAIL — `AttributeError: 'GraphMemory' object has no attribute 'checkpoint'`.
+Expected: FAIL `AttributeError: 'GraphMemory' object has no attribute 'checkpoint'`.
 
 - [ ] **Step 3: Add `Storage.checkpoint`**
 
@@ -71,7 +71,7 @@ In `GraphMemory/storage.py`, add this method to the `Storage` class (next to `cl
     def checkpoint(self) -> None:
         """Fold the WAL into the main database file so writes survive an abrupt
         process kill and the file is complete when inspected externally. Fails
-        soft — durability maintenance must never break a turn."""
+        soft durability maintenance must never break a turn."""
         try:
             self.conn.execute("PRAGMA wal_checkpoint(TRUNCATE);")
         except Exception:
@@ -102,7 +102,7 @@ git commit -m "feat: durable memory via WAL checkpoint"
 
 ---
 
-### Task 2: WorkingMemory — the conscious "now"
+### Task 2: WorkingMemory the conscious "now"
 
 **Files:**
 - Create: `Cognition/__init__.py`
@@ -121,7 +121,7 @@ git commit -m "feat: durable memory via WAL checkpoint"
 Create `Cognition/__init__.py` with a single line (exports are filled in Task 6):
 
 ```python
-"""Cognition — Alpha's human cognitive core (Phase 1)."""
+"""Cognition Alpha's human cognitive core (Phase 1)."""
 ```
 
 Create `Cognition/tests/__init__.py` as an empty file:
@@ -175,14 +175,14 @@ def test_clear_empties_buffer():
 - [ ] **Step 3: Run test to verify it fails**
 
 Run: `.venv/Scripts/python.exe -m pytest Cognition/tests/test_working_memory.py -v`
-Expected: FAIL — `ModuleNotFoundError: No module named 'Cognition.working_memory'`.
+Expected: FAIL `ModuleNotFoundError: No module named 'Cognition.working_memory'`.
 
 - [ ] **Step 4: Write the implementation**
 
 Create `Cognition/working_memory.py`:
 
 ```python
-"""WorkingMemory — the conscious 'now'.
+"""WorkingMemory the conscious 'now'.
 
 A capacity-limited, decaying buffer of recent turns: the prefrontal working-memory
 slot that lets Alpha hold a conversational thread. This is *conversational* working
@@ -244,7 +244,7 @@ git commit -m "feat: conversational working memory"
 
 ---
 
-### Task 3: EpisodicMemory — autobiographical events
+### Task 3: EpisodicMemory autobiographical events
 
 **Files:**
 - Create: `Cognition/episodic.py`
@@ -296,14 +296,14 @@ def test_recent_is_newest_first(tmp_path):
 - [ ] **Step 2: Run test to verify it fails**
 
 Run: `.venv/Scripts/python.exe -m pytest Cognition/tests/test_episodic.py -v`
-Expected: FAIL — `ModuleNotFoundError: No module named 'Cognition.episodic'`.
+Expected: FAIL `ModuleNotFoundError: No module named 'Cognition.episodic'`.
 
 - [ ] **Step 3: Write the implementation**
 
 Create `Cognition/episodic.py`:
 
 ```python
-"""EpisodicMemory — autobiographical events, layered on the durable GraphMemory.
+"""EpisodicMemory autobiographical events, layered on the durable GraphMemory.
 
 Encoding an episode both records a timestamped observation AND grows the semantic
 graph (its concept mentions), so episodic and semantic memory are one durable store.
@@ -361,7 +361,7 @@ git commit -m "feat: episodic memory on GraphMemory"
 
 ---
 
-### Task 4: SalienceGate — the encoding gate
+### Task 4: SalienceGate the encoding gate
 
 **Files:**
 - Create: `Cognition/salience.py`
@@ -412,18 +412,18 @@ def test_too_short_not_encoded():
 - [ ] **Step 2: Run test to verify it fails**
 
 Run: `.venv/Scripts/python.exe -m pytest Cognition/tests/test_salience.py -v`
-Expected: FAIL — `ModuleNotFoundError: No module named 'Cognition.salience'`.
+Expected: FAIL `ModuleNotFoundError: No module named 'Cognition.salience'`.
 
 - [ ] **Step 3: Write the implementation**
 
 Create `Cognition/salience.py`:
 
 ```python
-"""SalienceGate — the hippocampal encoding gate.
+"""SalienceGate the hippocampal encoding gate.
 
 Decide whether a moment is worth remembering. Encode on an explicit memory cue,
 on novelty (little/nothing recalled), or on strong feeling. Trivial low-arousal
-small-talk with nothing new is not encoded — humans store what matters, not every
+small-talk with nothing new is not encoded humans store what matters, not every
 sentence.
 """
 
@@ -485,7 +485,7 @@ git commit -m "feat: salience-gated encoding"
 
 ---
 
-### Task 5: GlobalWorkspace — one integrated turn
+### Task 5: GlobalWorkspace one integrated turn
 
 **Files:**
 - Create: `Cognition/workspace.py`
@@ -581,17 +581,17 @@ def test_empty_input_returns_empty(tmp_path):
 - [ ] **Step 2: Run test to verify it fails**
 
 Run: `.venv/Scripts/python.exe -m pytest Cognition/tests/test_workspace.py -v`
-Expected: FAIL — `ModuleNotFoundError: No module named 'Cognition.workspace'`.
+Expected: FAIL `ModuleNotFoundError: No module named 'Cognition.workspace'`.
 
 - [ ] **Step 3: Write the implementation**
 
 Create `Cognition/workspace.py`:
 
 ```python
-"""GlobalWorkspace — the centerpiece: one integrated cognitive moment per turn.
+"""GlobalWorkspace the centerpiece: one integrated cognitive moment per turn.
 
 It gathers what surfaces (recent dialogue + recalled memory), fuses it with identity
-and mood into a single natural reply, then reflects — encoding what mattered and
+and mood into a single natural reply, then reflects encoding what mattered and
 letting the exchange shift affect. Conversation is what the mind does; recall and
 encoding are reflexes around it, not chosen actions.
 """
@@ -790,7 +790,7 @@ git commit -m "feat: GlobalWorkspace integrated cognitive turn"
 Replace the contents of `Cognition/__init__.py` with:
 
 ```python
-"""Cognition — Alpha's human cognitive core (Phase 1)."""
+"""Cognition Alpha's human cognitive core (Phase 1)."""
 
 from .working_memory import WorkingMemory, Turn
 from .episodic import EpisodicMemory, Episode
@@ -840,7 +840,7 @@ def test_build_workspace_from_components(tmp_path):
 - [ ] **Step 3: Run it to verify it fails**
 
 Run: `.venv/Scripts/python.exe -m pytest Cognition/tests/test_brain_wiring.py -v`
-Expected: FAIL — importing `Alpha` fails or `from Cognition import GlobalWorkspace` fails until Step 1 is saved and Alpha imports cleanly. (If it errors on `import Alpha` due to a later edit, complete Steps 4–7 then re-run.)
+Expected: FAIL importing `Alpha` fails or `from Cognition import GlobalWorkspace` fails until Step 1 is saved and Alpha imports cleanly. (If it errors on `import Alpha` due to a later edit, complete Steps 4–7 then re-run.)
 
 - [ ] **Step 4: Add `_init_workspace` and `_shutdown_memory` to Brain**
 
@@ -848,7 +848,7 @@ In `Alpha.py`, inside the `Brain` class, add these two methods (place them right
 
 ```python
     def _init_workspace(self):
-        """Build the Global Workspace — Alpha's conversational cognitive core. It
+        """Build the Global Workspace Alpha's conversational cognitive core. It
         reuses the mind's durable memory and affect, this individual's identity,
         and the shared local model, and narrates its inner monologue to the UI."""
         self.workspace = None
@@ -933,7 +933,7 @@ Replace with:
             self.respond(text)
 ```
 
-(The `_narrate_cycle` method is now unused; leave it in place — harmless — or remove it. Leaving it avoids touching unrelated code.)
+(The `_narrate_cycle` method is now unused; leave it in place harmless or remove it. Leaving it avoids touching unrelated code.)
 
 - [ ] **Step 7: Checkpoint durable memory each consolidation pass**
 
@@ -989,7 +989,7 @@ git commit -m "feat: route Brain conversation through GlobalWorkspace"
 
 - [ ] **Step 1: Register the marker and deselect integration by default**
 
-A `pytest.mark.integration` marker does **not** auto-skip on its own — it only tags. To make marked tests skip unless explicitly requested, deselect them by default with `addopts`.
+A `pytest.mark.integration` marker does **not** auto-skip on its own it only tags. To make marked tests skip unless explicitly requested, deselect them by default with `addopts`.
 
 First check for existing pytest config:
 
@@ -1041,7 +1041,7 @@ def test_real_turn_remembers_and_recalls(tmp_path):
 - [ ] **Step 3: Confirm it is deselected by default**
 
 Run: `.venv/Scripts/python.exe -m pytest Cognition/tests/test_integration.py -v`
-Expected: `1 deselected` (the `addopts = -m "not integration"` excludes it) — the model is NOT loaded.
+Expected: `1 deselected` (the `addopts = -m "not integration"` excludes it) the model is NOT loaded.
 
 - [ ] **Step 4: Confirm the default suite is unaffected**
 
@@ -1051,7 +1051,7 @@ Expected: all previous unit tests still PASS; the integration test is deselected
 - [ ] **Step 5: (Optional, when the model is present) run the integration test**
 
 Run: `.venv/Scripts/python.exe -m pytest -m integration Cognition/tests/test_integration.py -v`
-Expected: PASS (slow — loads the local gguf). The command-line `-m integration` overrides the default `-m "not integration"`.
+Expected: PASS (slow loads the local gguf). The command-line `-m integration` overrides the default `-m "not integration"`.
 
 - [ ] **Step 6: Commit**
 
@@ -1067,5 +1067,5 @@ git commit -m "test: opt-in end-to-end cognitive turn"
 ## Notes for the implementer
 
 - If `import Alpha` in a test pulls in PySide6/openvox and is slow or noisy, that's expected; the wiring test only touches class attributes and the `Cognition` package, not the GUI. Keep `import llama_cpp` before any torch-bearing import in integration tests (a known DLL-ordering requirement in this project).
-- Do not "improve" `respond()` or the old `AlphaMind.think()` — they stay as the degraded fallback. Phase 1 only changes the primary path.
+- Do not "improve" `respond()` or the old `AlphaMind.think()` they stay as the degraded fallback. Phase 1 only changes the primary path.
 - After each task, the branch should be green: run the named tests before committing.

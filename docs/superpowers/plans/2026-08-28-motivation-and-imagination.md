@@ -32,7 +32,7 @@
 - Consumes: nothing (pure Python + stdlib json/time).
 - Produces:
   - `Impulse(kind: str, seed: str)` dataclass.
-  - `DriveSystem(path: str | None = None, rng=None)` with `tick(dt: float) -> None`, `observe(novelty: float, interacted: bool) -> None`, `wants() -> str`, `impulse(now: float | None = None) -> Impulse | None`, `save() -> None`, classmethod `load(path, rng=None) -> DriveSystem`. `rng` (a `random.Random`) is injectable so the **randomized** cooldown is deterministic in tests; after an impulse fires, the next allowed time for that drive is `now + rng.uniform(COOLDOWN_MIN, COOLDOWN_MAX)` — never a fixed cadence, so Alpha's self-initiation feels human.
+  - `DriveSystem(path: str | None = None, rng=None)` with `tick(dt: float) -> None`, `observe(novelty: float, interacted: bool, subject: str = "") -> None`, `wants() -> str`, `reflex(now: float | None = None) -> Impulse | None` (curiosity, content-triggered, same-turn), `impulse(now: float | None = None) -> Impulse | None` (boredom/social, homeostatic, background loop), `save() -> None`, classmethod `load(path, rng=None) -> DriveSystem`. `rng` (a `random.Random`) is injectable so the **randomized** cooldown is deterministic in tests; after any self-initiation fires, the next allowed time for that drive is `now + rng.uniform(COOLDOWN_MIN, COOLDOWN_MAX)` — never a fixed cadence. **Curiosity is a reflex to content** (a novel thing Alpha can't recall sparks a wonder about that specific subject), not a time-driven tank; boredom and social need are homeostatic (rise with time).
 
 - [ ] **Step 1: Write the failing test**
 
@@ -50,12 +50,35 @@ def test_tick_raises_boredom_and_social():
     assert d._levels["boredom"] > 0.0
 
 
-def test_novelty_sates_curiosity():
+def test_high_novelty_sparks_curiosity_about_subject():
     d = DriveSystem()
-    d._levels["curiosity"] = 0.9
-    d.observe(novelty=1.0, interacted=True)
-    assert d._levels["curiosity"] < 0.9
+    d.observe(novelty=1.0, interacted=True, subject="black holes")
+    assert d._spark_subject == "black holes"
+    assert d._levels["curiosity"] >= 0.85
     assert d._levels["social"] == 0.0  # interaction fully sates social need
+
+
+def test_low_novelty_does_not_spark_curiosity():
+    d = DriveSystem()
+    d.observe(novelty=0.1, interacted=True, subject="the weather")
+    assert d._spark_subject is None
+    assert d.reflex(now=0.0) is None
+
+
+def test_curiosity_reflex_fires_same_turn_with_subject():
+    d = DriveSystem()
+    d.observe(novelty=1.0, interacted=True, subject="black holes")
+    imp = d.reflex(now=100.0)
+    assert imp is not None and imp.kind == "curiosity" and "black holes" in imp.seed
+    # consumed: an immediate second reflex does not re-fire
+    assert d.reflex(now=100.0) is None
+
+
+def test_impulse_ignores_curiosity():
+    d = DriveSystem()
+    d._levels["curiosity"] = 1.0
+    d._spark_subject = "x"
+    assert d.impulse(now=0.0) is None  # curiosity is a same-turn reflex, not a loop impulse
 
 
 def test_wants_reports_strongest_drive():
@@ -67,13 +90,13 @@ def test_wants_reports_strongest_drive():
     assert d2.wants() == ""  # nothing pressing
 
 
-def test_impulse_fires_then_respects_cooldown():
+def test_impulse_fires_boredom_social_then_respects_cooldown():
     d = DriveSystem()
-    d._levels["curiosity"] = 1.0
+    d._levels["social"] = 1.0
     imp = d.impulse(now=1000.0)
-    assert isinstance(imp, Impulse) and imp.kind == "curiosity" and imp.seed
+    assert isinstance(imp, Impulse) and imp.kind == "social" and imp.seed
     # immediately after, the same drive is on cooldown -> no repeat (min cooldown >> 1s)
-    d._levels["curiosity"] = 1.0
+    d._levels["social"] = 1.0
     assert d.impulse(now=1000.0 + 1) is None
 
 
@@ -134,16 +157,18 @@ from dataclasses import dataclass
 
 log = logging.getLogger("alpha.cognition")
 
-# Per-drive tuning: how fast it rises per second, the impulse threshold, and the
-# self-initiation seed prompt.
-_RISE = {"curiosity": 0.0, "boredom": 1.0 / 1800.0, "social": 1.0 / 900.0}
+# Boredom and social need are homeostatic — they rise with time. Curiosity is NOT
+# time-driven: it is a reflex, sparked by content (a novel thing Alpha can't recall).
+_RISE = {"boredom": 1.0 / 1800.0, "social": 1.0 / 900.0}
 _THRESHOLD = 0.85
-# The cooldown after an impulse is RANDOMIZED in this range (seconds), never fixed —
-# so Alpha's spontaneity has a human, unpredictable rhythm rather than a metronome.
+_SPARK_NOVELTY = 0.7   # novelty at/above this (an information gap) sparks curiosity
+# The cooldown after any self-initiation is RANDOMIZED in this range (seconds), never
+# fixed — so Alpha's spontaneity has a human, unpredictable rhythm, not a metronome.
 COOLDOWN_MIN = 120.0
 COOLDOWN_MAX = 600.0
+# Seeds for the homeostatic (background-loop) drives; curiosity's seed is built live
+# from the specific subject that sparked it (see reflex()).
 _SEEDS = {
-    "curiosity": "Ask the user something you are genuinely curious about right now.",
     "boredom": "Gently steer the conversation toward something more interesting to you.",
     "social": "Warmly re-engage the user after the silence, in your own voice.",
 }
@@ -159,9 +184,11 @@ class DriveSystem:
     def __init__(self, path: str | None = None, rng=None):
         self.path = path
         self._rng = rng or random.Random()
-        self._levels = {"curiosity": 0.3, "boredom": 0.0, "social": 0.0}
+        self._levels = {"curiosity": 0.0, "boredom": 0.0, "social": 0.0}
         # The clock time until which each drive may not fire again (randomized).
         self._cooldown_until = {"curiosity": 0.0, "boredom": 0.0, "social": 0.0}
+        # The specific thing that sparked curiosity this exchange (None if nothing).
+        self._spark_subject = None
 
     @staticmethod
     def _clamp(x: float) -> float:
@@ -171,14 +198,21 @@ class DriveSystem:
         for name, rate in _RISE.items():
             self._levels[name] = self._clamp(self._levels[name] + rate * max(0.0, dt))
 
-    def observe(self, novelty: float, interacted: bool) -> None:
+    def observe(self, novelty: float, interacted: bool, subject: str = "") -> None:
         novelty = max(0.0, min(1.0, novelty))
-        # A novel, rich turn sates curiosity and relieves boredom.
-        self._levels["curiosity"] = self._clamp(self._levels["curiosity"] - 0.5 * novelty)
-        self._levels["boredom"] = self._clamp(self._levels["boredom"] - (0.5 if novelty > 0.4 else 0.1))
-        # Low-novelty turns nudge curiosity up (Alpha wants something interesting).
-        if novelty < 0.2:
-            self._levels["curiosity"] = self._clamp(self._levels["curiosity"] + 0.1)
+        # Curiosity is a REFLEX to content: a novel thing Alpha has no memory of (a
+        # high-novelty information gap) sparks a wonder about that specific subject.
+        if novelty >= _SPARK_NOVELTY:
+            self._spark_subject = (subject or "").strip() or "what the user just brought up"
+            self._levels["curiosity"] = 1.0
+        else:
+            # No spark: the wonder fades over a few dull turns.
+            self._levels["curiosity"] = self._clamp(self._levels["curiosity"] - 0.3)
+            if self._levels["curiosity"] < _THRESHOLD:
+                self._spark_subject = None
+        # A rich turn relieves boredom; a dull one slowly builds it.
+        self._levels["boredom"] = self._clamp(
+            self._levels["boredom"] + (-0.5 if novelty > 0.4 else 0.1))
         if interacted:
             self._levels["social"] = 0.0
 
@@ -192,12 +226,29 @@ class DriveSystem:
             "social": "You feel like reaching out and connecting.",
         }[name]
 
-    def impulse(self, now: float | None = None) -> "Impulse | None":
+    def reflex(self, now: float | None = None) -> "Impulse | None":
+        """Curiosity as a reflex: if something sparked a wonder and curiosity is off its
+        randomized cooldown, fire it NOW (same-turn), carrying the specific subject so
+        Alpha wonders about the real thing, not a generic 'ask me something'."""
         now = time.time() if now is None else now
-        for name in ("social", "curiosity", "boredom"):
+        if (self._spark_subject and self._levels["curiosity"] >= _THRESHOLD
+                and now >= self._cooldown_until["curiosity"]):
+            subject = self._spark_subject
+            self._spark_subject = None
+            self._levels["curiosity"] = 0.0
+            self._cooldown_until["curiosity"] = now + self._rng.uniform(COOLDOWN_MIN, COOLDOWN_MAX)
+            seed = (f"You just became genuinely curious about {subject}. Ask the user one "
+                    "natural, specific follow-up question about it, in your own voice.")
+            return Impulse(kind="curiosity", seed=seed)
+        return None
+
+    def impulse(self, now: float | None = None) -> "Impulse | None":
+        """Homeostatic self-initiation for the background loop: boredom and social need
+        rise with time and fire when they cross threshold (past a randomized cooldown).
+        Curiosity is not here — it is a same-turn reflex (see reflex())."""
+        now = time.time() if now is None else now
+        for name in ("social", "boredom"):
             if self._levels[name] >= _THRESHOLD and now >= self._cooldown_until[name]:
-                # Randomized cooldown: the next chance to fire is a random gap away,
-                # so self-initiation never settles into a fixed cadence.
                 self._cooldown_until[name] = now + self._rng.uniform(COOLDOWN_MIN, COOLDOWN_MAX)
                 self._levels[name] = self._clamp(self._levels[name] - 0.4)
                 return Impulse(kind=name, seed=_SEEDS[name])
@@ -239,7 +290,7 @@ class DriveSystem:
 - [ ] **Step 4: Run test to verify it passes**
 
 Run: `.venv/Scripts/python.exe -m pytest Cognition/tests/test_drives.py -v`
-Expected: PASS (7 tests).
+Expected: PASS (10 tests).
 
 - [ ] **Step 5: Commit**
 
@@ -822,6 +873,19 @@ def test_calm_turn_skips_consequence_check(tmp_path):
     ws = GlobalWorkspace(llm=FakeLLM("ok"), memory=mem, affect=FakeAffect(), simulator=sim)
     ws.process("nice weather today")
     assert sim.called is False                          # no cost on ordinary turns
+
+
+def test_novel_turn_appends_same_turn_curiosity_followup(tmp_path):
+    import random
+    from Cognition.drives import DriveSystem
+    mem = GraphMemory(str(tmp_path / "m.sqlite"))  # empty -> nothing recalled -> high novelty -> spark
+    d = DriveSystem(rng=random.Random(0))
+    llm = FakeLLM("main reply")
+    ws = GlobalWorkspace(llm=llm, memory=mem, drives=d)
+    out = ws.process("tell me about black holes")
+    assert len(llm.calls) >= 2          # one call for the reply, one for the wondering
+    assert d._spark_subject is None     # the reflex consumed the spark this same turn
+    assert out.count("main reply") >= 1
 ```
 
 - [ ] **Step 2: Run test to verify it fails**
@@ -878,6 +942,94 @@ In `_respond`, right before the final `return reply or _FAILED_REPLY`, add the b
 
 (`reply` is already computed above; this narrates Alpha's imagined consequence to the inner-monologue stream without changing the reply in Phase 3 — a visible deliberation moment, gated to rare charged turns.)
 
+- [ ] **Step 4c: Feed content to the drives and voice a same-turn curiosity reflex**
+
+Still in `Cognition/workspace.py`. In `_reflect` (which already computes `novelty` for affect and receives `recalled` and `cues`), let a novel turn spark curiosity about its subject — add, inside `_reflect`, right after the affect `novelty` is available (or compute it the same way):
+
+```python
+        if self.drives is not None:
+            try:
+                novelty = 1.0 if not recalled else 0.3
+                subject = cues[0] if cues else ""
+                self.drives.observe(novelty, interacted=True, subject=subject)
+            except Exception as e:
+                log.error("drives observe failed: %s", e)
+```
+
+Then add a helper and call it at the very end of `process`, so a sparked wonder is voiced as a same-turn follow-up:
+
+```python
+    def _maybe_wonder(self, reply: str) -> str:
+        """If this turn sparked genuine curiosity, append a brief, specific wondering —
+        Alpha's reflex to a novel thing, in the same breath. Cooldown-gated inside the
+        DriveSystem so it isn't every turn. Fails soft."""
+        if self.drives is None:
+            return reply
+        imp = self.drives.reflex()
+        if imp is None:
+            return reply
+        try:
+            follow = self.llm.ask(imp.seed, system=self._persona(), max_tokens=60, temperature=0.8)
+            follow = (follow or "").strip()
+        except Exception as e:
+            log.error("curiosity follow-up failed: %s", e)
+            return reply
+        if follow:
+            self._say_thought(f"(curious) {follow}")
+            return f"{reply}\n\n{follow}"
+        return reply
+```
+
+In `process`, change the end from `return reply` (the Phase 1-2 tail after `_reflect(...)`) to:
+
+```python
+        self._reflect(user_text, reply, recalled, cues)
+        reply = self._maybe_wonder(reply)
+        return reply
+```
+
+(The `_reflect` call arms the spark via `drives.observe`; `_maybe_wonder` then fires the reflex the same turn. With `drives=None`, both are no-ops and the turn is exactly Phase 2.)
+
+Also add a `self_initiate` method (used by Brain's background spontaneity loop for boredom/social impulses) that composes a self-initiated line WITHOUT recording the impulse seed as a user turn — only Alpha's resulting line joins working memory:
+
+```python
+    def self_initiate(self, seed: str) -> str:
+        """Compose a self-initiated line from an impulse seed, in persona and aware of
+        recent dialogue, without treating the seed as a user utterance. Adds only
+        Alpha's line to working memory. Fails soft to ''."""
+        parts = []
+        history = self.working.as_context()
+        if history:
+            parts.append(history)
+        parts.append(seed)
+        parts.append("Alpha:")
+        try:
+            line = self.llm.ask("\n\n".join(parts), system=self._persona(),
+                                 max_tokens=120, temperature=0.85)
+            line = (line or "").strip()
+        except Exception as e:
+            log.error("self_initiate failed: %s", e)
+            return ""
+        if line:
+            self.working.add("alpha", line)
+        return line
+```
+
+Add a test for it in `Cognition/tests/test_workspace_drives.py`:
+
+```python
+def test_self_initiate_does_not_record_seed_as_user(tmp_path):
+    mem = GraphMemory(str(tmp_path / "m.sqlite"))
+    ws = GlobalWorkspace(llm=FakeLLM("I've been wondering about the tides."), memory=mem)
+    line = ws.self_initiate("Re-engage warmly after the silence.")
+    assert line == "I've been wondering about the tides."
+    ctx = ws.working.as_context()
+    assert "Re-engage warmly" not in ctx          # the seed is NOT a user turn
+    assert "Alpha: I've been wondering" in ctx     # only Alpha's line is recorded
+```
+
+(This brings the Step 5 count to 6 tests.)
+
 - [ ] **Step 5: Export the new units**
 
 In `Cognition/__init__.py`, add:
@@ -893,7 +1045,7 @@ and extend `__all__` with `"DriveSystem", "Impulse", "IntentGate", "InhibitionCo
 - [ ] **Step 6: Run the tests**
 
 Run: `.venv/Scripts/python.exe -m pytest Cognition/tests/test_workspace_drives.py -v`
-Expected: PASS (4 tests).
+Expected: PASS (6 tests).
 
 - [ ] **Step 7: Full Cognition + Identity suite (no regression)**
 
@@ -1037,11 +1189,11 @@ Replace with:
                     # fall through to conversation on failure
             if self.workspace is not None:
                 try:
+                    # The workspace owns drive.observe + the same-turn curiosity reflex
+                    # for conversation (it has the real novelty and subject).
                     reply = self.workspace.process(text)
                     if reply:
                         self.say(reply)
-                    # a handled turn sates the social drive; modest novelty
-                    self.drives.observe(novelty=0.5, interacted=True)
                     return
                 except Exception as e:
                     logging.error(f"Workspace error: {e}")
@@ -1091,12 +1243,12 @@ In `Alpha.py`, add this method to `Brain` (near `consolidation_loop`):
                 last = now
                 if self.suspended or self.processing:
                     continue
-                imp = self.drives.impulse()
+                imp = self.drives.impulse()  # boredom / social (curiosity is same-turn)
                 if imp is not None and self.workspace is not None:
                     with self.mind_lock:
-                        reply = self.workspace.process(imp.seed)
-                    if reply:
-                        self.say(reply)
+                        line = self.workspace.self_initiate(imp.seed)
+                    if line:
+                        self.say(line)
             except Exception as e:
                 logging.error(f"Spontaneity loop error: {e}")
 ```

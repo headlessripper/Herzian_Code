@@ -53,7 +53,7 @@ Success looks like:
 
 | Decision | Choice |
 | --- | --- |
-| Self-initiation | **Yes** high drives can make Alpha speak first, gated by thresholds + cooldowns |
+| Self-initiation | **Yes** — Alpha can speak first. **Curiosity is a reflex to content** (a novel thing it can't recall sparks a wonder about that subject, voiced the same turn); boredom/social are homeostatic (background loop). |
 | Action scope | **Broader** apps, web search, reminders/alarms, plus safe local remember/recall/suspend |
 | Action safety | An **inhibition** layer refuses destructive/sensitive actions outright (delete, credentials, financial, system/security settings); Alpha never performs those |
 | Self-initiation cadence | **Randomized** cooldown per impulse + randomized spontaneity-loop interval (injectable RNG) so Alpha's spontaneity has a human, non-fixed rhythm |
@@ -86,20 +86,25 @@ test.py             # kept byte-identical to Alpha.py
 ### Components (each independently testable)
 
 **`Cognition/drives.py` → `DriveSystem`** (pure Python).
-- Holds three `Drive`s (curiosity, boredom, social) each with a level 0..1, a rise
-  rate, and a satisfy amount.
-- `tick(dt_seconds)`: drives drift toward higher tension over time (boredom, social
-  need rise with elapsed time).
-- `observe(novelty: float, interacted: bool)`: a turn's novelty *sates* curiosity and
-  boredom; any interaction *sates* social need.
-- `wants() -> str`: a compact line of Alpha's current strongest want, for the broadcast
-  (e.g. "You feel curious and want to learn more."). Empty when nothing is pressing.
-- `impulse() -> Impulse | None`: if a drive crosses its threshold AND its cooldown has
-  elapsed, return an `Impulse(kind, seed)` a seed prompt for a self-initiated line
-  (curiosity → "ask the user something you're genuinely curious about"; boredom →
-  "gently change the subject to something more interesting"; social → "warmly
-  re-engage after the silence") and reset that drive's cooldown. Else `None`.
-- `to_dict`/`load(path)`/`save()`: persist levels + last-impulse timestamps
+- Holds three drives (curiosity, boredom, social), each a level 0..1. **Curiosity is a
+  reflex to content, not a clock**; boredom and social need are homeostatic.
+- `tick(dt_seconds)`: boredom and social need rise with elapsed time (curiosity does
+  not — it is not time-driven).
+- `observe(novelty, interacted, subject="")`: a novel thing Alpha can't recall (high
+  novelty = an information gap) *sparks* curiosity about that specific `subject`; a
+  rich turn relieves boredom, a dull one builds it; any interaction sates social need.
+- `wants() -> str`: a compact line of Alpha's current strongest want, for the broadcast.
+  Empty when nothing is pressing.
+- `reflex(now=None) -> Impulse | None`: **curiosity, same-turn.** If something sparked a
+  wonder and curiosity is off its randomized cooldown, fire an `Impulse` whose seed
+  names the *specific subject* ("You just became curious about <subject>; ask one
+  natural follow-up"). This is the reflex — triggered by content, voiced in the same
+  breath — not a timer.
+- `impulse(now=None) -> Impulse | None`: **boredom/social, for the background loop.** If
+  one crosses threshold past its randomized cooldown, return its seed.
+- The cooldown after any self-initiation is a *randomized* gap
+  `rng.uniform(COOLDOWN_MIN, COOLDOWN_MAX)` (injectable rng) — never a fixed cadence.
+- `to_dict`/`load(path)`/`save()`: persist levels + randomized cooldown timestamps
   (atomic JSON).
 
 **`Cognition/intent.py` → `IntentGate` + `InhibitionControl`** (pure Python; regex).
@@ -149,22 +154,34 @@ if intent.is_action:
         say(verdict.reason)                 # refuse destructive/sensitive
     else:
         mind.think(user_text)               # deterministic router runs the handler + learns
+        drives.observe(0.5, interacted=True)
 else:
-    reply = workspace.process(user_text)    # Phase 1–2 conversation turn (drives in broadcast)
-    say(reply)
-drives.observe(novelty, interacted=True)    # every turn sates social need
+    reply = workspace.process(user_text)    # conversation turn; inside process():
+    say(reply)                              #   drives.observe(real novelty, subject) arms a spark,
+                                            #   then a curiosity REFLEX may append a same-turn
+                                            #   wondering about that subject (see below)
 ```
 
-### Spontaneity loop (background thread in Brain)
+Inside `workspace.process` (conversation):
 ```
-every N seconds while not suspended and mic idle:
+... compose reply ...
+_reflect(...):  drives.observe(novelty, interacted=True, subject=cues[0])   # spark curiosity on a gap
+reply = _maybe_wonder(reply):                                               # curiosity, SAME-TURN reflex
+    imp = drives.reflex()
+    if imp: reply += "\n\n" + llm(imp.seed)   # a specific wondering about the novel subject
+```
+
+### Spontaneity loop (background thread in Brain) — boredom/social only
+```
+every RANDOM interval while not suspended and mic idle:
     drives.tick(dt)
-    imp = drives.impulse()
+    imp = drives.impulse()                    # boredom / social (homeostatic)
     if imp is not None:
-        reply = workspace.process(imp.seed)   # Alpha composes a self-initiated line
-        say(reply)                            # and voices it, unprompted
+        line = workspace.self_initiate(imp.seed)   # compose without recording the seed as a user turn
+        say(line)                                  # voiced, unprompted
 ```
-Cooldowns inside `DriveSystem` keep this from being chatty.
+Randomized cooldowns (per drive) and a randomized loop interval keep this human, not
+metronomic. Curiosity is NOT voiced here — it is the same-turn reflex above.
 
 ### Idle consolidation (existing loop) drives also tick and persist there.
 

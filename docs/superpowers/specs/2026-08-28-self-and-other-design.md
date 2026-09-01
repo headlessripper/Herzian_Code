@@ -1,11 +1,11 @@
-# Alpha — Phase 2: Self & Other
+# Alpha Phase 2: Self & Other
 
 **Date:** 2026-08-28
 **Status:** Approved (design), proceeding to implementation plan
 **Scope:** Give Alpha a real, growing self and a model of the person it talks to.
-Three faculties layered on the Phase 1 cognitive core — a smarter, LLM-unfolded
+Three faculties layered on the Phase 1 cognitive core a smarter, LLM-unfolded
 identity that evolves rather than freezing at birth (metacognition + autobiography),
-and a theory-of-mind model of the user — all folded into the existing
+and a theory-of-mind model of the user all folded into the existing
 `GlobalWorkspace` turn.
 
 This is Phase 2 of the program to build Alpha's complete human cognitive
@@ -22,7 +22,7 @@ model of *who it is talking to*:
 1. **The identity is crude and frozen.** `Identity.generate()` samples random Big-Five
    traits and stitches a mechanical tagline from the top-2 traits plus the top value
    (`_make_tagline`). The persona (`system_prompt`) is a stats-to-string template. And
-   the identity is generated once and **never changes** — Alpha has no life story, no
+   the identity is generated once and **never changes** Alpha has no life story, no
    growth, no continuity of self beyond the frozen genome.
 2. **No metacognition.** Alpha never knows *how sure it is*. It answers with the same
    confidence whether memory strongly supports the reply or nothing was recalled, so it
@@ -36,8 +36,8 @@ Turn Alpha from "a mind that thinks" into "a self that knows itself and knows yo
 
 Success looks like:
 
-- Each Alpha is born as a **believable, coherent individual** — an LLM-unfolded persona,
-  manner, and first-person self-narrative from its deterministic genome — not a stat block.
+- Each Alpha is born as a **believable, coherent individual** an LLM-unfolded persona,
+  manner, and first-person self-narrative from its deterministic genome not a stat block.
 - The self **grows**: idle consolidation writes autobiographical chapters; on startup
   Alpha recalls who it is and what it has been doing; its living self-summary updates
   over time. Continuity of self across sessions.
@@ -73,7 +73,7 @@ Identity/
   identity.py        # MODIFY: richer fields (persona, manner, self_narrative); generate(llm=...)
 Cognition/
   self_model.py      # NEW: metacognition + confidence + introspection
-  user_model.py      # NEW: theory of mind — a persistent model of the user
+  user_model.py      # NEW: theory of mind a persistent model of the user
   autobiography.py   # NEW: LLM-summarized life chapters + evolving self-narrative
   workspace.py       # MODIFY: broadcast self + user + confidence; reflect updates them
 Alpha.py             # MODIFY: build the three, wire into Brain; consolidation writes chapters
@@ -87,7 +87,7 @@ Given an `Identity`'s genome (name, traits, values, temperament), ask the local 
 to write a coherent self: a first-person **persona** paragraph, a short **manner** phrase
 (how this individual tends to speak/act), and a first-person **self_narrative** ("who I
 am and what I care about"). Returns a dict of these strings. Pure function of
-(genome-description, llm); **fails soft** — on any error returns `{}` and the caller
+(genome-description, llm); **fails soft** on any error returns `{}` and the caller
 keeps the mechanical persona. No new persisted state of its own.
 
 **`Identity/identity.py` (modified)**
@@ -103,11 +103,11 @@ keeps the mechanical persona. No new persisted state of its own.
 
 **`Cognition/self_model.py` → `SelfModel`**
 - `assess(recalled, feeling=None) -> Confidence(level: str, score: float, reason: str)`:
-  confidence from recall strength — `high` when several strong memories activated, `low`
+  confidence from recall strength `high` when several strong memories activated, `low`
   when little/nothing recalled, `medium` between. Pure heuristic, no LLM.
 - `record(confidence, error=None)`: keep a short rolling window of recent turns.
 - `hedging_hint(confidence) -> str | None`: a short instruction to add to the persona so
-  the model hedges honestly when `low` ("You are not sure about this — say so plainly if
+  the model hedges honestly when `low` ("You are not sure about this say so plainly if
   you are guessing."), `None` when confident.
 - `introspect(identity, feeling, user_model) -> str`: a compact self-context block (who I
   am, how I feel, how sure I've been lately, who I'm talking to) for the broadcast so
@@ -116,7 +116,7 @@ keeps the mechanical persona. No new persisted state of its own.
 **`Cognition/user_model.py` → `UserModel`**
 - Persistent model of the user, backed by a JSON file (`alpha_user_model.json`).
 - `note(user_text) -> None`: extract stable self-disclosures (reusing the same explicit
-  cues the salience gate uses — "my name is", "i like/prefer/love/hate", "i live") and
+  cues the salience gate uses "my name is", "i like/prefer/love/hate", "i live") and
   store them as durable facts; dedupe. Heuristic (no LLM) in Phase 2.
 - `summary() -> str`: a compact "what I know about you" block for the broadcast.
 - `save()` / `load(path)`: atomic JSON round-trip.
@@ -133,7 +133,7 @@ keeps the mechanical persona. No new persisted state of its own.
 
 ## 5. Data flow
 
-### The turn — `GlobalWorkspace.process(user_text)` (extended)
+### The turn `GlobalWorkspace.process(user_text)` (extended)
 ```
 1. working.add("user", user_text)
 2. recalled = recall(user_text)                          # (Phase 1, unchanged)
@@ -151,7 +151,7 @@ keeps the mechanical persona. No new persisted state of its own.
      user_model.note(user_text)                            # learn about you
      self_model.record(confidence)                         # track self
      affect.update(...)                                    # (Phase 1)
-7. narrate("thought", f"confidence: {confidence.level} — {confidence.reason}")
+7. narrate("thought", f"confidence: {confidence.level} {confidence.reason}")
    narrate("feeling", ...)                                 # (Phase 1)
 ```
 Confidence always narrates to the inner-monologue stream; it only shapes the *spoken*
@@ -164,7 +164,7 @@ after the existing decay + checkpoint:
   narrative = autobiography.distill_narrative(llm)
   if narrative: identity.update_self_narrative(narrative); identity.save(path)
 ```
-Runs on the hourly consolidation thread — no conversation latency.
+Runs on the hourly consolidation thread no conversation latency.
 
 ### Startup continuity (in `Brain.__init__` / first turn)
 `autobiography.self_story()` and `identity.self_narrative` are available to the first
@@ -178,7 +178,7 @@ broadcast, so Alpha resumes as the same, continuous self.
   so a *new* Alpha is born with the richer self-concept (an already-saved identity loads
   unchanged and is not regenerated).
 - **`GlobalWorkspace.__init__`** gains optional `self_model`, `user_model`, `autobiography`
-  (all default `None`; when `None`, the turn behaves exactly as Phase 1 — no regression).
+  (all default `None`; when `None`, the turn behaves exactly as Phase 1 no regression).
 - **`consolidation_loop`** additionally writes a chapter and refreshes the self-narrative.
 - **`_shutdown_memory`** also persists the user model and autobiography (they already
   persist on write; this is a final flush).
@@ -246,10 +246,10 @@ broadcast, so Alpha resumes as the same, continuous self.
 8. Unit tests pass with no model, GUI, or audio; the opt-in integration tests pass with
    the local model. `Alpha.py` and `test.py` stay byte-identical.
 
-## 11. Roadmap (context — later phases, not built here)
+## 11. Roadmap (context later phases, not built here)
 
-- **Phase 3 — Motivation & Imagination:** intrinsic drives (curiosity, boredom, social
+- **Phase 3 Motivation & Imagination:** intrinsic drives (curiosity, boredom, social
   need); mental simulation; volition & inhibition; the intent-gated tool-action branch.
-- **Phase 4 — Deep memory:** procedural memory; reconsolidation; sleep-like replay;
+- **Phase 4 Deep memory:** procedural memory; reconsolidation; sleep-like replay;
   forgetting curves.
-- **Phase 5 — Spontaneous mind:** default-mode mind-wandering / dreaming; emotion regulation.
+- **Phase 5 Spontaneous mind:** default-mode mind-wandering / dreaming; emotion regulation.

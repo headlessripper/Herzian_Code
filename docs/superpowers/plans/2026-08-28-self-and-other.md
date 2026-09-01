@@ -13,7 +13,7 @@
 - Fully offline; **no new third-party dependencies** (stdlib + existing packages only).
 - Platform Windows; run Python via `.venv/Scripts/python.exe` (pytest, py_compile).
 - Unit tests must pass with **no model, no GUI, no audio device** (fakes + temp files). Heavy end-to-end checks go behind `@pytest.mark.integration` (already deselected by `pytest.ini`).
-- Every stage fails soft — a raising LLM / missing or corrupt file is logged and skipped; a turn always returns a string; identity always builds (mechanical fallback).
+- Every stage fails soft a raising LLM / missing or corrupt file is logged and skipped; a turn always returns a string; identity always builds (mechanical fallback).
 - **No Phase 1 regression:** with the new faculties absent (`None`), `GlobalWorkspace.process` must behave exactly as Phase 1.
 - `Alpha.py` and `test.py` are kept **byte-identical**: after any edit to `Alpha.py`, run `cp Alpha.py test.py`.
 - The injected `llm` exposes `ask(prompt, system=None, max_tokens=…, temperature=…) -> str` and `json(prompt, system=None, **kw) -> Any` (as `LazyLLM`/`LocalLLM` do).
@@ -21,7 +21,7 @@
 
 ---
 
-### Task 1: SelfConcept — LLM-unfold a coherent self from the genome
+### Task 1: SelfConcept LLM-unfold a coherent self from the genome
 
 **Files:**
 - Create: `Identity/self_concept.py`
@@ -87,7 +87,7 @@ def test_unfold_tolerates_partial_json():
 - [ ] **Step 2: Run test to verify it fails**
 
 Run: `.venv/Scripts/python.exe -m pytest Identity/tests/test_self_concept.py -v`
-Expected: FAIL — `ModuleNotFoundError: No module named 'Identity.self_concept'`.
+Expected: FAIL `ModuleNotFoundError: No module named 'Identity.self_concept'`.
 
 - [ ] **Step 3: Write the implementation**
 
@@ -98,7 +98,7 @@ Create `Identity/self_concept.py`:
 
 The genome (seed -> traits/values/temperament) stays the deterministic DNA; this
 turns that stats block into a believable individual: a first-person persona, a
-short manner-of-speaking, and a first-person self-narrative. Fails soft — with no
+short manner-of-speaking, and a first-person self-narrative. Fails soft with no
 model (or on any error) it returns {} and the caller keeps the mechanical persona.
 """
 
@@ -152,7 +152,7 @@ git commit -m "feat: LLM-unfold a coherent self-concept from the genome"
 
 ---
 
-### Task 2: Extend Identity — richer fields, LLM birth, evolving self-narrative
+### Task 2: Extend Identity richer fields, LLM birth, evolving self-narrative
 
 **Files:**
 - Modify: `Identity/identity.py`
@@ -219,7 +219,7 @@ def test_update_self_narrative(tmp_path):
 - [ ] **Step 2: Run test to verify it fails**
 
 Run: `.venv/Scripts/python.exe -m pytest Identity/tests/test_identity_self.py -v`
-Expected: FAIL — `TypeError: generate() got an unexpected keyword argument 'llm'` (and missing attributes).
+Expected: FAIL `TypeError: generate() got an unexpected keyword argument 'llm'` (and missing attributes).
 
 - [ ] **Step 3: Add the fields to the dataclass**
 
@@ -289,7 +289,7 @@ Add a method (next to `save`):
 ```python
     def update_self_narrative(self, text: str) -> None:
         """Refresh the living self-summary (the autobiography distills this over
-        time). Does not persist on its own — the caller decides when to save."""
+        time). Does not persist on its own the caller decides when to save."""
         if text:
             self.self_narrative = text.strip()
 ```
@@ -324,13 +324,13 @@ At the very top of `system_prompt`, prefer the richer self when present:
             story = f" {self.self_narrative}" if self.self_narrative else ""
             return (
                 f"{self.persona}{extra}{story} "
-                "Speak as this individual — have opinions and a point of view "
+                "Speak as this individual have opinions and a point of view "
                 "consistent with who you are; be genuine, not performatively helpful."
             )
         # ...existing mechanical template unchanged below...
 ```
 
-Leave the rest of the existing `system_prompt` body (the `t = self.traits` template) exactly as-is — it is the fallback when `persona` is empty.
+Leave the rest of the existing `system_prompt` body (the `t = self.traits` template) exactly as-is it is the fallback when `persona` is empty.
 
 - [ ] **Step 7: Run tests to verify they pass**
 
@@ -351,7 +351,7 @@ git commit -m "feat: Identity gains an LLM-unfolded, evolving self"
 
 ---
 
-### Task 3: SelfModel — metacognition, confidence, introspection
+### Task 3: SelfModel metacognition, confidence, introspection
 
 **Files:**
 - Create: `Cognition/self_model.py`
@@ -408,19 +408,19 @@ def test_introspect_without_identity():
 - [ ] **Step 2: Run test to verify it fails**
 
 Run: `.venv/Scripts/python.exe -m pytest Cognition/tests/test_self_model.py -v`
-Expected: FAIL — `ModuleNotFoundError: No module named 'Cognition.self_model'`.
+Expected: FAIL `ModuleNotFoundError: No module named 'Cognition.self_model'`.
 
 - [ ] **Step 3: Write the implementation**
 
 Create `Cognition/self_model.py`:
 
 ```python
-"""SelfModel — Alpha's metacognition.
+"""SelfModel Alpha's metacognition.
 
 Estimates how sure Alpha is (from how strongly memory activated), tracks its recent
 confidence, and lets it introspect. Confidence is always narrated to the inner
 monologue; it only bends the spoken reply through a hedging hint when Alpha is
-genuinely unsure — honest uncertainty, the human way.
+genuinely unsure honest uncertainty, the human way.
 """
 
 from __future__ import annotations
@@ -487,7 +487,7 @@ git commit -m "feat: SelfModel metacognition and confidence"
 
 ---
 
-### Task 4: UserModel — theory of mind
+### Task 4: UserModel theory of mind
 
 **Files:**
 - Create: `Cognition/user_model.py`
@@ -545,14 +545,14 @@ def test_load_missing_file_starts_empty(tmp_path):
 - [ ] **Step 2: Run test to verify it fails**
 
 Run: `.venv/Scripts/python.exe -m pytest Cognition/tests/test_user_model.py -v`
-Expected: FAIL — `ModuleNotFoundError: No module named 'Cognition.user_model'`.
+Expected: FAIL `ModuleNotFoundError: No module named 'Cognition.user_model'`.
 
 - [ ] **Step 3: Write the implementation**
 
 Create `Cognition/user_model.py`:
 
 ```python
-"""UserModel — Alpha's theory of mind: a persistent model of the person it talks to.
+"""UserModel Alpha's theory of mind: a persistent model of the person it talks to.
 
 Phase 2 keeps it a simple, durable record of the user's self-disclosures (name,
 preferences, where they live, ...), captured heuristically from the same kind of
@@ -646,7 +646,7 @@ git commit -m "feat: UserModel theory of mind"
 
 ---
 
-### Task 5: Autobiography — LLM-summarized life chapters
+### Task 5: Autobiography LLM-summarized life chapters
 
 **Files:**
 - Create: `Cognition/autobiography.py`
@@ -714,19 +714,19 @@ def test_save_and_load_round_trip(tmp_path):
 - [ ] **Step 2: Run test to verify it fails**
 
 Run: `.venv/Scripts/python.exe -m pytest Cognition/tests/test_autobiography.py -v`
-Expected: FAIL — `ModuleNotFoundError: No module named 'Cognition.autobiography'`.
+Expected: FAIL `ModuleNotFoundError: No module named 'Cognition.autobiography'`.
 
 - [ ] **Step 3: Write the implementation**
 
 Create `Cognition/autobiography.py`:
 
 ```python
-"""Autobiography — Alpha's growing life story.
+"""Autobiography Alpha's growing life story.
 
 During idle consolidation the local model summarizes recent episodes into a short
 first-person chapter, and can distill the running chapters into a one-paragraph
 living self-narrative (which refreshes the Identity). This is what gives Alpha
-continuity of self across sessions. Fails soft — a model error simply skips this
+continuity of self across sessions. Fails soft a model error simply skips this
 pass; nothing is lost.
 """
 
@@ -845,7 +845,7 @@ Expected: PASS (5 tests).
 
 ```bash
 git add Cognition/autobiography.py Cognition/tests/test_autobiography.py
-git commit -m "feat: Autobiography — LLM-summarized life chapters"
+git commit -m "feat: Autobiography LLM-summarized life chapters"
 ```
 
 ---
@@ -858,7 +858,7 @@ git commit -m "feat: Autobiography — LLM-summarized life chapters"
 - Test: `Cognition/tests/test_workspace_self.py`
 
 **Interfaces:**
-- Consumes: `SelfModel` (Task 3), `UserModel` (Task 4) — via injected instances; existing `GlobalWorkspace` (Phase 1) with `process`, `_respond`, `_reflect`, `_persona`, `_feeling`, `working`, `narrate`.
+- Consumes: `SelfModel` (Task 3), `UserModel` (Task 4) via injected instances; existing `GlobalWorkspace` (Phase 1) with `process`, `_respond`, `_reflect`, `_persona`, `_feeling`, `working`, `narrate`.
 - Produces: `GlobalWorkspace(..., self_model=None, user_model=None)` (two new optional kwargs, appended after the existing ones); the turn broadcasts self/user/confidence and reflect updates them. With both `None`, behavior is identical to Phase 1.
 
 - [ ] **Step 1: Write the failing test**
@@ -910,7 +910,7 @@ def test_no_faculties_matches_phase1(tmp_path):
 - [ ] **Step 2: Run test to verify it fails**
 
 Run: `.venv/Scripts/python.exe -m pytest Cognition/tests/test_workspace_self.py -v`
-Expected: FAIL — `TypeError: __init__() got an unexpected keyword argument 'self_model'`.
+Expected: FAIL `TypeError: __init__() got an unexpected keyword argument 'self_model'`.
 
 - [ ] **Step 3: Extend the workspace constructor**
 
@@ -933,7 +933,7 @@ In `process`, after `recalled` is built and before `_respond`, compute confidenc
 ```python
         confidence = self.self_model.assess(recalled, self._feeling()) if self.self_model else None
         if confidence is not None:
-            self._say_thought(f"confidence: {confidence.level} — {confidence.reason}")
+            self._say_thought(f"confidence: {confidence.level} {confidence.reason}")
 
         reply = self._respond(user_text, recalled, confidence)
 ```
@@ -990,7 +990,7 @@ In `_reflect`, after the encode block and before/after the affect update, add:
                 log.error("self model record failed: %s", e)
 ```
 
-(`_reflect` already computes `feeling` and receives `recalled`. If `_reflect`'s current signature does not include `recalled`, it does — from Phase 1 it is `_reflect(self, user_text, reply, recalled, cues)`. Use those.)
+(`_reflect` already computes `feeling` and receives `recalled`. If `_reflect`'s current signature does not include `recalled`, it does from Phase 1 it is `_reflect(self, user_text, reply, recalled, cues)`. Use those.)
 
 - [ ] **Step 6: Export the new units**
 
@@ -1011,7 +1011,7 @@ Expected: PASS (3 tests).
 - [ ] **Step 8: Run the full Cognition + Identity suite (no regression)**
 
 Run: `.venv/Scripts/python.exe -m pytest Cognition Identity GraphMemory/tests/test_persistence.py -v`
-Expected: all PASS (Phase 1 workspace tests still green — no-faculties path unchanged).
+Expected: all PASS (Phase 1 workspace tests still green no-faculties path unchanged).
 
 - [ ] **Step 9: Commit**
 
@@ -1082,7 +1082,7 @@ In `Alpha.py`, in `Brain.__init__`, find the workspace init line added in Phase 
 Immediately BEFORE it, build the Phase 2 faculties:
 
 ```python
-        # Phase 2 — Self & Other: metacognition, a model of the user, a life story.
+        # Phase 2 Self & Other: metacognition, a model of the user, a life story.
         from Cognition import SelfModel, UserModel, Autobiography
         self.self_model = SelfModel()
         self.user_model = UserModel.load("alpha_user_model.json")
@@ -1090,7 +1090,7 @@ Immediately BEFORE it, build the Phase 2 faculties:
         self._init_workspace()  # conversational cognitive core (Global Workspace)
 ```
 
-(Delete the old standalone `self._init_workspace()` line so it is not called twice — the replacement above includes it.)
+(Delete the old standalone `self._init_workspace()` line so it is not called twice the replacement above includes it.)
 
 - [ ] **Step 4: Pass the faculties into the workspace**
 
@@ -1110,7 +1110,7 @@ In `Alpha.py`, in `_init_workspace`, extend the `GlobalWorkspace(...)` construct
 
 - [ ] **Step 5: Give birth with the LLM in `_load_identity`**
 
-In `Alpha.py`, in `_load_identity`, thread the model into identity creation so a *new* Alpha is born with an unfolded self (an existing `alpha_identity.json` still loads unchanged — `load_or_create` only calls the LLM when generating fresh):
+In `Alpha.py`, in `_load_identity`, thread the model into identity creation so a *new* Alpha is born with an unfolded self (an existing `alpha_identity.json` still loads unchanged `load_or_create` only calls the LLM when generating fresh):
 
 ```python
             self.identity = Identity.load_or_create("alpha_identity.json", llm=LazyLLM())
@@ -1222,7 +1222,7 @@ def test_real_chapter_writing(tmp_path):
 - [ ] **Step 2: Confirm it is deselected by default**
 
 Run: `.venv/Scripts/python.exe -m pytest Cognition/tests/test_self_integration.py -v`
-Expected: `2 deselected` — the model is NOT loaded (the existing `pytest.ini` `addopts = -m "not integration"` covers it).
+Expected: `2 deselected` the model is NOT loaded (the existing `pytest.ini` `addopts = -m "not integration"` covers it).
 
 - [ ] **Step 3: Commit**
 
@@ -1235,8 +1235,8 @@ git commit -m "test: opt-in end-to-end self-unfolding and chapter writing"
 
 ## Notes for the implementer
 
-- `pytest.ini` already exists from Phase 1 with the `integration` marker and `addopts = -m "not integration"` — do NOT create a second one.
+- `pytest.ini` already exists from Phase 1 with the `integration` marker and `addopts = -m "not integration"` do NOT create a second one.
 - Keep `import llama_cpp` before any torch-bearing import in integration tests (project DLL-ordering requirement).
 - Do not modify the Phase 1 `respond()` / `AlphaMind.think()` fallback paths.
-- `Identity.describe()` already renders the genome as readable text — that is the intended input to the LLM unfold; do not build a second describer.
+- `Identity.describe()` already renders the genome as readable text that is the intended input to the LLM unfold; do not build a second describer.
 - After each task, run the named tests before committing; keep the branch green.

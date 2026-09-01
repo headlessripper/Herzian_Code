@@ -1,4 +1,4 @@
-# Alpha — Phase 1: The Cognitive Core
+# Alpha Phase 1: The Cognitive Core
 
 **Date:** 2026-08-28
 **Status:** Approved (design), proceeding to implementation plan
@@ -23,25 +23,25 @@ Two concrete failures in the current system:
    from `[remember_this, recall, clear_memory, suspend, exit, respond]`. A small local
    model keeps choosing `recall` / `remember_this`, so Alpha "just recalls or stores
    the entire time" instead of talking. Natural conversation (`respond`) is only the
-   fallback. There is also **no conversation history** — each `think()` is stateless,
+   fallback. There is also **no conversation history** each `think()` is stateless,
    so Alpha cannot hold a thread across turns.
 
 2. **`alpha_graph_memory.sqlite` looks empty.** `GraphMemory.Storage._setup()` does
    create the schema, but the store runs in WAL mode (`PRAGMA journal_mode=WAL`) and
-   `memory.close()` is never called — `Brain` runs on a daemon thread that is killed
+   `memory.close()` is never called `Brain` runs on a daemon thread that is killed
    abruptly on exit, so the WAL is never checkpointed into the main `.sqlite` file.
    Externally the file appears to have no tables. Compounding this, almost nothing is
    ever written, because the conversational flow above rarely reaches an encode.
 
 Root cause of both: **the turn is modelled as action-selection over memory verbs,**
-which is not how a human mind works. A human experiences the moment — memories surface
+which is not how a human mind works. A human experiences the moment memories surface
 on their own, recent context stays live, a response forms, and what mattered is laid
-down — all at once, automatically.
+down all at once, automatically.
 
 ## 2. Goal
 
 Model a turn as **one integrated cognitive moment**. Conversation is what the mind
-does with linguistic input — not an action it selects. Recall and encoding are
+does with linguistic input not an action it selects. Recall and encoding are
 reflexes that happen around the response, gated by relevance and salience the way a
 human's are. Memory becomes durable and actually fills.
 
@@ -100,7 +100,7 @@ Top-level package, matching the existing pattern (`GraphMemory/`, `CognitiveLoop
 
 ### Components (each independently testable)
 
-**`WorkingMemory` (`working_memory.py`)** — pure Python, no deps.
+**`WorkingMemory` (`working_memory.py`)** pure Python, no deps.
 - Holds an ordered, capacity-bounded list of `Turn(role: str, text: str, t: float)`.
 - `add(role, text)` appends and evicts the oldest beyond `capacity` (default 8
   exchanges ≈ 16 turns).
@@ -111,7 +111,7 @@ Top-level package, matching the existing pattern (`GraphMemory/`, `CognitiveLoop
   `CognitiveLoop.working_memory.WorkingMemory` (which holds goals). Different package,
   different purpose.
 
-**`EpisodicMemory` (`episodic.py`)** — wraps a `GraphMemory` instance.
+**`EpisodicMemory` (`episodic.py`)** wraps a `GraphMemory` instance.
 - `encode(user_text, reply, feeling=None, mentions=None) -> int`: store a time-stamped
   episode. Written through `GraphMemory.remember(text, mentions=...)`, so a single call
   both records the episode (a timestamped observation in the durable store) **and**
@@ -119,13 +119,13 @@ Top-level package, matching the existing pattern (`GraphMemory/`, `CognitiveLoop
   observation). The stored text is a compact record of the exchange
   (e.g. `"[user] ... | [alpha] ... | felt: <feeling>"`); `mentions` are the salient
   concept cues (keyword tokens) from the exchange. No separate semantic write is
-  needed — episodic and semantic encoding are the same durable operation.
+  needed episodic and semantic encoding are the same durable operation.
 - `recall(cue, k=3) -> list[Episode]`: relevant past episodes via
   `GraphMemory.recall(cue)`, mapped to `Episode(text, created)` and truncated to `k`.
 - `recent(k=3) -> list[Episode]`: most recent episodes chronologically.
 - `Episode` is a small dataclass `(text: str, created: float)`.
 
-**`SalienceGate` (`salience.py`)** — pure Python, no deps (heuristic; no LLM in
+**`SalienceGate` (`salience.py`)** pure Python, no deps (heuristic; no LLM in
 Phase 1).
 - `assess(user_text, recalled, feeling=None) -> Salience` where
   `Salience(worth_encoding: bool, reason: str, arousal: float)`.
@@ -135,14 +135,14 @@ Phase 1).
   Trivial small-talk with nothing new and low arousal is not encoded.
 - Thresholds are named constants, tuned to be conservative (prefer not encoding noise).
 
-**`GlobalWorkspace` (`workspace.py`)** — the orchestrator; depends on the other three
+**`GlobalWorkspace` (`workspace.py`)** the orchestrator; depends on the other three
 plus injected `llm`, `memory` (GraphMemory), `affect` (optional), `identity`
 (optional), and a `narrate` callback (optional) for the visible inner monologue.
 - `process(user_text) -> str` runs the turn (Section 5) and returns Alpha's reply.
 - Fails soft at every stage: a raising LLM yields a minimal reply; a raising
   memory/affect call is logged and skipped; the turn always returns a string.
 
-## 5. Data flow — `GlobalWorkspace.process(user_text)`
+## 5. Data flow `GlobalWorkspace.process(user_text)`
 
 ```
 process(user_text):
@@ -174,7 +174,7 @@ process(user_text):
   positive/negative lexical lean; deepened in a later phase). Feeds `affect.update`
   as the reward-prediction error so the eye's mood responds.
 - The narrated "thought" surfaces what came to mind, whether it encoded, and the
-  feeling — matching the UI's existing `thought` / `feeling` signals.
+  feeling matching the UI's existing `thought` / `feeling` signals.
 
 ## 6. Integration with existing code
 
@@ -198,7 +198,7 @@ process(user_text):
 - `GraphMemory.checkpoint()` delegates to `Storage.checkpoint()`.
 - Call `checkpoint()` after each episodic encode and once per pass in
   `Brain.consolidation_loop`.
-- On clean shutdown, call `memory.close()` — wired to `QApplication.aboutToQuit` in
+- On clean shutdown, call `memory.close()` wired to `QApplication.aboutToQuit` in
   `__main__` and in `Brain.exit()`.
 - Result: the WAL is regularly folded into the main file, so the DB fills during use
   and survives a restart (or an abrupt kill, up to the last checkpoint).
@@ -231,7 +231,7 @@ process(user_text):
 **Integration (heavy, opt-in `@pytest.mark.integration`):**
 - One real-LLM turn end-to-end (build a `GlobalWorkspace` with `LocalLLM`, call
   `process("hi, my name is Nate")`, assert a non-empty reply and that a subsequent
-  `process("what's my name?")` can recall it) — no audio device, no GUI.
+  `process("what's my name?")` can recall it) no audio device, no GUI.
 
 ## 10. Definition of done
 
@@ -247,16 +247,16 @@ process(user_text):
 8. Unit tests pass with no model, GUI, or audio device; the opt-in integration test
    passes with the local model.
 
-## 11. Roadmap (context — later phases, not built here)
+## 11. Roadmap (context later phases, not built here)
 
-- **Phase 2 — Self & Other:** metacognition / self-model + confidence; theory of mind
+- **Phase 2 Self & Other:** metacognition / self-model + confidence; theory of mind
   (a model of the user); autobiographical continuity.
-- **Phase 3 — Motivation & Imagination:** intrinsic drives (curiosity, boredom,
+- **Phase 3 Motivation & Imagination:** intrinsic drives (curiosity, boredom,
   social need); mental simulation; volition & inhibition; the intent-gated tool-action
   branch.
-- **Phase 4 — Deep memory:** procedural memory; reconsolidation; sleep-like replay/
+- **Phase 4 Deep memory:** procedural memory; reconsolidation; sleep-like replay/
   consolidation; forgetting curves.
-- **Phase 5 — Spontaneous mind:** default-mode mind-wandering / dreaming; emotion
+- **Phase 5 Spontaneous mind:** default-mode mind-wandering / dreaming; emotion
   regulation.
 
 Each phase deepens this same architecture; nothing here is rebuilt.
