@@ -714,6 +714,11 @@ class Brain:
         self.intent_gate = IntentGate()
         self.inhibition = InhibitionControl()
         self.simulator = Simulator()
+        # Phase 4 — Deep Memory: forgetting, reconsolidation, habits.
+        from Cognition import ForgettingCurve, Reconsolidator, ProceduralMemory
+        self.forgetting = ForgettingCurve()
+        self.reconsolidator = Reconsolidator(self.mind.memory) if self.mind is not None else None
+        self.procedural = ProceduralMemory(self.mind.memory) if self.mind is not None else None
         self._init_workspace()  # conversational cognitive core (Global Workspace)
         threading.Thread(target=self._spontaneity_loop, daemon=True).start()
         import atexit
@@ -854,7 +859,8 @@ class Brain:
             logging.warning("No mind; workspace unavailable (degraded to respond()).")
             return
         try:
-            from Cognition import GlobalWorkspace
+            from Cognition import GlobalWorkspace, EpisodicMemory
+            episodic = EpisodicMemory(self.mind.memory, reconsolidator=self.reconsolidator)
             self.workspace = GlobalWorkspace(
                 llm=LazyLLM(),
                 memory=self.mind.memory,
@@ -865,6 +871,7 @@ class Brain:
                 user_model=self.user_model,
                 drives=self.drives,
                 simulator=self.simulator,
+                episodic=episodic,
             )
             logging.info("GlobalWorkspace online.")
         except Exception as e:
@@ -1019,6 +1026,39 @@ class Brain:
 
                     self.drives.tick(self.consolidation_interval)
                     self.drives.save()
+
+                    # Phase 4: sleep-like replay, generalization, and conservative pruning.
+                    try:
+                        from Cognition import EpisodicMemory
+                        epi = EpisodicMemory(self.mind.memory)
+                        # Replay: re-activate salient recent episodes (strengthens their links).
+                        for ep in epi.recent(k=5):
+                            cue = ep.text[:120]
+                            self.mind.memory.recall(cue)
+                        # Generalize: distill repeated recent episodes into 0-2 durable facts.
+                        recent_text = "\n".join(f"- {e.text}" for e in epi.recent(k=8))
+                        if recent_text.strip():
+                            facts = local_llm_chat(
+                                "From these recent moments, state at most two durable, general "
+                                "facts about the user or the world worth remembering long-term. "
+                                "One per line, no preamble. If nothing is worth it, reply 'none'.\n\n"
+                                + recent_text)
+                            for line in (facts or "").splitlines():
+                                fact = line.strip("-* ").strip()
+                                if fact and fact.lower() != "none" and len(fact) > 8:
+                                    kws = [w for w in re.findall(r"[a-zA-Z]{4,}", fact.lower())][:6]
+                                    self.mind.memory.remember(fact, mentions=kws or None)
+                        # Prune: conservatively forget faded, old, unretrieved memories.
+                        import time as _t
+                        now = _t.time()
+                        stale = [m.id for m in self.mind.memory.storage.observations_with_meta()
+                                 if self.forgetting.should_prune(m.strength, m.last_accessed, m.recall_count, now)]
+                        if stale:
+                            removed = self.mind.memory.storage.delete_observations(stale)
+                            logging.info(f"Forgetting: pruned {removed} faded memories.")
+                        self.mind.memory.checkpoint()
+                    except Exception as e:
+                        logging.error(f"Deep-memory consolidation error: {e}")
                 except Exception as e:
                     logging.error(f"Consolidation error: {e}")
 
@@ -1298,6 +1338,13 @@ class Brain:
             if mode == "act" and self.mind is not None:
                 try:
                     self.mind.think(text)  # deterministic router runs the handler + learns
+                    # Phase 4: a successful action strengthens the situation->action habit
+                    # (bias only; the intent gate + inhibition above already gated this).
+                    if self.procedural is not None and intent.action:
+                        try:
+                            self.procedural.record(intent.action, intent.action, success=True)
+                        except Exception as e:
+                            logging.error(f"Procedural record failed: {e}")
                     self.drives.observe(novelty=0.5, interacted=True)
                     return
                 except Exception as e:
