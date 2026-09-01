@@ -132,8 +132,13 @@ class MemoryHit:
        `affect` is absent (no boost, no penalty).
   3. **Fuse.** Min-max normalize each signal across the candidate set (a signal that is
      constant or all-zero contributes 0 uniformly, not NaN), then
-     `score = W_SEM*sem + W_ACT*act + W_REC*rec + W_EMO*cong` with named module constants
-     (defaults `W_SEM=0.45, W_ACT=0.30, W_REC=0.15, W_EMO=0.10`).
+     `score = W_SEM*sem + W_ACT*act + W_REC*rec + W_EMO*cong` with named module constants.
+     **Starting weights:** `W_SEM=0.45, W_ACT=0.30, W_REC=0.15, W_EMO=0.10`.
+     **Conditional tuning:** if testing shows Alpha clinging to past conversational context
+     instead of adapting to instructions given in recent turns, shift to
+     `W_ACT=0.20, W_REC=0.25` (recency up, activation down; `W_SEM`/`W_EMO` unchanged, still
+     sums to 1.0). Both sets are defined as named constants so the switch is a one-line
+     change, not a re-derivation.
   4. Return the top-`k` `MemoryHit`s, highest score first.
 - `retrieve_texts(cue, k) -> list[str]` convenience returning just `hit.text`, so the
   workspace substitution is a drop-in for today's `list[str]`.
