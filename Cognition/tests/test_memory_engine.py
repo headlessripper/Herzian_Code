@@ -149,3 +149,17 @@ def test_retrieve_texts_matches_retrieve_order():
 
 def test_weights_are_the_locked_starting_values():
     assert (W_SEM, W_ACT, W_REC, W_EMO) == (0.45, 0.30, 0.15, 0.10)
+
+
+def test_mixed_dimension_embeddings_is_failsoft():
+    cue = [1.0, 0.0]
+    rows = [
+        _row(1, "twodim", [1.0, 0.0]),
+        _row(2, "threedim", [1.0, 0.0, 0.0]),  # ragged -> vstack raises -> semantic falls back to 0
+    ]
+    # give row 2 a recall-activation edge so ordering is deterministic and non-empty
+    mc = MemoryController(memory=FakeMemory(rows, cue, recall_obs=["threedim"]),
+                          forgetting=FakeForget(), affect=None)
+    hits = mc.retrieve("q", k=2)
+    assert len(hits) == 2  # did not raise; both rows returned
+    assert hits[0].obs_id == 2  # activation broke the tie when semantic collapsed to 0

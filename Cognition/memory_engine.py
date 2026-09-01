@@ -47,7 +47,7 @@ _DIST_MAX = math.sqrt(2.0 ** 2 + 1.0 ** 2)  # sqrt(5)
 @dataclass
 class MemoryHit:
     text: str
-    score: float          # fused, normalized blend
+    score: float          # fused raw-weighted blend (sum of W_*·signal)
     semantic: float       # raw cosine(cue, obs.embedding)
     activation: float     # raw recall rank score
     recency: float        # raw retention
@@ -123,14 +123,14 @@ class MemoryController:
         if qn == 0.0:
             return sem
         q = q / qn
-        idx, mats = [], []
-        for i, r in enumerate(rows):
-            if r.embedding is not None:
-                idx.append(i)
-                mats.append(np.asarray(r.embedding, dtype=np.float32))
-        if not idx:
-            return sem
         try:
+            idx, mats = [], []
+            for i, r in enumerate(rows):
+                if r.embedding is not None:
+                    idx.append(i)
+                    mats.append(np.asarray(r.embedding, dtype=np.float32))
+            if not idx:
+                return sem
             M = np.vstack(mats)
             norms = np.linalg.norm(M, axis=1)
             norms[norms == 0.0] = 1.0
