@@ -23,16 +23,18 @@ class EpisodicMemory:
         self.reconsolidator = reconsolidator
 
     def encode(self, user_text: str, reply: str, feeling: str | None = None,
-               mentions: list[str] | None = None) -> int:
+               mentions: list[str] | None = None,
+               valence: float | None = None, arousal: float | None = None) -> int:
         felt = f" | felt: {feeling}" if feeling else ""
         text = f"[user] {user_text} | [alpha] {reply}{felt}"
         if self.reconsolidator is not None:
             try:
-                _mode, oid = self.reconsolidator.encode(text, mentions=mentions or None)
+                _mode, oid = self.reconsolidator.encode(
+                    text, mentions=mentions or None, valence=valence, arousal=arousal)
                 return oid
             except Exception:
                 pass  # fall through to a plain insert
-        return self.memory.remember(text, mentions=mentions or None)
+        return self.memory.remember(text, mentions=mentions or None, valence=valence, arousal=arousal)
 
     def recall(self, cue: str, k: int = 3) -> list[Episode]:
         try:

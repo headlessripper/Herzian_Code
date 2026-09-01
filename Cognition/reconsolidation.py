@@ -19,7 +19,7 @@ class Reconsolidator:
         self.memory = memory
         self.threshold = threshold
 
-    def encode(self, text: str, mentions=None) -> tuple[str, int]:
+    def encode(self, text: str, mentions=None, valence=None, arousal=None) -> tuple[str, int]:
         text = (text or "").strip()
         try:
             hit = self.memory.find_similar_observation(text, threshold=self.threshold)
@@ -37,5 +37,5 @@ class Reconsolidator:
                 return ("merged", oid)
         except Exception as e:
             log.error("reconsolidation lookup failed, inserting fresh: %s", e)
-        oid = self.memory.remember(text, mentions=mentions or None)
+        oid = self.memory.remember(text, mentions=mentions or None, valence=valence, arousal=arousal)
         return ("new", oid)

@@ -133,6 +133,8 @@ class GraphMemory:
         text: str,
         mentions: list[str] | None = None,
         mention_type: str = "concept",
+        valence: float | None = None,
+        arousal: float | None = None,
     ) -> int:
         """Store a raw memory (observation) and link it to the concepts it mentions.
 
@@ -147,7 +149,7 @@ class GraphMemory:
         # Co-mentioned concepts fire together -> wire together.
         self._reinforce_group(entity_ids, relation="co_occurs", weight_delta=1.0)
         emb = self.embedder.embed(text)
-        return self.storage.add_observation(text, emb, entity_ids)
+        return self.storage.add_observation(text, emb, entity_ids, valence=valence, arousal=arousal)
 
     # ---- extractor seam (LLM plugs in here later) -------------------------
     def set_extractor(self, extractor) -> None:
