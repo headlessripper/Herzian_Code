@@ -1,9 +1,9 @@
-# Alpha — Phase 3: Motivation & Imagination
+# Alpha Phase 3: Motivation & Imagination
 
 **Date:** 2026-08-28
 **Status:** Approved (design), proceeding to implementation plan
 **Scope:** Give Alpha its own motivation, the ability to imagine before acting, and
-deliberate agency — the capacity to *do* things (not just talk) when the user
+deliberate agency the capacity to *do* things (not just talk) when the user
 genuinely wants an action, gated so it never hijacks conversation. Builds on the
 Phase 1 cognitive core and the Phase 2 self/other faculties.
 
@@ -14,48 +14,49 @@ architecture. Phases 1 (core) and 2 (self & other) are merged.
 
 ## 1. Problem statement
 
-After Phases 1–2 Alpha converses, remembers, knows itself and the user — but it is
+After Phases 1–2 Alpha converses, remembers, knows itself and the user but it is
 still **purely reactive** and **cannot act**:
 
-1. **No intrinsic motivation.** Alpha only responds. It has no wants of its own — no
+1. **No intrinsic motivation.** Alpha only responds. It has no wants of its own no
    curiosity that makes it ask, no boredom that makes it change tack, no social pull
    that makes it re-engage. It never speaks unless spoken to.
 2. **No imagination.** It answers reflexively; it never considers "if I say/do this,
    what happens?" before committing.
 3. **No agency.** Phase 1 deliberately removed tool/action selection from the turn
    (that flaw made it "just recall/store"). So Alpha currently cannot open an app,
-   search the web, or set a reminder even when explicitly asked — everything is talk.
+   search the web, or set a reminder even when explicitly asked everything is talk.
 
 ## 2. Goal
 
 Alpha gains a motivated, imaginative, agentic inner life:
 
 - **Drives** it satisfies (curiosity, boredom, social need) that shade its replies and
-  — gated by thresholds and cooldowns — let it *initiate* (ask, raise a topic, greet
+  gated by thresholds and cooldowns let it *initiate* (ask, raise a topic, greet
   after a silence). It has an inner life between turns.
 - **Imagination**: it can roll out a short "what if" before committing, preferring the
   option predicted to serve the user and its goals.
 - **Agency, safely gated**: an intent gate routes genuine action requests to a
   reinstated, inhibition-checked action path (open app, web search, reminders/alarms,
   explicit remember/recall/suspend), while everything else stays conversation. An
-  inhibition layer refuses or asks-first for destructive/sensitive actions.
+  inhibition layer refuses destructive/sensitive actions outright (allow/deny).
 
 Success looks like:
 
-- Alpha sometimes speaks first — a curious question, a topic shift when bored, a warm
-  re-engagement after a gap — without being annoying (gated + cooldown).
+- Alpha sometimes speaks first a curious question, a topic shift when bored, a warm
+  re-engagement after a gap without being annoying (gated + cooldown).
 - On a genuine command ("open notepad", "search for X", "remind me to Y at Z") Alpha
   performs the action; on ordinary talk it never does.
-- Alpha declines or asks confirmation before anything destructive/sensitive.
+- Alpha refuses anything destructive/sensitive rather than performing it.
 - With drives/imagination absent, the turn behaves exactly as Phase 2 (no regression).
 
 ## 3. Decisions locked during brainstorming
 
 | Decision | Choice |
 | --- | --- |
-| Self-initiation | **Yes** — high drives can make Alpha speak first, gated by thresholds + cooldowns |
-| Action scope | **Broader** — apps, web search, reminders/alarms, plus safe local remember/recall/suspend |
-| Action safety | An **inhibition** layer refuses or asks-first for destructive/sensitive actions (delete, credentials, financial, system/security settings) — Alpha never performs those unprompted-safely |
+| Self-initiation | **Yes** high drives can make Alpha speak first, gated by thresholds + cooldowns |
+| Action scope | **Broader** apps, web search, reminders/alarms, plus safe local remember/recall/suspend |
+| Action safety | An **inhibition** layer refuses destructive/sensitive actions outright (delete, credentials, financial, system/security settings); Alpha never performs those |
+| Self-initiation cadence | **Randomized** cooldown per impulse + randomized spontaneity-loop interval (injectable RNG) so Alpha's spontaneity has a human, non-fixed rhythm |
 | Action routing | Intent gate at the front of the turn; genuine action-intent → the existing `AlphaMind`/`CognitiveLoop` (deterministic router executes + learns); else → the Phase 1–2 `GlobalWorkspace` turn |
 | Imagination | Reuse the existing `WorldModel`/`Planner` for action lookahead; add a light LLM "consequence check" for conversation, used sparingly and optionally |
 | Persistence | Drive levels persist to `alpha_drives.json` so motivation carries across sessions |
@@ -73,9 +74,9 @@ the inhibition layer blocks these rather than implementing them.
 
 ```
 Cognition/
-  drives.py         # NEW: DriveSystem — curiosity / boredom / social need
-  intent.py         # NEW: IntentGate + InhibitionControl — classify & gate actions
-  imagination.py    # NEW: Simulator — "what if" rollout (WorldModel + optional LLM)
+  drives.py         # NEW: DriveSystem curiosity / boredom / social need
+  intent.py         # NEW: IntentGate + InhibitionControl classify & gate actions
+  imagination.py    # NEW: Simulator "what if" rollout (WorldModel + optional LLM)
   workspace.py      # MODIFY: broadcast drives.wants(); optional Simulator refinement
 Alpha.py            # MODIFY: intent-gated think(); register real action handlers;
                     #         drive tick + spontaneity loop; persist drives
@@ -94,10 +95,10 @@ test.py             # kept byte-identical to Alpha.py
 - `wants() -> str`: a compact line of Alpha's current strongest want, for the broadcast
   (e.g. "You feel curious and want to learn more."). Empty when nothing is pressing.
 - `impulse() -> Impulse | None`: if a drive crosses its threshold AND its cooldown has
-  elapsed, return an `Impulse(kind, seed)` — a seed prompt for a self-initiated line
+  elapsed, return an `Impulse(kind, seed)` a seed prompt for a self-initiated line
   (curiosity → "ask the user something you're genuinely curious about"; boredom →
   "gently change the subject to something more interesting"; social → "warmly
-  re-engage after the silence") — and reset that drive's cooldown. Else `None`.
+  re-engage after the silence") and reset that drive's cooldown. Else `None`.
 - `to_dict`/`load(path)`/`save()`: persist levels + last-impulse timestamps
   (atomic JSON).
 
@@ -112,34 +113,34 @@ test.py             # kept byte-identical to Alpha.py
 - `InhibitionControl.review(intent) -> Verdict(allow: bool, reason: str)`: the veto.
   `allow=False` for anything matching a destructive/sensitive denylist (delete/erase/
   format, passwords/credentials, buy/sell/transfer/pay, change system or security
-  settings) — Alpha refuses with `reason`. Otherwise `allow=True`. Conversation intents
+  settings) Alpha refuses with `reason`. Otherwise `allow=True`. Conversation intents
   are always allowed. (No multi-turn "confirm" handshake in Phase 3; safety comes from
-  the denylist plus conservative handlers — e.g. `open_app` launches known app *names*,
+  the denylist plus conservative handlers e.g. `open_app` launches known app *names*,
   never arbitrary executable paths.)
 
 **`Cognition/imagination.py` → `Simulator`** (WorldModel + optional LLM).
 - `Prediction(outcome: str, confidence: float, source: str)`.
 - `foresee(situation: str, action: str, world_model=None) -> Prediction`: model-based
-  lookahead — delegate to `world_model.predict(situation, action)` when available
+  lookahead delegate to `world_model.predict(situation, action)` when available
   (cheap, no LLM), else a neutral default. This is the action-branch imagination
   (the `Planner` already uses this; `Simulator` exposes it cleanly).
 - `consequence_check(user_text, draft_reply, llm) -> str | None`: an optional, LLM
-  "what if" — imagine the user's likely reaction to `draft_reply`; return a one-line
+  "what if" imagine the user's likely reaction to `draft_reply`; return a one-line
   note if it predicts a poor reaction (so the caller can reconsider), else `None`.
   Fails soft (returns `None`). Used sparingly (flagged turns only) to bound cost.
 
 ### Modified
 
-**`Cognition/workspace.py`** — `GlobalWorkspace` gains an optional `drives=None` and
+**`Cognition/workspace.py`** `GlobalWorkspace` gains an optional `drives=None` and
 `simulator=None`. When present: the broadcast includes `drives.wants()`; and on a
 flagged turn (e.g. an emotionally strong or explicitly-asked turn) the simulator may
 add a consequence note that nudges the reply. With both `None`, identical to Phase 2.
 
-**`Alpha.py` (`Brain`)** — the agency + motivation wiring (Section 6).
+**`Alpha.py` (`Brain`)** the agency + motivation wiring (Section 6).
 
 ## 5. Data flow
 
-### The turn — `Brain.think(user_text)` (intent-gated)
+### The turn `Brain.think(user_text)` (intent-gated)
 ```
 intent = intent_gate.classify(user_text)
 if intent.is_action:
@@ -165,7 +166,7 @@ every N seconds while not suspended and mic idle:
 ```
 Cooldowns inside `DriveSystem` keep this from being chatty.
 
-### Idle consolidation (existing loop) — drives also tick and persist there.
+### Idle consolidation (existing loop) drives also tick and persist there.
 
 ## 6. Integration with existing code
 
@@ -234,8 +235,8 @@ Cooldowns inside `DriveSystem` keep this from being chatty.
 
 ## 10. Definition of done
 
-1. Alpha maintains drives that rise/sate, shade its replies, and — gated by threshold +
-   cooldown — produce self-initiated lines via a background spontaneity loop.
+1. Alpha maintains drives that rise/sate, shade its replies, and gated by threshold +
+   cooldown produce self-initiated lines via a background spontaneity loop.
 2. `IntentGate` routes genuine action requests to the action path and everything else to
    conversation; ambiguous phrasing stays conversation.
 3. The reinstated action path performs open-app, web-search, and reminder/alarm actions
@@ -250,9 +251,9 @@ Cooldowns inside `DriveSystem` keep this from being chatty.
 8. Unit tests pass with no model/GUI/audio; the opt-in integration test passes with the
    local model. `Alpha.py` and `test.py` stay byte-identical.
 
-## 11. Roadmap (context — later phases)
+## 11. Roadmap (context later phases)
 
-- **Phase 4 — Deep memory:** procedural memory; reconsolidation; sleep-like replay;
+- **Phase 4 Deep memory:** procedural memory; reconsolidation; sleep-like replay;
   forgetting curves.
-- **Phase 5 — Spontaneous mind:** default-mode mind-wandering / dreaming; emotion
+- **Phase 5 Spontaneous mind:** default-mode mind-wandering / dreaming; emotion
   regulation.
