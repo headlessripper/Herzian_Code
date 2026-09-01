@@ -708,7 +708,14 @@ class Brain:
         self.self_model = SelfModel()
         self.user_model = UserModel.load("alpha_user_model.json")
         self.autobiography = Autobiography.load("alpha_autobiography.json")
+        # Phase 3 — Motivation & Imagination: drives, imagination, gated agency.
+        from Cognition import DriveSystem, IntentGate, InhibitionControl, Simulator
+        self.drives = DriveSystem.load("alpha_drives.json")
+        self.intent_gate = IntentGate()
+        self.inhibition = InhibitionControl()
+        self.simulator = Simulator()
         self._init_workspace()  # conversational cognitive core (Global Workspace)
+        threading.Thread(target=self._spontaneity_loop, daemon=True).start()
         import atexit
         atexit.register(self._shutdown_memory)  # durable memory flush on exit
 
@@ -856,6 +863,8 @@ class Brain:
                 narrate=lambda kind, text: _ui(kind, text),
                 self_model=self.self_model,
                 user_model=self.user_model,
+                drives=self.drives,
+                simulator=self.simulator,
             )
             logging.info("GlobalWorkspace online.")
         except Exception as e:
@@ -878,6 +887,11 @@ class Brain:
                 self.autobiography.save()
         except Exception as e:
             logging.error(f"Phase 2 state flush error: {e}")
+        try:
+            if getattr(self, "drives", None) is not None:
+                self.drives.save()
+        except Exception as e:
+            logging.error(f"Drives flush error: {e}")
 
     def _register_capabilities(self, mind):
         """Expose what Alpha can *do* to the cognitive loop — no keywords, no
@@ -891,6 +905,20 @@ class Brain:
         mind.register("clear_memory", self._wrap(self.clear_memories))
         mind.register("suspend", self._wrap(self.suspend_assistant))
         mind.register("exit", self._wrap(self.exit))
+
+        from Cognition import open_app, web_search, schedule_reminder
+        import re as _re
+        mind.register("open_app",
+                      self._wrap(lambda c: open_app(_re.sub(r"(?i)^\s*(?:open|launch|start)\s+", "", c).strip())),
+                      patterns=[r"^\s*(?:open|launch|start)\s+[\w .-]+$"])
+        mind.register("web_search",
+                      self._wrap(lambda c: web_search(_re.sub(r"(?i)^\s*(?:search(?:\s+for)?|google|look\s+up)\s+", "", c).strip())),
+                      patterns=[r"^\s*(?:search|google|look\s+up)\b"])
+        mind.register("set_reminder",
+                      self._wrap(lambda c: schedule_reminder(
+                          _re.sub(r"(?i)^\s*remind\s+me\s+to\s+", "", c).split(" in ")[0].split(" at ")[0].strip(),
+                          c, speak=self.say)),
+                      patterns=[r"^\s*(?:remind\s+me\s+to|set\s+a\s+reminder\s+to|set\s+an?\s+alarm)\b"])
 
         # Default action: answer by reasoning over recalled memory with the local
         # model. This — not a keyword lookup — is how Alpha handles open input.
@@ -928,6 +956,31 @@ class Brain:
             if not self.suspended:
                 self.remind_users()
 
+    def _spontaneity_loop(self):
+        """Alpha's inner life between turns: periodically let drives rise, and when an
+        impulse crosses threshold (past its randomized cooldown), speak a self-initiated
+        line. The check interval itself is randomized so there is no fixed, robotic
+        cadence — Alpha's spontaneity has a human, unpredictable rhythm."""
+        import time
+        import random
+        last = time.time()
+        while True:
+            time.sleep(random.uniform(20.0, 90.0))  # randomized, never a metronome
+            try:
+                now = time.time()
+                self.drives.tick(now - last)
+                last = now
+                if self.suspended or self.processing:
+                    continue
+                imp = self.drives.impulse()  # boredom / social (curiosity is same-turn)
+                if imp is not None and self.workspace is not None:
+                    with self.mind_lock:
+                        line = self.workspace.self_initiate(imp.seed)
+                    if line:
+                        self.say(line)
+            except Exception as e:
+                logging.error(f"Spontaneity loop error: {e}")
+
     def consolidation_loop(self):
         import time
         """Sleep-like memory consolidation. Replaces the old 24h wipe: instead of
@@ -960,6 +1013,9 @@ class Brain:
                                 self.identity.save("alpha_identity.json")
                     except Exception as e:
                         logging.error(f"Autobiography update error: {e}")
+
+                    self.drives.tick(self.consolidation_interval)
+                    self.drives.save()
                 except Exception as e:
                     logging.error(f"Consolidation error: {e}")
 
@@ -1223,17 +1279,38 @@ class Brain:
         if not text:
             return
         logging.info(f"Thinking about: {text}")
+        from Cognition import route
         with self.mind_lock:
+            # Front gate: genuine action-intent -> the (inhibition-checked) action path;
+            # everything else stays conversation. Ambiguous phrasing -> conversation.
+            try:
+                intent = self.intent_gate.classify(text)
+                mode, detail = route(intent, self.inhibition)
+            except Exception as e:
+                logging.error(f"Intent gate error: {e}")
+                mode, detail = "converse", ""
+            if mode == "refuse":
+                self.say(detail)
+                return
+            if mode == "act" and self.mind is not None:
+                try:
+                    self.mind.think(text)  # deterministic router runs the handler + learns
+                    self.drives.observe(novelty=0.5, interacted=True)
+                    return
+                except Exception as e:
+                    logging.error(f"Action path error: {e}")
+                    # fall through to conversation on failure
             if self.workspace is not None:
                 try:
+                    # The workspace owns drive.observe + the same-turn curiosity reflex
+                    # for conversation (it has the real novelty and subject).
                     reply = self.workspace.process(text)
                     if reply:
                         self.say(reply)
                     return
                 except Exception as e:
                     logging.error(f"Workspace error: {e}")
-            # Degraded path (workspace failed to build): answer from memory.
-            self.respond(text)
+            self.respond(text)  # degraded fallback
 
     def _narrate_cycle(self, cycle):
         """Surface a cognitive cycle as inner monologue: which action Alpha chose,
