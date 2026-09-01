@@ -10,11 +10,11 @@ signals over a single candidate pool:
   * recency    — ForgettingCurve.retention (fresh/strong memories rank higher)
   * congruence — closeness of the episode's felt (valence, arousal) to current mood
 
-Each signal is min-max normalized across the candidates, then combined with named
-weight constants. Every dependency is optional and fails soft: a missing or raising
-signal simply contributes 0 and never breaks retrieval. This controller is the seam
-the rest of the memory engine grows behind — typed-KG extraction and an ANN index
-plug in here without the workspace ever changing.
+Each signal is in the [0,1] range. They are combined directly with named weight
+constants (raw weighting, not normalized). Every dependency is optional and fails
+soft: a missing or raising signal simply contributes 0 and never breaks retrieval.
+This controller is the seam the rest of the memory engine grows behind — typed-KG
+extraction and an ANN index plug in here without the workspace ever changing.
 """
 
 from __future__ import annotations
@@ -69,15 +69,6 @@ def emotional_congruence(valence, arousal, affect) -> float:
     return max(0.0, 1.0 - dist / _DIST_MAX)
 
 
-def _normalize(vals: list[float]) -> list[float]:
-    """Min-max to [0,1]. A constant or empty signal contributes 0 uniformly."""
-    if not vals:
-        return []
-    lo = min(vals)
-    hi = max(vals)
-    if hi - lo <= 1e-12:
-        return [0.0] * len(vals)
-    return [(v - lo) / (hi - lo) for v in vals]
 
 
 class MemoryController:
@@ -105,14 +96,9 @@ class MemoryController:
         rec = self._recency(rows, now)
         cong = [emotional_congruence(r.valence, r.arousal, self.affect) for r in rows]
 
-        nsem = _normalize(sem)
-        nact = _normalize(act)
-        nrec = _normalize(rec)
-        ncong = _normalize(cong)
-
         hits: list[MemoryHit] = []
         for i, r in enumerate(rows):
-            score = W_SEM * nsem[i] + W_ACT * nact[i] + W_REC * nrec[i] + W_EMO * ncong[i]
+            score = W_SEM * sem[i] + W_ACT * act[i] + W_REC * rec[i] + W_EMO * cong[i]
             hits.append(MemoryHit(
                 text=r.content, score=score, semantic=sem[i], activation=act[i],
                 recency=rec[i], congruence=cong[i], obs_id=r.id,
@@ -125,7 +111,8 @@ class MemoryController:
 
     # ---- signals ----------------------------------------------------------
     def _semantic(self, cue: str, rows) -> list[float]:
-        """Batched cosine of the cue against every row's embedding (0 where absent)."""
+        """Batched cosine of the cue against every row's embedding (0 where absent).
+        Clamped to [0, 1] to match the range of other signals."""
         sem = [0.0] * len(rows)
         try:
             q = np.asarray(self.memory.embedder.embed(cue), dtype=np.float32)
@@ -149,7 +136,7 @@ class MemoryController:
             norms[norms == 0.0] = 1.0
             dots = (M @ q) / norms
             for i, d in zip(idx, dots):
-                sem[i] = float(d)
+                sem[i] = max(0.0, float(d))
         except Exception as e:
             log.error("semantic batch failed: %s", e)
         return sem
