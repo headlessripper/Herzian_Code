@@ -98,7 +98,7 @@ class SentenceTransformerEmbedder:
 
 class LocalTransformerEmbedder:
     """Load a sentence-transformers model folder using only `transformers` +
-    `torch` — no sentence-transformers install required.
+    `torch` no sentence-transformers install required.
 
     Reproduces the ST pipeline for MiniLM-style models: transformer -> mean
     pooling over the attention mask -> L2 normalize. Output matches what

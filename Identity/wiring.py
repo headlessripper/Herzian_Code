@@ -1,12 +1,12 @@
 """
-Wiring — push a personality into the already-built cognitive loop.
+Wiring push a personality into the already-built cognitive loop.
 
 This is the payoff of temperament: the same AlphaMind, given two different
 identities, will learn value at a different rate, discount the future
 differently, and plan to a different depth. Call this AFTER mind.build() so the
 Planner and ValueSystem exist.
 
-Kept out of mind.py so Identity stays an optional layer — the loop runs fine
+Kept out of mind.py so Identity stays an optional layer the loop runs fine
 without a self; giving it one changes how it thinks.
 """
 
@@ -34,7 +34,7 @@ def apply_to_mind(identity, mind) -> None:
             planner.horizon = t.planning_horizon
 
     # Action selection: give the LLM reasoner this individual's persona so *what*
-    # it chooses to do — not only how it phrases a reply — reflects its character.
+    # it chooses to do not only how it phrases a reply reflects its character.
     reasoner = getattr(mind, "llm_reasoner", None)
     if reasoner is not None and hasattr(reasoner, "persona"):
         try:

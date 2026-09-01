@@ -2,7 +2,7 @@
 CognitiveLoop: orchestrates one turn of perception → reasoning → action →
 reflection, and runs the loop over a stream of observations or an environment.
 
-It owns nothing clever itself — it wires the four stages together and threads
+It owns nothing clever itself it wires the four stages together and threads
 working memory and GraphMemory through them. Every stage is swappable, which is
 how Alpha's LLM and real tools plug in later without touching this file.
 """

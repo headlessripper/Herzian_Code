@@ -1,4 +1,4 @@
-# WorldModel — Phase 3 of Alpha
+# WorldModel Phase 3 of Alpha
 
 The prefrontal-cortex layer: a **world model**, a **hierarchical goal tree**, and
 a **dopamine value system**, tied together by a **planner** that chooses actions
@@ -8,7 +8,7 @@ CognitiveLoop (Phase 2).
 ## The idea: value is just prediction error again
 
 Phase 2 learned *what will happen* from prediction error. Phase 3 learns *how
-good it is* from the same kind of error — now **reward prediction error**, which
+good it is* from the same kind of error now **reward prediction error**, which
 is what dopamine actually encodes:
 
 ```
@@ -23,14 +23,14 @@ One error signal, two uses: outcome learning (Phase 2) and value learning
 
 | Piece | Brain | Code |
 |---|---|---|
-| **World model** | internal simulation; active inference; mental time travel | `world_model.py` — `predict`, `simulate` over the learned graph |
-| **Goals** | PFC hierarchy: CEO → Manager → Worker | `goals.py` — `GoalTree` of abstract → subgoal → concrete `target_state` |
-| **Value** | dopamine reward-prediction error | `value.py` — `ValueSystem`, TD learning of Q/V |
-| **Planning** | simulate options, weigh against goal | `planner.py` — bounded-horizon rollout scored by reward + learned value |
+| **World model** | internal simulation; active inference; mental time travel | `world_model.py` `predict`, `simulate` over the learned graph |
+| **Goals** | PFC hierarchy: CEO → Manager → Worker | `goals.py` `GoalTree` of abstract → subgoal → concrete `target_state` |
+| **Value** | dopamine reward-prediction error | `value.py` `ValueSystem`, TD learning of Q/V |
+| **Planning** | simulate options, weigh against goal | `planner.py` bounded-horizon rollout scored by reward + learned value |
 | **Inhibitory control** | suppress impulse for delayed reward | falls out of planning with horizon > 1 |
-| **Wiring** | — | `integration.py` — `ValuedReflector`, `build_pfc_loop` |
+| **Wiring** | | `integration.py` `ValuedReflector`, `build_pfc_loop` |
 
-The world model is **not** a new store — it *is* the situation→action→outcome
+The world model is **not** a new store it *is* the situation→action→outcome
 graph that Phase 2's reflection already writes into GraphMemory. Phase 2 builds
 it; Phase 3 exploits it for planning.
 
@@ -43,13 +43,13 @@ python -m pytest WorldModel/tests -q
 ```
 
 The demo shows two things:
-1. **Inhibitory control** — a horizon-1 agent grabs an immediate treat into a
+1. **Inhibitory control** a horizon-1 agent grabs an immediate treat into a
    dead end; a horizon-4 agent simulates ahead and walks to the far larger goal.
-2. **Value learning** — over episodes, `Q(start, walk)` climbs from 0 → ~3.5 as
+2. **Value learning** over episodes, `Q(start, walk)` climbs from 0 → ~3.5 as
    the goal reward propagates back, while the reward-prediction error shrinks
    from 10 → ~0.8.
 
-## Use it — the planner is a drop-in Reasoner
+## Use it the planner is a drop-in Reasoner
 
 ```python
 from WorldModel import build_pfc_loop, GoalNode, GoalTree
@@ -73,7 +73,7 @@ unchanged.
 
 - **Reasoner**: today the Planner selects from a fixed action list by simulation.
   Alpha's **LLM** can propose candidate actions and subgoals in language, which
-  the Planner then evaluates against the world model and value — LLM for
+  the Planner then evaluates against the world model and value LLM for
   imagination, this layer for grounded scoring.
 - **Goals**: `GoalTree` is populated by hand here; Alpha's LLM will decompose a
   high-level user goal into the subgoal/action hierarchy.
@@ -88,6 +88,6 @@ unchanged.
 3. **Foresight and drive** (Phase 3): a world model to imagine with, goals to aim
    at, and a value system to tell good from bad.
 
-Next: the **hook-up phase** — replace the heuristic/hand-built seams with Alpha's
+Next: the **hook-up phase** replace the heuristic/hand-built seams with Alpha's
 LLM and real tools, and connect all three into Alpha's `Brain`.
 ```

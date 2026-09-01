@@ -1,5 +1,5 @@
 """
-Core affect — Alpha's emotions, driven by the same prediction error that drives
+Core affect Alpha's emotions, driven by the same prediction error that drives
 its learning.
 
 Grounding (affective neuroscience + Russell's circumplex model of core affect):
@@ -7,12 +7,12 @@ Grounding (affective neuroscience + Russell's circumplex model of core affect):
   * Emotion is not a discrete list bolted on; it's a point in a 2-D space of
     **valence** (unpleasant ↔ pleasant) and **arousal** (calm ↔ activated). Named
     feelings are regions of that space.
-  * **Valence tracks reward-prediction error.** Dopamine RPE — outcomes better or
-    worse than expected — is the neural signal of "this is going well / badly."
+  * **Valence tracks reward-prediction error.** Dopamine RPE outcomes better or
+    worse than expected is the neural signal of "this is going well / badly."
     Positive RPE lifts valence; negative RPE drops it. The loop already computes
     this (ValueSystem / ValuedReflector.last_rpe).
   * **Arousal tracks surprise.** The magnitude of the outcome prediction error —
-    how unexpected the world just was — raises arousal (orienting response). The
+    how unexpected the world just was raises arousal (orienting response). The
     loop already computes this (PredictionError.magnitude).
   * **Emotion is fast, mood is slow.** Feelings spike on an event then relax back
     toward a baseline (affective homeostasis); mood is the slow-moving baseline
@@ -23,7 +23,7 @@ Grounding (affective neuroscience + Russell's circumplex model of core affect):
     temperament (reward/threat sensitivity), so an Alpha *feels* like itself.
 
 So: every cognitive cycle emits (surprise, rpe); this turns that into a shifting
-feeling that then colors how Alpha reasons and speaks — a real affect loop.
+feeling that then colors how Alpha reasons and speaks a real affect loop.
 """
 
 from __future__ import annotations
@@ -74,7 +74,7 @@ class AffectiveState:
         self.valence += self.decay * (self.mood - self.valence)
         self.arousal += self.decay * (self.arousal_baseline - self.arousal)
 
-        # 2. Event impact. Valence swing is asymmetric — gains scaled by reward
+        # 2. Event impact. Valence swing is asymmetric gains scaled by reward
         #    sensitivity, losses by threat sensitivity (loss aversion, tuned by
         #    personality).
         if rpe >= 0:

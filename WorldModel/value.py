@@ -1,5 +1,5 @@
 """
-Value system — the dopamine layer.
+Value system the dopamine layer.
 
 Brain analogy: dopamine encodes *reward prediction error* (RPE): the gap between
 the reward you expected and the reward you got. That same error signal we used in

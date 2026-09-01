@@ -1,12 +1,12 @@
 """
-Schwartz's theory of basic human values — what a person cares about and steers by.
+Schwartz's theory of basic human values what a person cares about and steers by.
 
 Ten near-universal values arranged in a motivational circle, from openness-to-
 change to conservation, and from self-transcendence to self-enhancement. A real
 person weights all ten but ranks them differently; those weights predict choices.
 
 We don't sample the ten independently. Each value's weight is a trait-linked prior
-(Big Five predicts value priorities — e.g. Openness→self-direction/stimulation,
+(Big Five predicts value priorities e.g. Openness→self-direction/stimulation,
 Agreeableness→benevolence/universalism, Conscientiousness→security/conformity)
 plus personal noise, then normalized. So Alpha's values grow out of its
 temperament, the way ours do, while still coming out unique each time.

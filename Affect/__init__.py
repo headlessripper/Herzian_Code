@@ -1,4 +1,4 @@
-"""Affect — Alpha's emotions, shifting with prediction error.
+"""Affect Alpha's emotions, shifting with prediction error.
 
 Valence tracks reward-prediction error, arousal tracks surprise; feelings relax
 toward a personality-set mood baseline. Updated every cognitive cycle and fed

@@ -1,9 +1,9 @@
-"""Autobiography — Alpha's growing life story.
+"""Autobiography Alpha's growing life story.
 
 During idle consolidation the local model summarizes recent episodes into a short
 first-person chapter, and can distill the running chapters into a one-paragraph
 living self-narrative (which refreshes the Identity). This is what gives Alpha
-continuity of self across sessions. Fails soft — a model error simply skips this
+continuity of self across sessions. Fails soft a model error simply skips this
 pass; nothing is lost.
 """
 

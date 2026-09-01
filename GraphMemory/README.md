@@ -1,4 +1,4 @@
-# GraphMemory — Phase 1 of Alpha
+# GraphMemory Phase 1 of Alpha
 
 An associative, self-strengthening knowledge-graph memory. Standalone and fully
 tested in isolation; it will be hooked into Alpha's `Brain` in a later phase.
@@ -9,7 +9,7 @@ tested in isolation; it will be hooked into Alpha's `Brain` in a later phase.
 |---|---|
 | Concepts / entities | **nodes** (`entities` table) |
 | Synapses | **weighted, typed edges** (`relations` table) |
-| Synaptic strength | edge **weight** — rises with use, decays with time |
+| Synaptic strength | edge **weight** rises with use, decays with time |
 | "Fire together, wire together" (Hebbian) | co-recalled / co-mentioned nodes get their edge strengthened |
 | A cue lighting up a memory | **vector similarity** finds seed nodes |
 | One thought summoning related ones | **spreading activation** across strong edges |
@@ -71,16 +71,16 @@ print(result.as_context())                       # compact text block for an LLM
 
 ## Key API
 
-- `add_concept(name, type)` — add/refresh a node.
-- `relate(src, relation, dst, weight_delta=1.0)` — create/strengthen a synapse.
-- `remember(text, mentions=[...])` — store an observation linked to concepts.
-- `recall(query, top_k_seeds, hops, ...) -> RecallResult` — cue → seeds → spreading activation.
-- `decay(factor=0.95, floor=0.05) -> int` — forgetting pass; returns pruned-edge count.
-- `set_extractor(fn)` — install `text -> [concept names]`. **This is the seam Alpha's LLM fills** so `remember(text)` can auto-extract entities.
+- `add_concept(name, type)` add/refresh a node.
+- `relate(src, relation, dst, weight_delta=1.0)` create/strengthen a synapse.
+- `remember(text, mentions=[...])` store an observation linked to concepts.
+- `recall(query, top_k_seeds, hops, ...) -> RecallResult` cue → seeds → spreading activation.
+- `decay(factor=0.95, floor=0.05) -> int` forgetting pass; returns pruned-edge count.
+- `set_extractor(fn)` install `text -> [concept names]`. **This is the seam Alpha's LLM fills** so `remember(text)` can auto-extract entities.
 
 ## The seam to Alpha (later phase)
 
-`remember(text)` currently needs `mentions=[...]` passed explicitly — no fake
+`remember(text)` currently needs `mentions=[...]` passed explicitly no fake
 NLP here. When wired into Alpha, the LLM becomes the `extractor`: it reads text,
 returns the concepts and relations, and GraphMemory stores the graph. Nothing
 else about this module changes.
@@ -89,7 +89,7 @@ else about this module changes.
 
 - Recall reinforces co-recalled seeds, so the edge count grows through use; the
   `decay` pass is what balances that. Tune `factor`/`floor` on a slow timer.
-- Vector search is brute-force over node embeddings — fine into the hundreds of
+- Vector search is brute-force over node embeddings fine into the hundreds of
   thousands of nodes. Swap in FAISS / `sqlite-vec` only if it ever gets slow.
 - Deep traversal uses in-memory NetworkX; migrate the graph layer to Kùzu only
   if that outgrows RAM (years away for a single user).

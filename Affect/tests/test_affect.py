@@ -1,4 +1,4 @@
-"""Tests for Affect — emotions that shift with prediction error."""
+"""Tests for Affect emotions that shift with prediction error."""
 
 from Affect import (
     AffectiveState,

@@ -36,7 +36,7 @@ def main() -> None:
     if os.path.exists(path):
         os.remove(path)
 
-    # Fast, deterministic embedder — this demo is about the loop, not semantics.
+    # Fast, deterministic embedder this demo is about the loop, not semantics.
     memory = GraphMemory(path, embedder=HashingEmbedder(dim=512))
 
     # A tiny world: the current situation deterministically yields an outcome.

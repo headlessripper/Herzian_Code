@@ -1,4 +1,4 @@
-"""EpisodicMemory — autobiographical events, layered on the durable GraphMemory.
+"""EpisodicMemory autobiographical events, layered on the durable GraphMemory.
 
 Encoding an episode both records a timestamped observation AND grows the semantic
 graph (its concept mentions), so episodic and semantic memory are one durable store.

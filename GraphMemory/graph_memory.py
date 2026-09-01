@@ -2,7 +2,7 @@
 GraphMemory: an associative, self-strengthening knowledge-graph memory.
 
 This is Phase 1 of the Alpha build. It is intentionally standalone and has no
-dependency on Alpha.py — it is developed and tested in isolation, then hooked
+dependency on Alpha.py it is developed and tested in isolation, then hooked
 into Alpha's Brain later.
 
 What it is, in brain terms:

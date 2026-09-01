@@ -3,7 +3,7 @@ Reflection: score the prediction against reality, then learn.
 
 Brain analogy: after acting, higher networks compare what was expected with what
 actually happened (metacognition / error detection) and adjust synapses so the
-next prediction is better. This is the single learning signal — the same
+next prediction is better. This is the single learning signal the same
 "prediction error" that predictive-coding and dopamine reward-prediction theories
 both center on.
 
@@ -15,7 +15,7 @@ Concretely, for outcome learning:
 
 Because the correct outcome is strengthened each time, P(actual) climbs and error
 falls with repetition. If the world changes, the new outcome is rare at first, so
-error spikes — that spike is exactly the signal that drives re-learning.
+error spikes that spike is exactly the signal that drives re-learning.
 """
 
 from __future__ import annotations

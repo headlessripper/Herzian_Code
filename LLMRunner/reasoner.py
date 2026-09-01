@@ -1,9 +1,9 @@
 """
-LLMReasoner — fills CognitiveLoop's `Reasoner` seam with the local LLM.
+LLMReasoner fills CognitiveLoop's `Reasoner` seam with the local LLM.
 
 The loop stays exactly as built in Phase 2; only the reasoning step changes. The
 LLM sees the current situation, what memory recalled, the active goal, and the
-available actions, then chooses an action and predicts its outcome — in language,
+available actions, then chooses an action and predicts its outcome in language,
 grounded by everything the lower layers provide.
 """
 
@@ -27,7 +27,7 @@ class LLMReasoner:
     def __init__(self, llm: LocalLLM, persona: str | None = None):
         self.llm = llm
         # Optional persona (Identity.system_prompt): when set, the choice of
-        # action — not just the wording of a reply — reflects who this agent is.
+        # action not just the wording of a reply reflects who this agent is.
         self.persona = persona
 
     def _system(self) -> str:

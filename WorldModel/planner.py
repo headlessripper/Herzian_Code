@@ -1,8 +1,8 @@
 """
-Planner — action selection with foresight and inhibitory control.
+Planner action selection with foresight and inhibitory control.
 
 Brain analogy: the PFC simulates the future using the world model, weighs choices
-against the active goal, and — critically — inhibits impulsive grabs at immediate
+against the active goal, and critically inhibits impulsive grabs at immediate
 reward when a larger delayed reward can be reached. That inhibition falls straight
 out of planning with a horizon > 1: a shortsighted agent takes the treat now; a
 planning agent sees the treat leads nowhere and walks to the real goal.

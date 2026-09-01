@@ -1,4 +1,4 @@
-"""WorkingMemory — the conscious 'now'.
+"""WorkingMemory the conscious 'now'.
 
 A capacity-limited, decaying buffer of recent turns: the prefrontal working-memory
 slot that lets Alpha hold a conversational thread. This is *conversational* working

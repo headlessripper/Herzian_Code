@@ -1,5 +1,5 @@
 """
-LocalLLM — loads Alpha.gguf (Meta Llama 3.2 1B Instruct, Q8_0) and runs it
+LocalLLM loads Alpha.gguf (Meta Llama 3.2 1B Instruct, Q8_0) and runs it
 locally via llama-cpp-python. This replaces every cloud LLM call Alpha made to
 OpenRouter: no API key, no network, fully local and private.
 

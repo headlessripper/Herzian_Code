@@ -4,21 +4,24 @@ from __future__ import annotations
 
 import os
 
-DEFAULT_MODEL_FILENAME = "Alpha.gguf"
+DEFAULT_MODEL_FILENAME = "dolphin-2.9-llama3-8b-q4_K_M.gguf"
 
-# Llama 3.2 1B Instruct settings (from the GGUF metadata).
+# Llama-3-Groq-8B Tool Use settings. It is a Llama 3 8B fine-tune, so the
+# llama-3 chat format still applies; it is larger (Q4_K_M ~4.9GB) than the old
+# 1B model, so expect slower CPU inference and higher RAM use.
 DEFAULTS = {
-    "n_ctx": 4096,          # model supports 131072; keep modest for RAM/speed
+    "n_ctx": 8192,          # model supports 8192; keep modest for RAM/speed
     "n_threads": None,      # None -> llama.cpp auto-detects
     "n_gpu_layers": 0,      # CPU by default; raise if a CUDA build is installed
     "chat_format": "llama-3",
-    "verbose": False,
+    "verbose": True,
 }
 
 
 def find_model(explicit: str | None = None) -> str | None:
-    """Locate the GGUF model. Checks an explicit path, ALPHA_GGUF env var, then
-    Alpha.gguf in the current directory and this package's parent."""
+    """Locate the GGUF model. Checks an explicit path, the ALPHA_GGUF env var,
+    then DEFAULT_MODEL_FILENAME in the current directory and this package's
+    parent."""
     candidates = []
     if explicit:
         candidates.append(explicit)

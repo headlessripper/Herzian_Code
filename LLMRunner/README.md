@@ -1,8 +1,8 @@
-# LLMRunner — the hook-up layer
+# LLMRunner the hook-up layer
 
 Runs **Alpha.gguf** (Meta **Llama 3.2 1B Instruct**, Q8_0, ~1.3 GB) locally via
 `llama-cpp-python`, and fills the LLM seams the earlier phases left open. No API
-key, no network — Alpha's "language cortex" is now local and private.
+key, no network Alpha's "language cortex" is now local and private.
 
 ## What it replaces
 

@@ -1,4 +1,4 @@
-"""LLMRunner — runs Alpha.gguf (Llama 3.2 1B Instruct) locally via
+"""LLMRunner runs Alpha.gguf (Llama 3.2 1B Instruct) locally via
 llama-cpp-python, and fills the LLM seams left open across phases 1-3.
 
   * LocalLLM     - loads/runs the local model (replaces OpenRouter cloud calls)

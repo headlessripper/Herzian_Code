@@ -1,9 +1,9 @@
 """
-LLMExtractor — fills GraphMemory's `set_extractor` seam.
+LLMExtractor fills GraphMemory's `set_extractor` seam.
 
 Phase 1 deliberately shipped no entity extraction ("no fake NLP"). This is the
 real one: the local LLM reads text and returns the concepts and relations to
-store in the knowledge graph. It turns raw language into graph structure — the
+store in the knowledge graph. It turns raw language into graph structure the
 step that lets Alpha `remember(text)` and have it become nodes and edges.
 """
 

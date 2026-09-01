@@ -2,7 +2,7 @@
 World model: Alpha's internal simulation of "what happens next".
 
 Brain analogy: the brain builds a model of how the environment works and uses it
-for active inference — constantly predicting the next state, and correcting the
+for active inference constantly predicting the next state, and correcting the
 model when reality disagrees. Crucially it can also run the model *offline* to
 imagine the consequences of actions without acting (mental time travel).
 

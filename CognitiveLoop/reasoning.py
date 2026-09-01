@@ -30,7 +30,7 @@ class HeuristicReasoner:
     """Default reasoner.
 
     Action selection is a pluggable `policy(percept, actions) -> action`
-    (defaults to the first available action — choosing *well* is Phase 3's value
+    (defaults to the first available action choosing *well* is Phase 3's value
     system). Outcome prediction is real: it reads the strongest learned
     association for (situation, action) out of GraphMemory.
     """

@@ -1,5 +1,5 @@
 """
-Hierarchical goals — the prefrontal cortex's plan structure.
+Hierarchical goals the prefrontal cortex's plan structure.
 
 Brain analogy (from anterior → posterior PFC):
   * Anterior PFC (CEO): the abstract, long-term goal.
@@ -7,7 +7,7 @@ Brain analogy (from anterior → posterior PFC):
   * Posterior PFC (Worker): concrete, immediately-actionable targets.
 
 A goal's `priority` doubles as the reward magnitude for reaching its
-`target_state` — "the brain rates how rewarding a goal is." Concrete leaves carry
+`target_state` "the brain rates how rewarding a goal is." Concrete leaves carry
 a target_state; abstract nodes just organize.
 """
 

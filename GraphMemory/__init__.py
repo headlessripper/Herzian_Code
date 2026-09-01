@@ -1,4 +1,4 @@
-"""GraphMemory — associative knowledge-graph memory for Alpha (Phase 1)."""
+"""GraphMemory associative knowledge-graph memory for Alpha (Phase 1)."""
 
 from .embeddings import (
     Embedder,

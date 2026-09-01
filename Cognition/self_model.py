@@ -1,9 +1,9 @@
-"""SelfModel — Alpha's metacognition.
+"""SelfModel Alpha's metacognition.
 
 Estimates how sure Alpha is (from how strongly memory activated), tracks its recent
 confidence, and lets it introspect. Confidence is always narrated to the inner
 monologue; it only bends the spoken reply through a hedging hint when Alpha is
-genuinely unsure — honest uncertainty, the human way.
+genuinely unsure honest uncertainty, the human way.
 """
 
 from __future__ import annotations

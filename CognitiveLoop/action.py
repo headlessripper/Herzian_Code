@@ -5,7 +5,7 @@ Brain analogy: motor regions turn a decision into signals that change the world,
 which then produces new sensory input.
 
 `Effector` is a registry of tools. A tool is `Callable[[Observation], ActionResult]`
-— it embodies whatever the action actually does (in Alpha this becomes real
+it embodies whatever the action actually does (in Alpha this becomes real
 system tools; in tests it's a deterministic world). Unknown actions fail
 gracefully rather than raising.
 """

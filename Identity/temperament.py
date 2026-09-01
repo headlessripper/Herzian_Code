@@ -1,9 +1,9 @@
 """
-Temperament — the causal bridge from personality to the brain's actual settings.
+Temperament the causal bridge from personality to the brain's actual settings.
 
 This is what makes the identity real rather than cosmetic. Personality in humans
 is not a label stapled on top of cognition; it *is* variation in the parameters
-of the same neural machinery — reward drive, threat sensitivity, how steeply the
+of the same neural machinery reward drive, threat sensitivity, how steeply the
 future is discounted, how readily novelty is sought. So each Big Five trait is
 mapped, through established biological correlates, onto a knob the existing
 cognitive loop already exposes:
@@ -20,7 +20,7 @@ cognitive loop already exposes:
   Agreeableness     → prosocial weighting; colors tone more than control params.
 
 These feed straight into WorldModel's ValueSystem (alpha, gamma), the Planner
-(horizon), and GraphMemory consolidation (decay) — so two Alphas with different
+(horizon), and GraphMemory consolidation (decay) so two Alphas with different
 personalities literally think, plan, and remember differently.
 """
 
@@ -42,8 +42,8 @@ class Temperament:
     exploration: float          # novelty-seeking drive (0..1); curiosity vs exploit
     reward_sensitivity: float   # how strongly gains register (dopamine gain)
     threat_sensitivity: float   # how strongly losses/surprises register
-    learning_rate: float        # ValueSystem alpha — how fast value updates
-    discount: float             # ValueSystem/Planner gamma — future orientation
+    learning_rate: float        # ValueSystem alpha how fast value updates
+    discount: float             # ValueSystem/Planner gamma future orientation
     planning_horizon: int       # Planner lookahead depth
     memory_retention: float     # consolidation decay factor (higher = remembers longer)
 

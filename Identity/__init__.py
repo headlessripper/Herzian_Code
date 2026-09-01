@@ -1,8 +1,8 @@
-"""Identity — Alpha's self: personality, values, temperament, name.
+"""Identity Alpha's self: personality, values, temperament, name.
 
 Randomly generated per instance (so every Alpha is a unique individual) and
 persisted (born once). Its temperament tunes the cognitive loop and its persona
-colors how it speaks — see Identity.system_prompt and apply_to_mind.
+colors how it speaks see Identity.system_prompt and apply_to_mind.
 """
 
 from .identity import Identity

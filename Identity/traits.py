@@ -1,17 +1,17 @@
 """
-Big Five (OCEAN) traits — the empirically dominant model of human personality.
+Big Five (OCEAN) traits the empirically dominant model of human personality.
 
 Two things make the generation realistic rather than arbitrary:
 
   1. Traits are sampled as *correlated* Gaussians, not independent uniforms. Real
-     Big Five dimensions are not orthogonal — they load onto two higher-order
+     Big Five dimensions are not orthogonal they load onto two higher-order
      factors (Digman, 1997): Plasticity (Openness + Extraversion) and Stability
      (Conscientiousness + Agreeableness + low Neuroticism). We encode a
      literature-inspired correlation matrix and draw from it via a Cholesky
      factorization, so a generated person hangs together the way people do.
 
   2. The latent Gaussian is mapped to a 0–100 percentile through the normal CDF,
-     so "50" means genuinely average and the tails are rare — the same shape
+     so "50" means genuinely average and the tails are rare the same shape
      trait scores take in the population.
 
 Pure stdlib (random + math): no numpy, so this stays a dependency-free core.
@@ -78,7 +78,7 @@ class BigFive:
         return asdict(self)
 
     def dominant(self, n: int = 2) -> list[str]:
-        """The n traits furthest from average — what most defines this person."""
+        """The n traits furthest from average what most defines this person."""
         ranked = sorted(TRAITS, key=lambda t: abs(getattr(self, t) - 50), reverse=True)
         return ranked[:n]
 
@@ -92,7 +92,7 @@ class BigFive:
         return cls(**scores)
 
 
-# Short adjectives for describing a trait's pole — used in the persona narrative.
+# Short adjectives for describing a trait's pole used in the persona narrative.
 _POLES = {
     "openness": ("grounded and practical", "curious and imaginative"),
     "conscientiousness": ("spontaneous and flexible", "disciplined and organized"),

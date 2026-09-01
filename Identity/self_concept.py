@@ -2,7 +2,7 @@
 
 The genome (seed -> traits/values/temperament) stays the deterministic DNA; this
 turns that stats block into a believable individual: a first-person persona, a
-short manner-of-speaking, and a first-person self-narrative. Fails soft — with no
+short manner-of-speaking, and a first-person self-narrative. Fails soft with no
 model (or on any error) it returns {} and the caller keeps the mechanical persona.
 """
 

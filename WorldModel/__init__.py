@@ -1,4 +1,4 @@
-"""WorldModel — Phase 3 of Alpha: world model + hierarchical goals + value (PFC).
+"""WorldModel Phase 3 of Alpha: world model + hierarchical goals + value (PFC).
 
 Builds on GraphMemory (Phase 1) and CognitiveLoop (Phase 2). The Planner is a
 Reasoner and plugs straight into the loop; value learning reuses the same

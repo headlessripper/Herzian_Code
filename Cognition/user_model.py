@@ -1,4 +1,4 @@
-"""UserModel — Alpha's theory of mind: a persistent model of the person it talks to.
+"""UserModel Alpha's theory of mind: a persistent model of the person it talks to.
 
 Phase 2 keeps it a simple, durable record of the user's self-disclosures (name,
 preferences, where they live, ...), captured heuristically from the same kind of

@@ -3,11 +3,11 @@ Integration: wire the PFC layer (world model + goals + value) into the Phase 2
 CognitiveLoop.
 
 Two pieces:
-  * ValuedReflector — extends the Phase 2 Reflector. It keeps all of Phase 2's
+  * ValuedReflector extends the Phase 2 Reflector. It keeps all of Phase 2's
     outcome-prediction learning (the world model), and additionally computes the
     reward prediction error and updates the value system (dopamine) and goal
     progress. One reflect() call now trains *both* what-will-happen and how-good.
-  * build_pfc_loop — assembles a ready-to-run loop: Planner as the reasoner,
+  * build_pfc_loop assembles a ready-to-run loop: Planner as the reasoner,
     ValuedReflector as reflection, sharing one reward function.
 """
 

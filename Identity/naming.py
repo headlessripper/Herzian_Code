@@ -1,5 +1,5 @@
 """
-Name generation — a name nobody assigned from a list, assembled from phonemes so
+Name generation a name nobody assigned from a list, assembled from phonemes so
 the space of possible names is effectively open. Two syllables, occasionally a
 third, built from consonant onsets, vowel nuclei, and light codas, then tidied so
 it's pronounceable. Seeded by the identity's rng, so a given seed always yields

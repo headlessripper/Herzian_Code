@@ -8,7 +8,7 @@ spreading activation is rebuilt from here at startup.
 
 Design choices:
   * SQLite because a learning brain writes constantly (every recall strengthens
-    edges, decay lowers them) — thousands of tiny transactional updates that
+    edges, decay lowers them) thousands of tiny transactional updates that
     flat files handle badly and databases handle for a living.
   * Embeddings are stored as raw float32 BLOBs alongside each row.
   * Edge weight = synaptic strength. It goes up with use (Hebbian) and down with
@@ -338,7 +338,7 @@ class Storage:
     def checkpoint(self) -> None:
         """Fold the WAL into the main database file so writes survive an abrupt
         process kill and the file is complete when inspected externally. Fails
-        soft — durability maintenance must never break a turn."""
+        soft durability maintenance must never break a turn."""
         try:
             self.conn.execute("PRAGMA wal_checkpoint(TRUNCATE);")
         except Exception:

@@ -1,4 +1,4 @@
-"""Tests for the Identity package — determinism, uniqueness, realism, persistence."""
+"""Tests for the Identity package determinism, uniqueness, realism, persistence."""
 
 import os
 import tempfile

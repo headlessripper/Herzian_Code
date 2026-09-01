@@ -1,5 +1,5 @@
 """
-mind.py — the wired brain. Assembles Phases 1-4 into one object that Alpha's
+mind.py the wired brain. Assembles Phases 1-4 into one object that Alpha's
 ``Brain`` owns and thinks with.
 
   GraphMemory  (Phase 1)  -> persistent associative memory   (no 24h wipe)
@@ -9,7 +9,7 @@ mind.py — the wired brain. Assembles Phases 1-4 into one object that Alpha's
 
 The single principle carries through: every command Alpha handles is one full
 cognitive cycle whose *prediction error* strengthens memory, trains the world
-model, and moves dopamine value. Nothing here is decorative — the loop actually
+model, and moves dopamine value. Nothing here is decorative the loop actually
 selects and executes Alpha's real capabilities, and the graph it writes is the
 same memory Alpha recalls from next time.
 
@@ -68,17 +68,17 @@ def default_goal_tree() -> GoalTree:
 
 
 class RoutingReasoner:
-    """The loop's reasoning cortex (a structural Reasoner — has ``decide``).
+    """The loop's reasoning cortex (a structural Reasoner has ``decide``).
 
     Priority of control, fast to slow, certain to speculative:
-      1. Deterministic keyword routing — the intent the user almost certainly
+      1. Deterministic keyword routing the intent the user almost certainly
          means. Guarantees no regression against Alpha's existing dispatch.
-      2. Planner — if memory has *learned* transitions for this situation, use
+      2. Planner if memory has *learned* transitions for this situation, use
          model-based foresight (this is where inhibitory control / lookahead
          actually bites once Alpha has experience).
-      3. LLM reasoner — free-form language -> one allowed action, grounded by
+      3. LLM reasoner free-form language -> one allowed action, grounded by
          recalled memory. Only if a model is loaded.
-      4. Fallback action — hand off to Alpha's NLU/Wolfram path.
+      4. Fallback action hand off to Alpha's NLU/Wolfram path.
     """
 
     def __init__(
@@ -229,7 +229,7 @@ class AlphaMind:
     # ---- memory: the part that replaces the 24h wipe ----------------------
     def remember(self, text: str, mentions: list[str] | None = None) -> int:
         """Persist a memory. With the LLM extractor attached, ``text`` alone is
-        enough — concepts are pulled out and linked. Persistent: it decays, it is
+        enough concepts are pulled out and linked. Persistent: it decays, it is
         never wiped on a timer."""
         return self.memory.remember(text, mentions=mentions)
 
@@ -238,14 +238,14 @@ class AlphaMind:
         return self.memory.recall(query)
 
     def recall_context(self, query: str, max_concepts: int = 8) -> str:
-        """Compact text block of what this cue brings to mind — ready to drop
+        """Compact text block of what this cue brings to mind ready to drop
         into an LLM prompt so answers are grounded in Alpha's own memory."""
         return self.recall(query).as_context(max_concepts=max_concepts)
 
     def consolidate(self, decay: float = 0.98, floor: float = 0.05) -> int:
         """Sleep-like maintenance: gently decay every synapse toward a floor.
         Weak, unreinforced associations fade; used ones persist. This is what the
-        old ``deletion_loop`` should have been — forgetting, not amnesia."""
+        old ``deletion_loop`` should have been forgetting, not amnesia."""
         return self.memory.decay(factor=decay, floor=floor)
 
     # ---- registering Alpha's real capabilities as the loop's actions ------
@@ -327,8 +327,8 @@ class AlphaMind:
     def _situation_label(self, command: str) -> str:
         """A compact intent label used as the world-model's state.
 
-        Using the routed action's name (or a short slug) as the state — rather
-        than the full raw sentence — is what lets the world model *generalize*:
+        Using the routed action's name (or a short slug) as the state rather
+        than the full raw sentence is what lets the world model *generalize*:
         every "what time is it" phrasing collapses to the same state, so
         situation->action->outcome statistics actually accumulate."""
         action = self.router.route(command)
@@ -343,7 +343,7 @@ class AlphaMind:
         This is the payoff: perception recalls related memory, reasoning picks a
         real action (router -> planner -> LLM), the effector executes Alpha's
         actual capability, and reflection turns the prediction error into learning
-        — graph edges, world-model transitions, and dopamine value all updated."""
+        graph edges, world-model transitions, and dopamine value all updated."""
         if self.loop is None:
             raise RuntimeError("AlphaMind.build() must be called before think().")
         observation = Observation(
@@ -376,7 +376,7 @@ class AlphaMind:
     # ---- introspection / foresight ---------------------------------------
     def plan_next(self):
         """Ask the Planner for the best action toward the active goal from the
-        current situation — Alpha's foresight, exposed."""
+        current situation Alpha's foresight, exposed."""
         if self.planner is None:
             return None
         goal = self.goal_tree.active_goal()

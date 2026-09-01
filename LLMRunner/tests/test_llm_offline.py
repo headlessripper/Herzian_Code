@@ -1,4 +1,4 @@
-"""Tests that need no model or llama_cpp — pure logic (JSON parsing, discovery)."""
+"""Tests that need no model or llama_cpp pure logic (JSON parsing, discovery)."""
 
 from LLMRunner.config import find_model
 from LLMRunner.llm import _extract_json

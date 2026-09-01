@@ -129,7 +129,7 @@ class Identity:
 
     def update_self_narrative(self, text: str) -> None:
         """Refresh the living self-summary (the autobiography distills this over
-        time). Does not persist on its own — the caller decides when to save."""
+        time). Does not persist on its own the caller decides when to save."""
         if text:
             self.self_narrative = text.strip()
 
@@ -142,7 +142,7 @@ class Identity:
             story = f" {self.self_narrative}" if self.self_narrative else ""
             return (
                 f"{self.persona}{extra}{story} "
-                "Speak as this individual — have opinions and a point of view "
+                "Speak as this individual have opinions and a point of view "
                 "consistent with who you are; be genuine, not performatively helpful."
             )
         t = self.traits

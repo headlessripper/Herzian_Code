@@ -1,6 +1,8 @@
-# Large model binaries — tracked out of band, never in git
+# Large model binaries tracked out of band, never in git
 Alpha.gguf
 *.gguf
+Llama-3-Groq-8B-Tool-Use-Q4_K_M.gguf
+*.json
 all-MiniLM-L12-v2/
 
 # Python

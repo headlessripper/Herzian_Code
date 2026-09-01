@@ -4,7 +4,7 @@
 numpy>=1.24
 networkx>=3.0
 
-# Semantic embeddings — pick ONE path:
+# Semantic embeddings pick ONE path:
 #   (a) Use a local sentence-transformers model FOLDER (e.g. all-MiniLM-L12-v2)
 #       loaded via transformers + torch. This is what Alpha currently uses.
 transformers>=4.30

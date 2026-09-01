@@ -1,8 +1,8 @@
-"""SalienceGate — the hippocampal encoding gate.
+"""SalienceGate the hippocampal encoding gate.
 
 Decide whether a moment is worth remembering. Encode on an explicit memory cue,
 on novelty (little/nothing recalled), or on strong feeling. Trivial low-arousal
-small-talk with nothing new is not encoded — humans store what matters, not every
+small-talk with nothing new is not encoded humans store what matters, not every
 sentence.
 """
 
