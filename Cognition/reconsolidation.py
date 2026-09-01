@@ -28,6 +28,12 @@ class Reconsolidator:
                 # Keep the richer text; reconsolidation integrates detail.
                 merged = text if len(text) > len(existing or "") else existing
                 self.memory.storage.update_observation_content(oid, merged, now=time.time())
+                try:
+                    if mentions:
+                        ids = [self.memory.add_concept(m) for m in mentions]
+                        self.memory.storage.add_mentions(oid, ids)
+                except Exception:
+                    pass
                 return ("merged", oid)
         except Exception as e:
             log.error("reconsolidation lookup failed, inserting fresh: %s", e)

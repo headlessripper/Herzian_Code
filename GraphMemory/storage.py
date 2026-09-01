@@ -388,6 +388,32 @@ class Storage:
         self.conn.commit()
         return n
 
+    def prune_conservative(self, now, base_halflife, retention_k, min_age, keep_recalls) -> int:
+        """Atomically delete only memories that are faded AND old AND rarely recalled.
+        The retention<floor test is written in closed form (age > halflife*strength*k,
+        k=-ln(floor)) so the decision and the delete are one transaction - no snapshot
+        race with a concurrent recall/reinforce. Fails soft (returns 0)."""
+        try:
+            cur = self.conn.execute(
+                "DELETE FROM observations "
+                "WHERE (? - last_accessed) > (? * MAX(0.1, strength) * ?) "
+                "  AND (? - last_accessed) > ? "
+                "  AND recall_count <= ?",
+                (now, base_halflife, retention_k, now, min_age, keep_recalls),
+            )
+            self.conn.commit()
+            return cur.rowcount
+        except Exception:
+            return 0
+
+    def add_mentions(self, obs_id: int, entity_ids: list[int]) -> None:
+        for eid in entity_ids or []:
+            self.conn.execute(
+                "INSERT OR IGNORE INTO mentions(observation_id, entity_id) VALUES (?,?)",
+                (obs_id, eid),
+            )
+        self.conn.commit()
+
     # ---- housekeeping -----------------------------------------------------
     def counts(self) -> dict[str, int]:
         def n(table: str) -> int:

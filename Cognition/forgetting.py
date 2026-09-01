@@ -24,6 +24,7 @@ class ForgettingCurve:
         self.floor = floor
         self.min_age = min_age
         self.keep_recalls = keep_recalls
+        self.retention_k = -math.log(floor)
 
     def retention(self, strength: float, last_accessed: float, now: float) -> float:
         elapsed = max(0.0, now - last_accessed)

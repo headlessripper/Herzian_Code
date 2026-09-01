@@ -47,3 +47,19 @@ def test_delete_observations(tmp_path):
     remaining = {o.content for o in st.observations_with_meta()}
     assert remaining == {"b"}
     st.close()
+
+
+def test_prune_conservative_matches_policy(tmp_path):
+    st = Storage(str(tmp_path / "m.sqlite"))
+    now = 1_000_000.0
+    fresh = st.add_observation("fresh", None, [])          # last_accessed=created≈now-ish
+    st.conn.execute("UPDATE observations SET last_accessed=? WHERE id=?", (now, fresh)); st.conn.commit()
+    old = st.add_observation("old faded", None, [])
+    st.conn.execute("UPDATE observations SET last_accessed=?, strength=1.0, recall_count=0 WHERE id=?",
+                    (now - 100_000.0, old)); st.conn.commit()
+    # base_halflife=100, retention_k=-ln(0.2)=1.609, min_age=1000, keep_recalls=1
+    import math
+    removed = st.prune_conservative(now, 100.0, -math.log(0.2), 1000.0, 1)
+    remaining = {o.content for o in st.observations_with_meta()}
+    assert "fresh" in remaining and "old faded" not in remaining and removed == 1
+    st.close()

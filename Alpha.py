@@ -1051,10 +1051,10 @@ class Brain:
                         # Prune: conservatively forget faded, old, unretrieved memories.
                         import time as _t
                         now = _t.time()
-                        stale = [m.id for m in self.mind.memory.storage.observations_with_meta()
-                                 if self.forgetting.should_prune(m.strength, m.last_accessed, m.recall_count, now)]
-                        if stale:
-                            removed = self.mind.memory.storage.delete_observations(stale)
+                        removed = self.mind.memory.storage.prune_conservative(
+                            now, self.forgetting.base_halflife, self.forgetting.retention_k,
+                            self.forgetting.min_age, self.forgetting.keep_recalls)
+                        if removed:
                             logging.info(f"Forgetting: pruned {removed} faded memories.")
                         self.mind.memory.checkpoint()
                     except Exception as e:
