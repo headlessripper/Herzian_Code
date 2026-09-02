@@ -1,0 +1,51 @@
+:root { --acc: #6A7481; --ink: #111; --mut: #b0b0b0; --line: #e6e6e6; }
+* { box-sizing: border-box; }
+body { margin: 0; background: #fff; color: var(--ink);
+       font-family: "Helvetica Neue", Inter, Arial, sans-serif; }
+
+/* instrument header */
+.hdr { display: flex; align-items: center; gap: 16px;
+       padding: 16px 22px 14px; border-bottom: 1px solid var(--ink); }
+.bars { display: flex; align-items: flex-end; gap: 3px; height: 24px; }
+.bars i { width: 4px; background: var(--acc); height: 30%; border-radius: 1px;
+          transition: background .6s ease; animation: lev 1s ease-in-out infinite; }
+.bars i:nth-child(1){animation-delay:0s}.bars i:nth-child(2){animation-delay:.13s}
+.bars i:nth-child(3){animation-delay:.26s}.bars i:nth-child(4){animation-delay:.39s}
+.bars i:nth-child(5){animation-delay:.52s}
+@keyframes lev { 0%,100%{height:22%} 50%{height:100%} }
+/* per-state motion */
+.st-idle .bars i      { animation-duration: 0s; height: 22%; }
+.st-listening .bars i { animation-duration: 2.2s; }
+.st-thinking .bars i  { animation-duration: 1s; }
+.st-speaking .bars i  { animation-duration: .5s; }
+.wordmark { font-size: 15px; letter-spacing: .34em; font-weight: 700; }
+.hdr .spacer { flex: 1; }
+.state { font-size: 11px; letter-spacing: .26em; text-transform: uppercase; }
+.mood { font-size: 11px; letter-spacing: .18em; text-transform: uppercase;
+        color: var(--acc); font-weight: 600; transition: color .6s ease; }
+.divdot { color: #cfcfcf; }
+
+/* conversation: centered column, marginal thoughts */
+.stream { padding: 26px 22px 8px; }
+.turn { display: grid; grid-template-columns: 120px minmax(0, 440px); gap: 22px;
+        margin: 0 auto 20px; max-width: 582px; }
+.margin { text-align: right; }
+.note { font-size: 10px; line-height: 1.6; color: var(--mut);
+        font-family: "SF Mono", ui-monospace, monospace; margin-bottom: 10px; }
+.note.tick { color: var(--acc); }
+.who { font-size: 9px; letter-spacing: .2em; text-transform: uppercase;
+       color: #9a9a9a; margin-bottom: 5px; }
+.body { font-size: 15px; line-height: 1.6; white-space: pre-wrap; }
+.body.you { font-weight: 600; }
+.cursor { display: inline-block; width: 7px; height: 17px; background: var(--acc);
+          vertical-align: -3px; margin-left: 2px; animation: blink .9s step-end infinite; }
+@keyframes blink { 50% { opacity: 0; } }
+
+/* composer */
+.composer { border-top: 1px solid var(--line); padding: 14px 22px;
+            display: flex; gap: 12px; }
+.composer input { flex: 1; border: 0; font: inherit; font-size: 14px; outline: none; }
+.composer button { border: 0; background: none; font-size: 10px; letter-spacing: .2em;
+                   text-transform: uppercase; color: var(--acc); font-weight: 600;
+                   cursor: pointer; }
+.composer.busy input { color: #bbb; }

@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import json
 import re
-from typing import Any
+from typing import Any, Callable
 
 from .config import DEFAULTS, find_model
 
@@ -55,6 +55,32 @@ class LocalLLM:
         )
         return out["choices"][0]["message"]["content"].strip()
 
+    def chat_stream(
+        self,
+        messages: list[dict[str, str]],
+        max_tokens: int = 256,
+        temperature: float = 0.2,
+        stop: list[str] | None = None,
+        on_token: Callable[[str], None] | None = None,
+    ) -> str:
+        """Streaming chat completion. Calls on_token(delta) for each content chunk
+        as it is produced, and returns the full assembled reply (the same string
+        chat() would have returned)."""
+        parts: list[str] = []
+        for chunk in self._llm.create_chat_completion(
+            messages=messages,
+            max_tokens=max_tokens,
+            temperature=temperature,
+            stop=stop or [],
+            stream=True,
+        ):
+            delta = (chunk.get("choices") or [{}])[0].get("delta", {}).get("content")
+            if delta:
+                parts.append(delta)
+                if on_token is not None:
+                    on_token(delta)
+        return "".join(parts).strip()
+
     def ask(self, prompt: str, system: str | None = None, **kw: Any) -> str:
         """Convenience: single-turn chat from a plain prompt."""
         messages = []
@@ -62,6 +88,20 @@ class LocalLLM:
             messages.append({"role": "system", "content": system})
         messages.append({"role": "user", "content": prompt})
         return self.chat(messages, **kw)
+
+    def ask_stream(
+        self,
+        prompt: str,
+        system: str | None = None,
+        on_token: Callable[[str], None] | None = None,
+        **kw,
+    ) -> str:
+        """Convenience: single-turn streaming chat from a plain prompt (mirrors ask())."""
+        messages = []
+        if system:
+            messages.append({"role": "system", "content": system})
+        messages.append({"role": "user", "content": prompt})
+        return self.chat_stream(messages, on_token=on_token, **kw)
 
     def json(self, prompt: str, system: str | None = None, **kw: Any) -> Any:
         """Ask for JSON and parse it robustly. Returns the parsed object, or {}

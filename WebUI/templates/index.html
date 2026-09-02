@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Alpha</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='app.css') }}">
+</head>
+<body>
+  <div id="app" class="st-idle">
+    <header class="hdr">
+      <div class="bars"><i></i><i></i><i></i><i></i><i></i></div>
+      <div class="wordmark">ALPHA</div>
+      <div class="spacer"></div>
+      <div class="state" id="state">IDLE</div>
+      <div class="divdot">·</div>
+      <div class="mood" id="mood">NEUTRAL</div>
+    </header>
+    <main class="stream" id="stream"></main>
+    <form class="composer" id="composer" autocomplete="off">
+      <input id="msg" placeholder="Say something to Alpha…">
+      <button type="submit">Send</button>
+    </form>
+  </div>
+  <script src="{{ url_for('static', filename='mood.js') }}"></script>
+  <script src="{{ url_for('static', filename='state.js') }}"></script>
+  <script src="{{ url_for('static', filename='app.js') }}"></script>
+</body>
+</html>

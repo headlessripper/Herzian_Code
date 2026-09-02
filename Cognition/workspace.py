@@ -190,7 +190,13 @@ class GlobalWorkspace:
             if hint:
                 system = (system + "\n\n" + hint) if system else hint
         try:
-            reply = self.llm.ask(prompt, system=system, max_tokens=200, temperature=0.7)
+            if hasattr(self.llm, "ask_stream"):
+                reply = self.llm.ask_stream(
+                    prompt, system=system, max_tokens=200, temperature=0.7,
+                    on_token=lambda t: self.narrate("reply_delta", t),
+                )
+            else:
+                reply = self.llm.ask(prompt, system=system, max_tokens=200, temperature=0.7)
             reply = (reply or "").strip()
         except Exception as e:
             log.error("LLM response failed: %s", e)
