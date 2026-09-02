@@ -33,6 +33,28 @@ _SEEDS = {
     "social": "Warmly re-engage the user after the silence, in your own voice.",
 }
 
+# Words that pass the keyword filter but are not real topics — a greeting/filler
+# subject must NOT spark curiosity (it makes the model invent a topic).
+_TRIVIAL = {
+    "name", "nice", "meet", "meeting", "feeling", "feelings", "today", "hello",
+    "hey", "thanks", "thank", "please", "okay", "yeah", "sure", "good", "fine",
+    "well", "just", "like", "want", "need", "know", "think", "really", "thing",
+    "things", "stuff", "talk", "chat", "hear", "heard",
+}
+
+
+def _is_substantive(subject: str) -> bool:
+    """A real topic: non-empty, contains at least one word >= 4 chars, not trivial."""
+    s = (subject or "").strip().lower()
+    if not s or s in _TRIVIAL:
+        return False
+    # Allow multi-word subjects; check all are alphabetic
+    if not all(c.isalpha() or c.isspace() for c in s):
+        return False
+    # At least one word should be >= 4 characters
+    words = s.split()
+    return any(len(w) >= 4 for w in words) and all(w.isalpha() for w in words)
+
 
 @dataclass
 class Impulse:
@@ -60,10 +82,11 @@ class DriveSystem:
 
     def observe(self, novelty: float, interacted: bool, subject: str = "") -> None:
         novelty = max(0.0, min(1.0, novelty))
-        # Curiosity is a REFLEX to content: a novel thing Alpha has no memory of (a
-        # high-novelty information gap) sparks a wonder about that specific subject.
-        if novelty >= _SPARK_NOVELTY:
-            self._spark_subject = (subject or "").strip() or "what the user just brought up"
+        # Curiosity is a REFLEX to content: a novel thing Alpha has no memory of,
+        # about a SUBSTANTIVE subject. A trivial/greeting subject never sparks it
+        # (that is what made Alpha invent an off-topic question).
+        if novelty >= _SPARK_NOVELTY and _is_substantive(subject):
+            self._spark_subject = subject.strip()
             self._levels["curiosity"] = 1.0
         else:
             # No spark: the wonder fades over a few dull turns.
@@ -98,7 +121,9 @@ class DriveSystem:
             self._levels["curiosity"] = 0.0
             self._cooldown_until["curiosity"] = now + self._rng.uniform(COOLDOWN_MIN, COOLDOWN_MAX)
             seed = (f"You just became genuinely curious about {subject}. Ask the user one "
-                    "natural, specific follow-up question about it, in your own voice.")
+                    f"natural, specific follow-up question about {subject}. Ask only about "
+                    "that exact subject; do not introduce any new topic. If you have nothing "
+                    "specific to ask, ask nothing.")
             return Impulse(kind="curiosity", seed=seed)
         return None
 
