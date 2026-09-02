@@ -1,12 +1,12 @@
-# Alpha Phase 6.5-UI-a: Headless Core + Streaming + Flask Backend
+# Alpha Phase 6.5-UI-a: Headless Core + Flask Backend
 
 **Date:** 2026-09-02
 **Status:** Approved (design), proceeding to implementation plan
 **Scope:** Make Alpha run as a **headless synthetic mind** driven over HTTP: re-root the few
-GUI couplings the PySide6 strip left dangling onto one injectable event sink, add real
-token-by-token LLM streaming, and stand up a Flask backend (in its own `WebUI/` folder) that
-streams Alpha's inner life to the browser over SSE and takes user input via POST. This is the
-first half of the UI rebuild; the Swiss-design web frontend is Phase 6.5-UI-b.
+GUI couplings the PySide6 strip left dangling onto one injectable event sink, and stand up a
+Flask backend (in its own `WebUI/` folder) that streams Alpha's inner life to the browser over
+SSE and takes user input via POST. This is the first half of the UI rebuild; real token
+streaming and the Swiss-design web frontend are Phase 6.5-UI-b.
 
 Alpha is a **synthetic mind**, not an AI assistant/chatbot — nothing here uses assistant
 branding.
@@ -29,43 +29,39 @@ cognitive `Brain` importable-but-broken:
 4. **No way to run Alpha.** The `QApplication` `__main__` entrypoint is gone; nothing drives the
    mind.
 
-And separately: replies are generated whole (`LocalLLM.ask` returns a finished string), so the
-browser cannot show Alpha "thinking out loud" in real time.
-
 ## 2. Goal
 
 `Brain` runs headless with zero GUI dependency, narrating its inner life through one injectable
-sink; the local model streams tokens as it generates them; and a small Flask app makes Alpha
-usable from a browser — a live server→browser event stream plus a POST for user messages —
-curl-testable end to end before any frontend exists.
+sink; and a small Flask app makes Alpha usable from a browser — a live server→browser event
+stream plus a POST for user messages — curl-testable end to end before any frontend exists.
 
 Success looks like:
 
 - `import Alpha` and constructing a `Brain` works with no PySide6 installed and no window.
 - Any `_ui(...)` / `narrate(...)` event reaches a registered sink; unset → silent no-op.
-- A reply streams to the sink token-by-token (`reply_delta` events) and also returns whole.
-- `flask run` (or `python -m WebUI.server`) serves `GET /stream` (SSE), `POST /send`, and a bare
-  `GET /` dev page; a browser tab shows Alpha's thoughts/feeling/state and a streaming reply.
-- The Cognition / Memory / Identity suites stay green; new tests cover the headless seam,
-  streaming, and the Flask endpoints. `test.py` is deleted.
+- `python -m WebUI.server` serves `GET /stream` (SSE), `POST /send`, and a bare `GET /` dev page;
+  a browser tab shows Alpha's thoughts/feeling/state and its reply (as a whole `said` line).
+- The Cognition / Memory / Identity suites stay green; new tests cover the headless seam and the
+  Flask endpoints. `test.py` is deleted.
 
 ## 3. Decisions locked during brainstorming
 
 | Decision | Choice |
 | --- | --- |
-| Phase split | **6.5-UI-a (this) = headless core + streaming + Flask backend; 6.5-UI-b = Swiss web frontend.** |
+| Phase split | **6.5-UI-a (this) = headless core + Flask backend; 6.5-UI-b = real streaming + Swiss web frontend.** |
 | Voice | **Text-first.** OpenVox STT/TTS stay in the file behind a flag, not started; browser voice is a later phase. |
 | Transport | **SSE for the server→browser stream + `POST /send` for input.** Plain HTTP, no WebSocket, no new heavy deps beyond Flask. |
-| Streaming | **Real llama.cpp token streaming** (`stream=True`) surfaced as `reply_delta` events — not fake char-by-char replay. |
+| Streaming | **Deferred to 6.5-UI-b.** Per the user: keep token streaming out of `_respond` for now, so 6.5-UI-a touches no Cognition code. The reply arrives as a single `said` event; `reply_delta`/`reply_done` land in 6.5-UI-b alongside the frontend that renders them. |
 | Event sink | **One injectable module sink** (`set_event_sink(fn)`, default no-op); `_ui` delegates to it. No `window`. |
 | UI folder | **`WebUI/`** (its own package). The mind stays in `Alpha.py`; the UI never lives in `Alpha.py`. |
 | test.py | **Deleted.** The byte-identical convention is retired; the headless `Brain` and the backend get real tests. |
 | Branding | Alpha is a synthetic mind — no "assistant"/"chatbot" language in code, pages, or copy. |
 
-**Out of scope this phase (→ 6.5-UI-b):** the Swiss-design frontend (status band, presence mark,
-chat typography, thought-stream panel, styled streaming render). The `GET /` page here is a
-deliberately bare, unstyled dev harness. Also out of scope: browser voice; chain-of-thought
-prompting and reinforcement learning (a later phase, after 6.5b, per the user's note).
+**Out of scope this phase (→ 6.5-UI-b):** real llama.cpp token streaming (`LocalLLM.on_token`
+path), wiring it into `workspace._respond`, the `reply_delta`/`reply_done` events, and the entire
+Swiss-design frontend (status band, presence mark, chat typography, thought-stream panel). The
+`GET /` page here is a deliberately bare, unstyled dev harness. Also out of scope: browser voice;
+chain-of-thought prompting and reinforcement learning (a later phase, after 6.5b, per the user).
 
 ## 4. Architecture
 
@@ -73,8 +69,7 @@ prompting and reinforcement learning (a later phase, after 6.5b, per the user's 
 
 ```
 Alpha.py                # MODIFY: injectable event sink; delete dangling PySide6 helpers;
-                        #         drop window coupling; headless-safe; stream reply tokens
-LLMRunner/llm.py        # MODIFY: LocalLLM.chat/ask gain on_token streaming
+                        #         drop window coupling; headless-safe
 test.py                 # DELETE (byte-identical convention retired)
 WebUI/
   __init__.py           # NEW
@@ -84,11 +79,9 @@ WebUI/
   tests/
     __init__.py         # NEW
     test_server.py      # NEW: endpoint + sink->SSE tests with a fake Brain
-Cognition/tests/
-  test_reply_streaming.py   # NEW: _respond emits reply_delta via on_token
-LLMRunner/tests/
-  test_llm_streaming.py     # NEW: LocalLLM.chat/ask on_token (fake llama, offline)
 ```
+
+No Cognition / LLMRunner / GraphMemory files change this phase.
 
 ### Components
 
@@ -98,8 +91,8 @@ LLMRunner/tests/
 _EVENT_SINK = None  # callable(name: str, value) -> None, or None
 
 def set_event_sink(fn):
-    """Register where Brain narrates its inner life (thought/feeling/state/heard/said/
-    reply_delta/reply_done/...). None restores the silent default. The web backend sets this."""
+    """Register where Brain narrates its inner life (thought/feeling/state/heard/said/...).
+    None restores the silent default. The web backend sets this."""
     global _EVENT_SINK
     _EVENT_SINK = fn
 
@@ -114,110 +107,48 @@ def _ui(name, value=""):
 ```
 
 - **Delete** `_ReplySignals`, `_ReplyWorker`, `UISignals`, `_LoaderShim` and the PySide6 imports.
-  `local_llm_chat` (the `_ReplyWorker` fallback used) stays as a plain function.
+  `local_llm_chat` (the plain single-shot helper the worker used) stays as a module function.
 - `Brain.__init__` **drops the `window` parameter** and every `self.window` reference (the
   `loader.setVisible`, `window.brain = self`); `exit()` stops calling `window.close()` (it still
-  flushes/ō closes memory). `_set_loader` becomes a no-op or is removed.
+  flushes and closes memory). `_set_loader` becomes a no-op or is removed.
 - The voice STT loop (`recognize_speech`) stays but is **not started**. Text-first input arrives
   via the backend calling `Brain.think_and_reply(text)`. Background loops (spontaneity,
   consolidation, reminders) are started by `start_background_tasks()` and emit through `_ui`.
-- Add a headless entrypoint under `if __name__ == "__main__"`: a tiny REPL is NOT required;
-  instead `WebUI/server.py` is the runner. Keep `__main__` minimal or absent.
-
-**`LLMRunner/llm.py` — token streaming.** `chat`/`ask` gain an optional `on_token` callback:
-
-```python
-def chat(self, messages, max_tokens=256, temperature=0.2, stop=None, on_token=None) -> str:
-    if on_token is None:
-        out = self._llm.create_chat_completion(messages=messages, max_tokens=max_tokens,
-                                               temperature=temperature, stop=stop or [])
-        return out["choices"][0]["message"]["content"].strip()
-    # streaming: llama-cpp yields {"choices":[{"delta":{"content": "..."}}]}
-    parts = []
-    for chunk in self._llm.create_chat_completion(messages=messages, max_tokens=max_tokens,
-                                                  temperature=temperature, stop=stop or [],
-                                                  stream=True):
-        piece = (chunk.get("choices") or [{}])[0].get("delta", {}).get("content", "")
-        if piece:
-            parts.append(piece)
-            try:
-                on_token(piece)
-            except Exception:
-                pass
-    return "".join(parts).strip()
-
-def ask(self, prompt, system=None, on_token=None, **kw) -> str:
-    messages = ([{"role": "system", "content": system}] if system else []) + \
-               [{"role": "user", "content": prompt}]
-    return self.chat(messages, on_token=on_token, **kw)
-```
-
-`LazyLLM.ask(*a, **k)` already forwards `**k`, so `on_token` flows through unchanged.
-
-**`Cognition/workspace.py` — stream the main reply.** In `_respond`, pass an `on_token` that
-narrates deltas (the assembled text still returns for working-memory/encode, unchanged):
-
-```python
-def _tok(piece):
-    try:
-        self.narrate("reply_delta", piece)
-    except Exception:
-        pass
-try:
-    reply = self.llm.ask(prompt, system=system, max_tokens=200, temperature=0.7, on_token=_tok)
-except TypeError:
-    reply = self.llm.ask(prompt, system=system, max_tokens=200, temperature=0.7)
-reply = (reply or "").strip()
-# ... after the existing consequence-check block, once the main reply is final:
-if reply and reply != _FAILED_REPLY:
-    try:
-        self.narrate("reply_done", reply)   # pairs with the reply_delta stream
-    except Exception:
-        pass
-```
-
-`reply_delta` fires per token during generation and `reply_done` carries the finished main
-reply — the two are colocated in `_respond`. The `except TypeError` keeps any fake LLM that
-doesn't accept `on_token` working; additionally, the fake LLMs already used by the workspace
-tests are updated to accept and ignore `on_token=None` so the streaming path itself is
-exercised. Only the main reply streams; `_maybe_wonder`, the consequence check, and
-`self_initiate` remain non-streaming (a curiosity follow-up, if any, arrives afterward as its
-own `said` line).
+- `Brain` becomes cleanly importable headless. The `__main__` block is minimal or absent;
+  `WebUI/server.py` is the runner.
 
 **`WebUI/server.py` — the Flask backend.**
 - On startup: `set_event_sink(_publish)` where `_publish(name, value)` pushes `(name, value)` onto
-  every subscriber queue; then build one `Brain()` (headless) and `brain.start_background_tasks()`.
-- **Pub/sub:** a module-level set of `queue.Queue` subscribers. `GET /stream` registers a fresh
-  queue, emits an SSE frame per event (`event: <name>\ndata: <json.dumps(value)>\n\n`), and
-  unregisters on disconnect. Supports reconnect and multiple tabs.
+  every subscriber queue; then build one `Brain()` (headless) via a `create_brain()` factory and
+  call `brain.start_background_tasks()`.
+- **Pub/sub:** a module-level set of `queue.Queue` subscribers guarded by a lock. `GET /stream`
+  registers a fresh queue, emits an SSE frame per event, and unregisters on disconnect. Supports
+  reconnect and multiple tabs.
 - `POST /send` (`{"message": "..."}`): spawn a worker thread running
-  `brain.think_and_reply(message)` (serialized by the existing `mind_lock`), return `202`
-  immediately; the reply and thoughts arrive over `/stream`. Reject empty input with `400`.
+  `brain.think_and_reply(message)` (serialized by Brain's existing `mind_lock`), return `202`
+  immediately; the reply and thoughts arrive over `/stream`. Empty/oversized input → `400`. No
+  Brain yet → `503`.
 - `GET /`: serve `templates/dev.html` — a bare `<input>` that POSTs to `/send` and an
   `EventSource("/stream")` that appends events to the page. Unstyled; proves the backend end to
   end. 6.5-UI-b replaces this template.
-- **Testability:** the Brain is built by a `create_brain()` factory that tests monkeypatch to
-  inject a fake; the pub/sub and endpoints are exercised with that fake (no model load).
+- **Testability:** `create_brain()` is a factory tests monkeypatch to inject a fake Brain; the
+  pub/sub and endpoints are exercised with that fake (no model load).
 
-### Event contract (SSE `event:` names)
+### Event contract (SSE `event:` names, `data:` = JSON-encoded value)
 
 `state` (`listening`|`thinking`|`speaking`|`idle`), `heard` (raw STT text; unused text-first),
-`thought`, `feeling`, `said` (a complete self-initiated line from the background loops),
-`reply_delta` (one streamed piece of the current reply), `reply_done` (reply complete; data is
-the full text). All values are JSON-encoded in the `data:` field.
+`thought`, `feeling`, `said` (a complete line Alpha speaks — the reply, or a self-initiated
+musing from a background loop). (`reply_delta`/`reply_done` are added in 6.5-UI-b.)
 
 ## 5. Data flow
 
 ```
 browser --POST /send {message}--> Flask
     Flask spawns worker: brain.think_and_reply(message)
-        Brain.think -> workspace.process -> _respond:
-            llm.ask(..., on_token=lambda p: narrate("reply_delta", p))  # _ui -> _publish
-            ...narrate thought/feeling/state along the way...
-            narrate("reply_done", reply)                  # main reply finalized
-        Brain.say(reply) -> _ui("said"/"state")           # canonical final line + state
+        Brain.think -> workspace.process (narrates thought/feeling/state via _ui) -> reply
+        Brain.say(reply) -> _ui("said", reply); _ui("state","speaking"->"listening")
     _publish(name, value) -> every subscriber queue
-browser <--SSE /stream-- event: reply_delta / thought / feeling / reply_done ...
+browser <--SSE /stream-- event: thought / feeling / state / said ...
 ```
 
 Background (no user input): spontaneity/consolidation loops run in daemon threads and emit
@@ -227,22 +158,17 @@ Background (no user input): spontaneity/consolidation loops run in daemon thread
 
 - The sink is the single choke point: `Brain` already narrates through `_ui`/`narrate`, so once
   `_ui` delegates to the sink, nothing else in `Brain` needs to change for the web to see events.
-- `LazyLLM` forwards `**k`, so streaming needs no change there.
-- The only Cognition change is `_respond`'s streaming call (+ tolerant fakes); the reply's text,
-  encoding, salience, and `_maybe_wonder` behavior are unchanged.
-- `WebUI/` imports `from Alpha import Brain, set_event_sink`; it never reaches into cognition
-  internals. The mind stays in `Alpha.py`.
-- GraphMemory/CognitiveLoop/etc. are untouched.
+- `WebUI/` imports `from Alpha import Brain, set_event_sink` (via the `create_brain` factory); it
+  never reaches into cognition internals. The mind stays in `Alpha.py`.
+- Cognition, LLMRunner, GraphMemory, Identity are untouched.
 
 ## 7. Error handling / fail-soft
 
 - `_ui`/sink: any sink exception is swallowed (narration never breaks a turn).
-- Streaming: a malformed/empty chunk contributes nothing; an `on_token` that raises is caught;
-  if streaming itself errors, the non-streaming path is the fallback (and `_respond` keeps its
-  existing outer try/except returning the failure sentinel).
 - `POST /send`: empty/oversized input → `400`; a worker exception is logged and surfaced as a
-  `thought`/`state:idle` event, never a 500 that hangs the stream.
-- `GET /stream`: a dropped client just unregisters its queue; the server keeps running.
+  `thought` + `state:idle` event, never a 500 that hangs the stream.
+- `GET /stream`: a dropped client just unregisters its queue (bounded queue; full → drop oldest);
+  the server keeps running.
 - Brain build failure at startup is logged; `/send` returns `503` until a Brain exists, so the
   server still serves the page and stream.
 
@@ -250,42 +176,36 @@ Background (no user input): spontaneity/consolidation loops run in daemon thread
 
 **Unit (no model, no browser, no PySide6):**
 - Sink: `set_event_sink(fn)` routes `_ui("thought","x")` to `fn`; unset → silent no-op; a raising
-  sink is swallowed.
-- Headless import: `import Alpha` succeeds with PySide6 absent (assert no `PySide6` in the
-  module's imports; the dangling classes are gone).
-- `LocalLLM` streaming (offline, fake llama): build via `LocalLLM.__new__`, set `self._llm` to a
-  fake whose `create_chat_completion(stream=True)` yields delta chunks; assert `on_token` is
-  called per piece and the returned text is the concatenation; non-streaming path (no `on_token`)
-  still returns the whole string.
-- `LazyLLM.ask` forwards `on_token` (fake `get_local_llm`).
-- `workspace._respond` streaming: a fake LLM whose `ask` calls `on_token` for each of several
-  pieces and returns the whole — assert `narrate("reply_delta", …)` fired per piece and the
-  returned reply is unchanged; a fake LLM lacking `on_token` still works (TypeError fallback).
-- Flask (test client, fake Brain via `create_brain` monkeypatch): `POST /send` with a message
-  returns 202 and invokes `think_and_reply`; empty body → 400; `GET /stream` yields an SSE frame
-  for each event the fake Brain emits through the sink (assert `event:`/`data:` framing and JSON);
-  a second subscriber also receives events (pub/sub fan-out).
+  sink is swallowed (no exception escapes `_ui`).
+- Headless import: `import Alpha` succeeds with PySide6 absent — assert the module has no PySide6
+  import and none of the deleted classes (`UISignals`, `_ReplyWorker`, `_ReplySignals`,
+  `_LoaderShim`) exist; constructing `Brain` takes no `window` argument.
+- Flask (test client, fake Brain via `create_brain` monkeypatch):
+  - `POST /send {"message":"hi"}` → 202 and the fake Brain's `think_and_reply` was called with
+    "hi"; empty body → 400; no Brain → 503.
+  - `GET /stream`: after a fake Brain emits events through the registered sink, the response
+    yields one correctly-framed SSE block per event (`event: <name>` + `data: <json>`); values are
+    JSON-decodable and round-trip.
+  - Pub/sub fan-out: two concurrent `/stream` subscribers both receive an emitted event; a
+    disconnected subscriber is removed and does not break `_publish`.
 
-**Integration (opt-in, heavy):** with the real model present, `POST /send` then read `/stream`
-and assert at least one `reply_delta` arrives before `reply_done`, and the concatenated deltas
-equal the `reply_done` text.
+**Integration (opt-in, heavy):** with the real model present, start the app, `POST /send`, and
+read `/stream`; assert a `said` event carrying a non-empty reply arrives.
 
 ## 9. Definition of done
 
 1. `import Alpha` and `Brain()` work headless (no PySide6, no window); the dangling GUI helpers
    and `window` coupling are gone; `_ui` routes to an injectable sink.
-2. `LocalLLM.chat/ask` stream via `on_token`; `_respond` emits `reply_delta` per token and still
-   returns the whole reply.
-3. `WebUI/server.py` serves `GET /stream` (SSE), `POST /send`, and a bare `GET /` dev page; a
-   Brain is built headless and its background loops stream to the browser.
-4. `test.py` is deleted; new unit tests (sink, headless import, streaming, Flask endpoints) pass
+2. `WebUI/server.py` serves `GET /stream` (SSE), `POST /send`, and a bare `GET /` dev page; a
+   Brain is built headless via `create_brain()` and its background loops stream to the browser;
+   the reply arrives as a `said` event.
+3. `test.py` is deleted; new unit tests (sink, headless import, Flask endpoints, pub/sub) pass
    with no model/browser; the opt-in integration test passes with the model; the Cognition /
    Memory / Identity suites stay green.
 
 ## 10. Closing note
 
 This phase turns Alpha from a program with a face bolted on into a mind that speaks over a wire:
-one sink for everything it thinks and feels, a model that streams its words as they form, and a
-small server that lets a browser watch. The Swiss instrument that renders all this — the way you
-actually see the mind — is 6.5-UI-b, and it plugs into this stream without the mind ever knowing
-a UI exists.
+one sink for everything it thinks and feels, and a small server that lets a browser watch. Real
+word-by-word streaming and the Swiss instrument that renders the mind are 6.5-UI-b — and both
+plug into this stream and this sink without the mind ever knowing a UI exists.
