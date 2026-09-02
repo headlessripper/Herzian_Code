@@ -36,7 +36,10 @@ def test_touch_and_meta(tmp_path):
     obs = {o.id: o for o in st.observations_with_meta()}[oid]
     assert obs.recall_count == 2
     assert obs.last_accessed == 600.0
-    assert 1.9 < obs.strength <= 3.0  # 1.0 + 0.5 + 0.5, capped
+    # Diminishing returns: 1.0 -> 1.0 + 0.5*(3-1.0)/3 -> 4/3 + 0.5*(3-4/3)/3 = 29/18 ~= 1.611,
+    # strictly below the 3.0 cap (never saturates).
+    assert 1.5 < obs.strength < 1.7
+    assert obs.strength < 3.0
     st.close()
 
 

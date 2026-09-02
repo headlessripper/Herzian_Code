@@ -367,12 +367,14 @@ class Storage:
     _STRENGTH_CAP = 3.0
 
     def touch_observations(self, ids: list[int], now: float, boost: float = 0.5) -> None:
-        """Retrieval boost: strengthen recalled observations and record the access."""
+        """Retrieval boost with diminishing returns: strengthen recalled observations toward the
+        cap by a step that shrinks as strength rises, so no memory saturates into a permanent hub."""
+        cap = self._STRENGTH_CAP
         for oid in ids or []:
             self.conn.execute(
                 "UPDATE observations SET last_accessed=?, recall_count=recall_count+1, "
-                "strength=MIN(?, strength + ?) WHERE id=?",
-                (now, self._STRENGTH_CAP, boost, oid),
+                "strength = strength + ? * (? - strength) / ? WHERE id=?",
+                (now, boost, cap, cap, oid),
             )
         self.conn.commit()
 
