@@ -32,8 +32,13 @@ _POS = {"thanks", "thank", "good", "great", "love", "like", "happy", "nice",
 _NEG = {"no", "bad", "hate", "angry", "sad", "stop", "wrong", "terrible",
         "awful", "annoying", "worse", "worst"}
 
-# Feelings intense enough to be worth a "think before you speak" moment.
-_HIGH_AROUSAL = {"angry", "excited", "anxious", "afraid", "furious", "elated"}
+# Feelings intense enough to be worth a "think before you speak" moment. These are
+# exactly the activating (high-arousal) regions the affect grid emits — the "high"
+# band of each valence: excited (pos), alert (neu), distressed (neg). Anything else
+# it names (pleased, content, neutral, calm, disappointed, gloomy) is calm enough to
+# answer without a consequence check. (Salience keeps its own copy, on a separate
+# phase's change; not shared here to avoid colliding with that in-flight edit.)
+_HIGH_AROUSAL = {"excited", "alert", "distressed"}
 
 
 def _keywords(text: str, k: int = 6) -> list[str]:
