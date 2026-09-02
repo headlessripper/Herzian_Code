@@ -18,7 +18,8 @@ def test_phase2_faculties_compose(tmp_path):
                          self_model=SelfModel(), user_model=um)
     reply = ws.process("my name is Nate")
     assert reply == "nice to meet you, Nate"
-    assert "Nate" in um.summary()
+    # the disclosure is learned (held internally); a name needs confirming before it's surfaced
+    assert any(r["kind"] == "name" and r["text"] == "Nate" for r in um._facts)
 
     # autobiography composes with real episodes + a fake llm
     ab = Autobiography(path=str(tmp_path / "auto.json"))

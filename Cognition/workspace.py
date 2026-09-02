@@ -219,7 +219,9 @@ class GlobalWorkspace:
         if self.user_model is not None:
             you = self.user_model.summary()
             if you:
-                parts.append("About the person you're talking with: " + you)
+                # summary() carries its own soft, don't-recite framing; passed through
+                # as-is so the model treats it as a loose impression, not a dossier.
+                parts.append(you)
         if recalled:
             parts.append("Things you recall (for context — don't quote or repeat them):\n"
                          + "\n".join(f"- {r}" for r in recalled[:5]))
