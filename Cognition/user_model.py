@@ -1,11 +1,17 @@
-"""UserModel Alpha's theory of mind: a persistent model of the person it talks to.
+"""UserModel Alpha's theory of mind: a fallible, fading sense of the person it talks to.
 
-Phase 2 keeps it a simple, durable record of the user's self-disclosures (name,
-preferences, where they live, ...), captured heuristically from the same kind of
-cues the salience gate watches for. It is read into every reply so Alpha relates to
-a specific person, and updated each turn. Its own concern (facts ABOUT the user) is
-distinct from the salience gate (is-this-worth-remembering-at-all), so it keeps its
-own cue list.
+Phase 2 kept a durable record of the user's self-disclosures (name, preferences, where
+they live, ...), captured heuristically from the same kind of cues the salience gate
+watches for. It is read into every reply so Alpha relates to a specific person, and
+updated each turn. Its own concern (facts ABOUT the user) is distinct from the salience
+gate (is-this-worth-remembering-at-all), so it keeps its own cue list.
+
+Hardening (2026-09-02): a *persistent* model that never forgot and asserted every fact as
+truth let a stranger's one-off test disclosure ("Hi my name is Samuel...") brand every
+later user, which a weak model then recited verbatim. So facts are now structured records
+that carry recency and a mention count; a new name supersedes an old one; stale facts age
+out; a name seen once is held tentatively; and summary() frames the whole thing as a loose
+impression the mind must not recite — not an authoritative dossier. Everything is fail-soft.
 """
 
 from __future__ import annotations
@@ -13,45 +19,185 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import time
 
 log = logging.getLogger("alpha.cognition")
 
-# Self-disclosure cues (matched anywhere in the utterance): the utterance states a durable fact about the user.
-_DISCLOSURE_CUES = (
-    "my name is", "i am called", "i'm called",
+# How long an un-refreshed fact stays in mind before it ages out. Generous: a real,
+# ongoing relationship keeps refreshing what matters, while ancient one-off test data
+# eventually falls away instead of persisting forever.
+_DEFAULT_TTL_SECONDS = 30 * 24 * 3600  # 30 days
+
+# A name is the highest-stakes fact (it's the thing a weak model recites as "you are X"),
+# so a single self-disclosure is not enough to assert it. A just-heard name is held
+# quietly until it's been confirmed this many times, then it may surface. This is what
+# stops a stranger's one-off test ("Hi my name is Samuel...") from branding every user.
+_NAME_CONFIRM_THRESHOLD = 2
+
+# Name self-disclosure cues. Kept separate because a name is singular (the newest
+# supersedes the old) and higher-stakes (it's the thing that gets recited).
+_NAME_CUES = ("my name is", "i am called", "i'm called", "call me")
+
+# Other durable self-disclosures. Matched anywhere in the utterance.
+_FACT_CUES = (
     "i like", "i love", "i prefer", "i hate", "i enjoy",
     "i live", "i work", "my favorite", "my favourite",
     "remember that i",
 )
 
 
+def _extract(text: str):
+    """Return (kind, value) for a self-disclosure, or None. kind is 'name' or 'fact'.
+
+    For names, pull out just the name (the run of name-like tokens after the cue), not
+    the whole rambling line. For facts, keep the salient clause, trimmed and length-capped.
+    """
+    low = text.lower()
+
+    for cue in _NAME_CUES:
+        i = low.find(cue)
+        if i == -1:
+            continue
+        after = text[i + len(cue):].strip(" '\"")
+        tokens: list[str] = []
+        for tok in after.split():
+            clean = tok.strip(",.!?;:'\"")
+            if not clean:
+                break
+            # Stop at the first lowercase word once we already have a name token,
+            # so "Samuel, nice to meet you" -> "Samuel" and "Mary Anne" stays whole.
+            if tokens and not clean[:1].isupper():
+                break
+            tokens.append(clean)
+            if len(tokens) >= 3:
+                break
+        name = " ".join(tokens).strip()
+        if name:
+            return ("name", name)
+
+    if any(cue in low for cue in _FACT_CUES):
+        clause = re.split(r"[.!?]", text, maxsplit=1)[0].strip().rstrip(",;: ")
+        words = clause.split()
+        if len(words) > 14:
+            clause = " ".join(words[:14])
+        if clause:
+            return ("fact", clause)
+
+    return None
+
+
 class UserModel:
-    def __init__(self, path: str | None = None, max_facts: int = 50):
+    def __init__(self, path: str | None = None, max_facts: int = 50,
+                 ttl_seconds: float = _DEFAULT_TTL_SECONDS):
         self.path = path
         self.max_facts = max_facts
-        self._facts: list[str] = []
+        self.ttl_seconds = ttl_seconds
+        # Each fact is a record: {"text": str, "kind": "name"|"fact", "ts": float, "count": int}.
+        self._facts: list[dict] = []
 
-    def note(self, user_text: str) -> None:
+    # ---- record helpers (all fail-soft over malformed entries) ----------------
+    @staticmethod
+    def _rec_text(rec) -> str:
+        if isinstance(rec, dict):
+            t = rec.get("text")
+            return t if isinstance(t, str) else ""
+        if isinstance(rec, str):
+            return rec
+        return ""
+
+    @staticmethod
+    def _rec_kind(rec) -> str:
+        if isinstance(rec, dict) and rec.get("kind") in ("name", "fact"):
+            return rec["kind"]
+        # Old flat strings / unknown: infer from content.
+        text = UserModel._rec_text(rec).lower()
+        return "name" if any(c in text for c in _NAME_CUES) else "fact"
+
+    def note(self, user_text: str, now: float | None = None) -> None:
         text = (user_text or "").strip()
-        low = text.lower()
         if not text:
             return
-        if not any(cue in low for cue in _DISCLOSURE_CUES):
+        parsed = _extract(text)
+        if parsed is None:
             return
-        fact = text.rstrip(".!?")
-        if fact in self._facts:
-            return
-        self._facts.append(fact)
+        kind, value = parsed
+        ts = time.time() if now is None else now
+
+        if kind == "name":
+            # A name is singular: supersede any previous name. Bump count only if it's
+            # the same name being confirmed again.
+            existing = next((r for r in self._facts if isinstance(r, dict)
+                             and r.get("kind") == "name"), None)
+            if existing is not None and (existing.get("text") or "").lower() == value.lower():
+                existing["ts"] = ts
+                existing["count"] = int(existing.get("count", 1)) + 1
+            else:
+                self._facts = [r for r in self._facts
+                               if not (isinstance(r, dict) and r.get("kind") == "name")]
+                self._facts.append({"text": value, "kind": "name", "ts": ts, "count": 1})
+        else:
+            existing = next((r for r in self._facts if isinstance(r, dict)
+                             and r.get("kind") == "fact"
+                             and (r.get("text") or "").lower() == value.lower()), None)
+            if existing is not None:
+                existing["ts"] = ts
+                existing["count"] = int(existing.get("count", 1)) + 1
+            else:
+                self._facts.append({"text": value, "kind": "fact", "ts": ts, "count": 1})
+
         if len(self._facts) > self.max_facts:
             self._facts = self._facts[-self.max_facts:]
         self.save()
 
-    def summary(self) -> str:
-        if not self._facts:
+    def _live_facts(self, now: float) -> list[dict]:
+        """Structured records that haven't aged out, newest-relevant last. Fail-soft."""
+        live: list[dict] = []
+        for rec in self._facts:
+            try:
+                text = self._rec_text(rec).strip()
+                if not text:
+                    continue
+                ts = rec.get("ts", 0.0) if isinstance(rec, dict) else 0.0
+                try:
+                    ts = float(ts)
+                except (TypeError, ValueError):
+                    ts = 0.0
+                if self.ttl_seconds and now - ts > self.ttl_seconds:
+                    continue  # stale — aged out
+                live.append({
+                    "text": text,
+                    "kind": self._rec_kind(rec),
+                    "count": int(rec.get("count", 1)) if isinstance(rec, dict) else 1,
+                })
+            except Exception:
+                continue  # never let one bad record break the summary
+        return live
+
+    def summary(self, now: float | None = None) -> str:
+        now = time.time() if now is None else now
+        live = self._live_facts(now)
+        if not live:
             return ""
-        lines = "\n".join(f"- {f}" for f in self._facts[-12:])
-        return f"What you know about the user:\n{lines}"
+
+        lines: list[str] = []
+        for rec in live[-12:]:
+            if rec["kind"] == "name":
+                # A name is only surfaced once confirmed; a single, unconfirmed mention
+                # is held quietly and never injected, so it can't be recited as identity.
+                if rec["count"] >= _NAME_CONFIRM_THRESHOLD:
+                    lines.append(f"- their name is {rec['text']}")
+            else:
+                lines.append(f"- {rec['text']}")
+        if not lines:
+            return ""
+
+        header = (
+            "You have a loose, fallible sense of the person you're talking with. "
+            "Draw on it only if it's directly relevant to what they just said; "
+            "never recite, list, or announce it back to them:"
+        )
+        return header + "\n" + "\n".join(lines)
 
     def save(self) -> None:
         if not self.path:
@@ -65,12 +211,39 @@ class UserModel:
             log.error("user model save failed: %s", e)
 
     @classmethod
-    def load(cls, path: str, max_facts: int = 50) -> "UserModel":
-        um = cls(path=path, max_facts=max_facts)
+    def load(cls, path: str, max_facts: int = 50,
+             ttl_seconds: float = _DEFAULT_TTL_SECONDS) -> "UserModel":
+        um = cls(path=path, max_facts=max_facts, ttl_seconds=ttl_seconds)
         try:
             with open(path, encoding="utf-8") as f:
                 data = json.load(f)
-            um._facts = [str(x) for x in data.get("facts", []) if str(x).strip()]
+            raw = data.get("facts", [])
+            migrated_ts = data.get("updated", 0.0)
+            try:
+                migrated_ts = float(migrated_ts)
+            except (TypeError, ValueError):
+                migrated_ts = 0.0
+            facts: list[dict] = []
+            for item in raw:
+                if isinstance(item, dict) and isinstance(item.get("text"), str) and item["text"].strip():
+                    facts.append({
+                        "text": item["text"].strip(),
+                        "kind": item.get("kind") if item.get("kind") in ("name", "fact")
+                        else um._rec_kind(item),
+                        "ts": float(item.get("ts", migrated_ts) or migrated_ts),
+                        "count": int(item.get("count", 1)),
+                    })
+                elif isinstance(item, str) and item.strip():
+                    # Old flat-string format: re-extract cleanly so a rambling stored
+                    # line ("Hi my name is Samuel, nice to meet...") becomes just the name.
+                    parsed = _extract(item.strip())
+                    if parsed is None:
+                        facts.append({"text": item.strip(), "kind": um._rec_kind(item),
+                                      "ts": migrated_ts, "count": 1})
+                    else:
+                        kind, value = parsed
+                        facts.append({"text": value, "kind": kind, "ts": migrated_ts, "count": 1})
+            um._facts = facts
         except (FileNotFoundError, json.JSONDecodeError):
             pass
         except Exception as e:
