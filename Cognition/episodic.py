@@ -24,9 +24,13 @@ class EpisodicMemory:
 
     def encode(self, user_text: str, reply: str, feeling: str | None = None,
                mentions: list[str] | None = None,
-               valence: float | None = None, arousal: float | None = None) -> int:
-        felt = f" | felt: {feeling}" if feeling else ""
-        text = f"[user] {user_text} | [alpha] {reply}{felt}"
+               valence: float | None = None, arousal: float | None = None,
+               gist: str | None = None) -> int:
+        if gist:
+            text = gist                                   # store the gist (embedded + recalled)
+        else:
+            felt = f" | felt: {feeling}" if feeling else ""
+            text = f"[user] {user_text} | [alpha] {reply}{felt}"   # legacy fallback
         if self.reconsolidator is not None:
             try:
                 _mode, oid = self.reconsolidator.encode(

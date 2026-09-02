@@ -175,7 +175,7 @@ class GlobalWorkspace:
             if you:
                 parts.append("About the person you're talking with: " + you)
         if recalled:
-            parts.append("Relevant things you remember:\n"
+            parts.append("Things you recall (for context — don't quote or repeat them):\n"
                          + "\n".join(f"- {r}" for r in recalled[:5]))
         if history:
             parts.append(history)
@@ -235,6 +235,22 @@ class GlobalWorkspace:
         except Exception:
             return None
 
+    def _gist(self, user_text, reply, feeling):
+        """One short third-person gist of the exchange — what it was ABOUT, not its words.
+        Fails soft to a stripped, non-dialogue summary (never the [user]/[alpha] markers)."""
+        prompt = ("Summarize this exchange in ONE short third-person sentence — what it was about, "
+                  "not a quote. No dialogue markers.\n"
+                  f"Person: {user_text}\nAlpha: {reply}")
+        try:
+            g = self.llm.ask(prompt, system=None, max_tokens=40, temperature=0.3)
+            g = (g or "").strip()
+            if g:
+                return g.splitlines()[0].strip()
+        except Exception as e:
+            log.error("gist failed: %s", e)
+        felt = f" (felt {feeling})" if feeling else ""
+        return f"{user_text} — {reply}{felt}"
+
     # ---- reflect / encode -------------------------------------------------
     def _reflect(self, user_text: str, reply: str, recalled: list[str],
                  cues: list[str]) -> None:
@@ -248,7 +264,9 @@ class GlobalWorkspace:
             try:
                 val = getattr(self.affect, "valence", None) if self.affect is not None else None
                 aro = getattr(self.affect, "arousal", None) if self.affect is not None else None
-                self.episodic.encode(user_text, reply, feeling, mentions=cues, valence=val, arousal=aro)
+                self.episodic.encode(user_text, reply, feeling, mentions=cues,
+                                     valence=val, arousal=aro,
+                                     gist=self._gist(user_text, reply, feeling))
                 self.memory.checkpoint()
                 self._say_thought(f"remembering this ({sal.reason})")
             except Exception as e:
