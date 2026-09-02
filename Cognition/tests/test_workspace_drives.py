@@ -1,3 +1,5 @@
+import pytest
+
 from GraphMemory import GraphMemory
 from Cognition.workspace import GlobalWorkspace
 from Cognition.drives import DriveSystem
@@ -36,8 +38,10 @@ def test_high_arousal_triggers_consequence_check(tmp_path):
     notes = []
 
     class FakeAffect:
-        def emotion(self): return "angry"          # high arousal
-        def update(self, **k): return "angry"
+        # "distressed" is the negative high-arousal region the affect grid actually
+        # emits; it must open the "think before you speak" moment.
+        def emotion(self): return "distressed"
+        def update(self, **k): return "distressed"
 
     class FakeSim:
         def __init__(self): self.called = False
@@ -68,6 +72,41 @@ def test_calm_turn_skips_consequence_check(tmp_path):
     ws = GlobalWorkspace(llm=FakeLLM("ok"), memory=mem, affect=FakeAffect(), simulator=sim)
     ws.process("nice weather today")
     assert sim.called is False                          # no cost on ordinary turns
+
+
+def _consequence_check_fires(tmp_path, feeling):
+    """Run one turn with affect pinned to `feeling`; report whether the simulator's
+    consequence_check ran. Uses a per-feeling store so parametrized cases don't clash."""
+    mem = GraphMemory(str(tmp_path / f"m-{feeling}.sqlite"))
+
+    class FixedAffect:
+        def emotion(self): return feeling
+        def update(self, **k): return feeling
+
+    class SpySim:
+        def __init__(self): self.called = False
+        def consequence_check(self, user_text, draft_reply, llm):
+            self.called = True
+            return "imagined how that lands"
+
+    sim = SpySim()
+    ws = GlobalWorkspace(llm=FakeLLM("a reply"), memory=mem, affect=FixedAffect(),
+                         simulator=sim)
+    ws.process("you are wrong about that")
+    return sim.called
+
+
+# The affect grid's activating (high-arousal) regions vs. its calm/neutral ones.
+# Only the activating feelings should open the "think before you speak" moment.
+@pytest.mark.parametrize("feeling,expected", [
+    ("excited", True),
+    ("alert", True),
+    ("distressed", True),
+    ("calm", False),
+    ("neutral", False),
+])
+def test_consequence_check_gate_tracks_activating_affect(tmp_path, feeling, expected):
+    assert _consequence_check_fires(tmp_path, feeling) is expected
 
 
 def test_novel_turn_appends_same_turn_curiosity_followup(tmp_path):
