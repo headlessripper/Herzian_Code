@@ -18,7 +18,11 @@ def test_low_confidence_adds_hedging_hint_to_system_prompt(tmp_path):
     llm = FakeLLM()
     ws = GlobalWorkspace(llm=llm, memory=mem, self_model=SelfModel())
     ws.process("some brand new topic never seen")
-    system = llm.calls[-1][1] or ""
+    # _reflect's gist call (system=None) may run after the reply call, so locate
+    # the reply call by its non-None system rather than assuming it's calls[-1].
+    reply_calls = [c for c in llm.calls if c[1]]
+    assert reply_calls, "no LLM call carried a system prompt"
+    system = reply_calls[-1][1] or ""
     assert "unsure" in system.lower() or "guessing" in system.lower()
 
 
