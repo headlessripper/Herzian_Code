@@ -54,6 +54,12 @@ def _cholesky(a: list[list[float]]) -> list[list[float]]:
 
 _L = _cholesky(_CORR)
 
+# Clamp the latent correlated value to +/-1.5 sigma before the CDF, so no trait
+# lands in caricature territory (percentiles stay within ~[6.7, 93.3]) while
+# individuality is preserved. Clamping is monotone per-axis, so the correlation
+# structure is kept; only the extreme tails are removed.
+_Z_CLAMP = 1.5
+
 
 def _phi(z: float) -> float:
     """Standard-normal CDF, so a z-score becomes a 0–100 population percentile."""
@@ -88,6 +94,8 @@ class BigFive:
         z = [rng.gauss(0.0, 1.0) for _ in TRAITS]
         # Correlate: x = L·z gives the target covariance structure.
         x = [sum(_L[i][k] * z[k] for k in range(len(TRAITS))) for i in range(len(TRAITS))]
+        # Bound the tails so no one is a caricature (98.9 neuroticism, etc.).
+        x = [max(-_Z_CLAMP, min(_Z_CLAMP, xi)) for xi in x]
         scores = {t: round(_phi(x[i]), 1) for i, t in enumerate(TRAITS)}
         return cls(**scores)
 
