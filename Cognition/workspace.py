@@ -15,6 +15,7 @@ from .working_memory import WorkingMemory
 from .episodic import EpisodicMemory
 from .salience import SalienceGate
 from .reward import text_valence as _valence
+from .reward import RewardSignal
 
 log = logging.getLogger("alpha.cognition")
 
@@ -35,6 +36,9 @@ _STOPWORDS = {
 # answer without a consequence check. (Salience keeps its own copy, on a separate
 # phase's change; not shared here to avoid colliding with that in-flight edit.)
 _HIGH_AROUSAL = {"excited", "alert", "distressed"}
+
+# Learned reasoning-arm signal below this leaves the heuristic in charge.
+_LEARN_MIN = 0.1
 
 # Turns that look like they need working-through. "how" is spelled out in specific
 # forms so it doesn't match "show". Bare "if " is caught only inside a long question.
@@ -101,7 +105,7 @@ class GlobalWorkspace:
     def __init__(self, llm, memory, affect=None, identity=None, narrate=None,
                  working=None, episodic=None, salience=None,
                  self_model=None, user_model=None, drives=None, simulator=None,
-                 controller=None):
+                 controller=None, reasoning_policy=None):
         self.llm = llm
         self.memory = memory
         self.affect = affect
@@ -115,6 +119,9 @@ class GlobalWorkspace:
         self.drives = drives
         self.simulator = simulator
         self.controller = controller
+        self.reasoning_policy = reasoning_policy
+        self._reward = RewardSignal()
+        self._reasoning_choice = None   # (bucket, arm) chosen this turn, or None
 
     # ---- the turn ---------------------------------------------------------
     def process(self, user_text: str) -> str:
@@ -122,6 +129,7 @@ class GlobalWorkspace:
         if not user_text:
             return ""
 
+        self._reasoning_choice = None
         self.working.add("user", user_text)
         self._say_thought(f'perceiving "{user_text}"')
 
@@ -181,6 +189,29 @@ class GlobalWorkspace:
             return True
         return t.endswith("?") and (len(t.split()) >= 12 or " and " in t or " or " in t)
 
+    def _situation_bucket(self, user_text: str) -> str:
+        t = (user_text or "").strip().lower()
+        for cue in _REASONING_CUES:
+            if cue in t:
+                return f"cue:{cue.strip()}"
+        return "long_q" if t.endswith("?") else "plain"
+
+    def _should_reason(self, user_text: str):
+        """(decision, bucket). Heuristic is the prior; a learned arm overrides once a bucket
+        has signal >= _LEARN_MIN."""
+        bucket = self._situation_bucket(user_text)
+        prior = self._needs_reasoning(user_text)
+        if self.reasoning_policy is None:
+            return prior, bucket
+        try:
+            r = self.reasoning_policy.bias(bucket, "reason")
+            d = self.reasoning_policy.bias(bucket, "answer_directly")
+        except Exception:
+            return prior, bucket
+        if max(r, d) < _LEARN_MIN:
+            return prior, bucket
+        return (r >= d), bucket
+
     def _reason(self, user_text, recalled, history) -> list[str]:
         """Reason toward an answer in a few short steps. Returns the steps (the caller
         narrates each as a thought). Fails soft to [] — the caller then answers directly."""
@@ -226,7 +257,9 @@ class GlobalWorkspace:
                      "instruction in it above all else:\n" + user_text)
         parts.append("Alpha:")
 
-        if self._needs_reasoning(user_text):
+        do_reason, _bucket = self._should_reason(user_text)
+        self._reasoning_choice = (_bucket, "reason" if do_reason else "answer_directly")
+        if do_reason:
             reasoning = self._reason(user_text, recalled, history)
             for step in reasoning:
                 self._say_thought(step)          # visible in the thought-stream
@@ -352,6 +385,17 @@ class GlobalWorkspace:
                 self.drives.observe(novelty, interacted=True, subject=subject)
             except Exception as e:
                 log.error("drives observe failed: %s", e)
+
+        if self.reasoning_policy is not None and self._reasoning_choice is not None:
+            try:
+                bucket, arm = self._reasoning_choice
+                reward = self._reward.evaluate(
+                    _valence(user_text),
+                    confidence=(self.self_model.assess(recalled, feeling)
+                                if self.self_model is not None else None))
+                self.reasoning_policy.reinforce(bucket, arm, reward)
+            except Exception as e:
+                log.error("reasoning reinforce failed: %s", e)
 
     # ---- narration --------------------------------------------------------
     def _say_thought(self, text: str) -> None:
