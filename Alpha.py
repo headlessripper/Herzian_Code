@@ -1,7 +1,8 @@
-"""Alpha — a local, brain-inspired Windows assistant.
+"""Alpha — a local, brain-inspired synthetic mind (headless core).
 
 The intelligence lives in the standalone packages (GraphMemory, CognitiveLoop,
-WorldModel, LLMRunner) and is wired into the Brain class via mind.py.
+WorldModel, LLMRunner) and is wired into the Brain class via mind.py. The
+interface is a separate web app (WebUI/); this module never depends on it.
 """
 import logging
 import re
@@ -863,7 +864,7 @@ class Brain:
         """Shutdown assistant (exit program)."""
         try:
             if self.speak_aloud:
-                external_speak("Shutting down assistant.")  # Announce shutdown
+                external_speak("Shutting down.")  # Announce shutdown
             self.log_file.close()  # Close log file if it's open
 
             # Terminate the program gracefully
