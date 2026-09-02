@@ -78,6 +78,11 @@ def get_brain():
 # ---- routes --------------------------------------------------------------
 @app.route("/")
 def index():
+    return render_template("index.html")
+
+
+@app.route("/dev")
+def dev():
     return render_template("dev.html")
 
 
