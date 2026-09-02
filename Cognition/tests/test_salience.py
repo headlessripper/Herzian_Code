@@ -8,8 +8,23 @@ def test_explicit_memory_cue_encodes():
 
 def test_high_arousal_encodes():
     g = SalienceGate()
-    s = g.assess("the meeting got moved again", recalled=["meeting"], feeling="angry")
+    # "distressed" is an activating emotion the affect system actually emits
+    s = g.assess("the meeting got moved again", recalled=["meeting"], feeling="distressed")
     assert s.worth_encoding
+
+
+def test_affect_activating_words_encode():
+    g = SalienceGate()
+    for word in ("excited", "alert", "distressed"):
+        s = g.assess("the launch window slipped once more", recalled=["launch"], feeling=word)
+        assert s.worth_encoding, word
+
+
+def test_non_affect_words_do_not_trigger_high_arousal():
+    g = SalienceGate()
+    # words the affect system never emits must not gate encoding on their own
+    s = g.assess("the meeting got moved again", recalled=["meeting"], feeling="angry")
+    assert not s.worth_encoding
 
 
 def test_novel_input_encodes():
