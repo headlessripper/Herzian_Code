@@ -455,8 +455,12 @@ class Brain:
         mind.register("remember_this", self._wrap(
             lambda c: self.remember_this(c.split('remember', 1)[-1].strip())),
             patterns=[r"^\s*remember\s+(?:that\s+)?.+$"])
-        mind.register("recall", self._wrap(self.recall_memories),
-            patterns=[r"^\s*(?:what\s+do\s+you\s+(?:know|remember)\s+about|recall)\s+.+$"])
+        # No "recall" action: recall is a conversational reflex, not a chosen
+        # action. "What do you remember about X" is a question — the intent gate
+        # keeps it in the conversation path, where the workspace's relevance-gated,
+        # gist-based recall composes one grounded reply. Registering it as an
+        # action here would also let the planner/LLM select a raw-dump handler that
+        # bypasses that gate, so it is deliberately absent.
         mind.register("clear_memory", self._wrap(self.clear_memories))
         mind.register("suspend", self._wrap(self.suspend_assistant),
             patterns=[r"^\s*(?:suspend|go\s+to\s+sleep|stand\s+by)\s*$"])
@@ -836,28 +840,6 @@ class Brain:
         self.suspended = False
         external_speak("Assistant unsuspended.")
         logging.info("Assistant is unsuspended.")
-
-    def recall_memories(self, query=None):
-        """Associatively recall from GraphMemory. If a cue is given, spreading
-        activation surfaces the most relevant memories; otherwise fall back to
-        listing the legacy short-term store."""
-        if self.mind is not None and query:
-            try:
-                result = self.mind.recall(query)
-                if result.observations:
-                    self.say("Here's what that brings to mind:")
-                    for obs in result.observations[:5]:
-                        self.say(obs)
-                    return
-            except Exception as e:
-                logging.error(f"GraphMemory recall error: {e}")
-
-        if self.memories:
-            self.say("Here are the memories I have:")
-            for index, memory in enumerate(self.memories, start=1):
-                self.say(f"Memory {index}: {memory}")
-        else:
-            self.say("I don't seem to have any memories about that right now.")
 
     def exit(self):
         import sys

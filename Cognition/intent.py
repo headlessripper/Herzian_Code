@@ -44,7 +44,12 @@ _PATTERNS: list[tuple[str, re.Pattern]] = [
     ("set_reminder", re.compile(r"^\s*(?:remind\s+me\s+to|set\s+a\s+reminder\s+to)\s+(?P<args>.+)$", re.I)),
     ("set_reminder", re.compile(r"^\s*set\s+an?\s+alarm\s+(?P<args>.+)$", re.I)),
     ("remember_this", re.compile(r"^\s*remember\s+(?:that\s+)?(?P<args>.+)$", re.I)),
-    ("recall", re.compile(r"^\s*(?:what\s+do\s+you\s+(?:know|remember)\s+about|recall)\s+(?P<args>.+)$", re.I)),
+    # NOTE: no "recall" action. Recall is a conversational reflex, not a chosen
+    # action ("Conversation is what the mind does; recall ... [is a] reflex around
+    # it, not [a] chosen action" — workspace.py). "What do you remember about X"
+    # is a question: it stays conversation so the MemoryController's relevance gate
+    # and gist framing compose one grounded reply, instead of the old action-path
+    # handler that dumped raw episode transcripts (one utterance per memory).
     ("suspend", re.compile(r"^\s*(?:suspend|go\s+to\s+sleep|stand\s+by)\s*$", re.I)),
 ]
 
