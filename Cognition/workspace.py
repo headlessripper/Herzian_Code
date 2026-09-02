@@ -14,6 +14,7 @@ import re
 from .working_memory import WorkingMemory
 from .episodic import EpisodicMemory
 from .salience import SalienceGate
+from .reward import text_valence as _valence
 
 log = logging.getLogger("alpha.cognition")
 
@@ -27,11 +28,6 @@ _STOPWORDS = {
     "where", "which", "would", "could", "there", "their", "them", "then",
     "just", "like", "want", "need", "know", "tell", "make", "very", "really",
 }
-_POS = {"thanks", "thank", "good", "great", "love", "like", "happy", "nice",
-        "awesome", "cool", "yes", "please", "wonderful", "glad"}
-_NEG = {"no", "bad", "hate", "angry", "sad", "stop", "wrong", "terrible",
-        "awful", "annoying", "worse", "worst"}
-
 # Feelings intense enough to be worth a "think before you speak" moment. These are
 # exactly the activating (high-arousal) regions the affect grid emits — the "high"
 # band of each valence: excited (pos), alert (neu), distressed (neg). Anything else
@@ -56,12 +52,6 @@ def _keywords(text: str, k: int = 6) -> list[str]:
         if w not in _STOPWORDS and w not in seen:
             seen.append(w)
     return seen[:k]
-
-
-def _valence(text: str) -> float:
-    words = set(re.findall(r"[a-z']+", (text or "").lower()))
-    score = 0.3 * len(words & _POS) - 0.3 * len(words & _NEG)
-    return max(-1.0, min(1.0, score))
 
 
 _CONVERSATION_RULES = (
