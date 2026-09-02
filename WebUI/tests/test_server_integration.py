@@ -20,14 +20,16 @@ def test_send_produces_a_said_event_with_a_real_reply():
     client = server.app.test_client()
     assert client.post("/send", json={"message": "hello, who are you?"}).status_code == 202
 
-    said = None
+    deltas, done = [], None
     deadline = time.time() + 120
-    while time.time() < deadline:
+    while time.time() < deadline and done is None:
         try:
             name, value = q.get(timeout=5)
         except Exception:
             continue
-        if name == "said" and value:
-            said = value
-            break
-    assert said, "expected a non-empty 'said' reply within the timeout"
+        if name == "reply_delta":
+            deltas.append(value)
+        elif name == "reply_done":
+            done = value
+    assert done, "expected a non-empty reply_done within the timeout"
+    assert deltas, "expected at least one reply_delta before reply_done"

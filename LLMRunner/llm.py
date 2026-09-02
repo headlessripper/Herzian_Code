@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import json
 import re
-from typing import Any
+from typing import Any, Callable
 
 from .config import DEFAULTS, find_model
 
@@ -61,7 +61,7 @@ class LocalLLM:
         max_tokens: int = 256,
         temperature: float = 0.2,
         stop: list[str] | None = None,
-        on_token=None,
+        on_token: Callable[[str], None] | None = None,
     ) -> str:
         """Streaming chat completion. Calls on_token(delta) for each content chunk
         as it is produced, and returns the full assembled reply (the same string
@@ -89,7 +89,13 @@ class LocalLLM:
         messages.append({"role": "user", "content": prompt})
         return self.chat(messages, **kw)
 
-    def ask_stream(self, prompt: str, system: str | None = None, on_token=None, **kw) -> str:
+    def ask_stream(
+        self,
+        prompt: str,
+        system: str | None = None,
+        on_token: Callable[[str], None] | None = None,
+        **kw,
+    ) -> str:
         """Convenience: single-turn streaming chat from a plain prompt (mirrors ask())."""
         messages = []
         if system:

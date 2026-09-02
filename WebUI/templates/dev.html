@@ -9,7 +9,7 @@
     const log = document.getElementById("log");
     function line(t){ log.textContent += t + "\n"; }
     const es = new EventSource("/stream");
-    for (const ev of ["thought","feeling","state","heard","said"]) {
+    for (const ev of ["thought","feeling","state","heard","said","reply_delta","reply_done"]) {
       es.addEventListener(ev, e => line(ev + ": " + JSON.parse(e.data)));
     }
     document.getElementById("f").addEventListener("submit", async e => {
