@@ -1447,13 +1447,16 @@ class Brain:
         if not text:
             return ""
         # Hold the lock across buffer-set + think so a concurrent voice turn can
-        # never write into this buffer (and vice versa).
+        # never write into this buffer (and vice versa). Raise `processing` so the
+        # background spontaneity/wander loops never interleave a stray second line.
         with self.mind_lock:
             self._reply_buffer = []
+            self.processing = True
             try:
                 self.think(text)
                 return "\n".join(self._reply_buffer).strip()
             finally:
+                self.processing = False
                 self._reply_buffer = None
 
     def log_message(self, message):
