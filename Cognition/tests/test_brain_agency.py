@@ -19,16 +19,16 @@ def test_plain_talk_routes_to_converse():
 
 
 def test_gated_actions_route_deterministically():
-    """remember_this/recall/suspend must resolve via the deterministic router
-    (never fall through to the LLM/Planner, which could pick an ungated action
-    like clear_memory or exit) — closes the act-branch inhibition bypass."""
+    """remember_this/suspend must resolve via the deterministic router (never fall
+    through to the LLM/Planner, which could pick an ungated action like
+    clear_memory or exit) — closes the act-branch inhibition bypass. Recall is not
+    an action; it stays in the conversation path."""
     r = CommandRouter()
     r.add_pattern(r"^\s*remember\s+(?:that\s+)?.+$", "remember_this")
-    r.add_pattern(r"^\s*(?:what\s+do\s+you\s+(?:know|remember)\s+about|recall)\s+.+$", "recall")
     r.add_pattern(r"^\s*(?:suspend|go\s+to\s+sleep|stand\s+by)\s*$", "suspend")
     assert r.route("remember that I like pizza") == "remember_this"
-    assert r.route("what do you know about dogs") == "recall"
     assert r.route("suspend") == "suspend"
-    # plain conversation must NOT resolve to any action
+    # recall questions and plain conversation must NOT resolve to any action
+    assert r.route("what do you know about dogs") is None
     assert r.route("how are you today") is None
     assert r.route("i think cats are wonderful") is None

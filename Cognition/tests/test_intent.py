@@ -65,5 +65,18 @@ def test_compound_destructive_open_not_acted():
 def test_action_verbs_have_coverage():
     g = IntentGate()
     assert g.classify("remember that I like pizza").action == "remember_this"
-    assert g.classify("what do you know about dogs").action == "recall"
     assert g.classify("suspend").action == "suspend"
+
+
+def test_recall_questions_are_conversation():
+    """Recall is a conversational reflex, not a chosen action. 'What do you
+    remember/know about X' and 'recall X' must stay in the conversation path —
+    where the MemoryController's relevance gate and gist framing compose a single
+    grounded reply — instead of routing to the action path's raw-transcript dump."""
+    g, inh = IntentGate(), InhibitionControl()
+    for line in ["what do you remember about cars?",
+                 "what do you know about dogs",
+                 "recall the meeting we had"]:
+        it = g.classify(line)
+        assert it.is_action is False, f"{line!r} should be conversation, not an action"
+        assert route(it, inh)[0] == "converse"
