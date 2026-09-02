@@ -25,6 +25,8 @@ _subscribers: set[queue.Queue] = set()
 _sub_lock = threading.Lock()
 _MAX_Q = 1000
 _MAX_MSG = 8000
+_HEARTBEAT_S = 15.0
+_turn_lock = threading.Lock()
 
 
 def _publish(name, value):
@@ -88,7 +90,11 @@ def stream():
         try:
             yield ": connected\n\n"  # open the stream immediately
             while True:
-                name, value = q.get()
+                try:
+                    name, value = q.get(timeout=_HEARTBEAT_S)
+                except queue.Empty:
+                    yield ": ping\n\n"      # keep the socket alive through proxies
+                    continue
                 yield _sse_frame(name, value)
         finally:
             with _sub_lock:
@@ -106,16 +112,18 @@ def send():
     brain = get_brain()
     if brain is None:
         return ("mind unavailable", 503)
+    if not _turn_lock.acquire(blocking=False):
+        return ("busy", 409)
 
     def _work():
         try:
-            reply = brain.think_and_reply(msg)
-            if reply:
-                _publish("said", reply)
+            brain.think_and_reply(msg)   # the Brain narrates reply_delta/reply_done itself
         except Exception as e:
             log.error("send worker error: %s", e)
             _publish("thought", f"(trouble with that: {e})")
             _publish("state", "idle")
+        finally:
+            _turn_lock.release()
 
     threading.Thread(target=_work, daemon=True).start()
     return ("", 202)

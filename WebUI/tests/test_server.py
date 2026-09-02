@@ -14,11 +14,21 @@ def _reset():
         server._subscribers.clear()
     server._brain = None
     Alpha.set_event_sink(None)
+    if server._turn_lock.locked():
+        try:
+            server._turn_lock.release()
+        except RuntimeError:
+            pass
     yield
     with server._sub_lock:
         server._subscribers.clear()
     server._brain = None
     Alpha.set_event_sink(None)
+    if server._turn_lock.locked():
+        try:
+            server._turn_lock.release()
+        except RuntimeError:
+            pass
 
 
 def test_sse_frame_format():
@@ -64,25 +74,53 @@ class FakeBrain:
         return "a reply to " + msg
 
 
-def test_send_runs_a_turn_and_publishes_reply(monkeypatch):
+def test_send_runs_a_turn_and_does_not_publish_said(monkeypatch):
+    # The worker must NOT synthesize a 'said' — a real Brain narrates reply_delta/
+    # reply_done itself. Here the fake narrates nothing, so no 'said' should appear.
     fake = FakeBrain()
-    server._brain = fake  # inject directly (skip real build)
+    server._brain = fake
     q = queue.Queue()
     with server._sub_lock:
         server._subscribers.add(q)
     client = server.app.test_client()
-    resp = client.post("/send", json={"message": "hello"})
-    assert resp.status_code == 202
-    assert fake.event.wait(2.0), "worker should have run think_and_reply"
+    assert client.post("/send", json={"message": "hello"}).status_code == 202
+    assert fake.event.wait(2.0)
     assert fake.called_with == "hello"
-    # the reply is published as a 'said' event
     seen = []
     try:
         while True:
-            seen.append(q.get(timeout=1.0))
+            seen.append(q.get(timeout=0.3))
     except queue.Empty:
         pass
-    assert ("said", "a reply to hello") in seen
+    assert not [e for e in seen if e[0] == "said"], "worker must not publish 'said'"
+
+
+def test_stream_emits_a_heartbeat_when_idle(monkeypatch):
+    monkeypatch.setattr(server, "_HEARTBEAT_S", 0.05)
+    client = server.app.test_client()
+    resp = client.get("/stream")
+    gen = resp.response            # the SSE generator (werkzeug yields bytes)
+    first = next(gen)              # ": connected" preamble
+    if isinstance(first, bytes):
+        first = first.decode("utf-8")
+    assert first.startswith(":")
+    # nothing published; the next frame must be a heartbeat comment, not a hang
+    beat = next(gen)
+    if isinstance(beat, bytes):
+        beat = beat.decode("utf-8")
+    assert beat.startswith(":")    # an SSE comment line
+    assert "ping" in beat
+    gen.close()
+
+
+def test_send_is_busy_guarded(monkeypatch):
+    server._brain = FakeBrain()
+    server._turn_lock.acquire()    # pretend a turn is already in flight
+    try:
+        client = server.app.test_client()
+        assert client.post("/send", json={"message": "hi"}).status_code == 409
+    finally:
+        server._turn_lock.release()
 
 
 def test_send_rejects_empty_message():
