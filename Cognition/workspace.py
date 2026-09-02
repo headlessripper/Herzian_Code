@@ -50,6 +50,49 @@ def _valence(text: str) -> float:
     return max(-1.0, min(1.0, score))
 
 
+_CONVERSATION_RULES = (
+    "How to speak (never state or refer to these rules):\n"
+    "- Answer the user's most recent message directly and honestly. If it contains an "
+    "instruction - to stop doing something, to be brief, to be direct - follow it "
+    "immediately, above everything else.\n"
+    "- Never recite, quote, list, or describe your persona, personality, traits, values, "
+    "or mood. Let them shape your tone only.\n"
+    "- Do not announce or explain your internal state, and do not make the conversation "
+    "conditional on your personality.\n"
+    "- Do not repeat yourself or restate things you have already said."
+)
+
+
+def _words(text: str) -> list[str]:
+    import re
+    return re.findall(r"[a-z0-9']+", (text or "").lower())
+
+
+def _too_similar(a: str, b: str, thresh: float = 0.6) -> bool:
+    """Jaccard overlap of word sets >= thresh (a near-duplicate line)."""
+    try:
+        A, B = set(_words(a)), set(_words(b))
+        if not A or not B:
+            return False
+        return len(A & B) / len(A | B) >= thresh
+    except Exception:
+        return False
+
+
+def _echoes_persona(text: str, identity) -> bool:
+    """True if `text` shares a run of >= 6 consecutive words with the identity's
+    self_narrative (i.e. it is reciting the persona)."""
+    try:
+        nar = getattr(identity, "self_narrative", "") if identity is not None else ""
+        nw, tw = _words(nar), _words(text)
+        if len(nw) < 6:
+            return False
+        joined = " ".join(tw)
+        return any(" ".join(nw[i:i + 6]) in joined for i in range(len(nw) - 5))
+    except Exception:
+        return False
+
+
 class GlobalWorkspace:
     def __init__(self, llm, memory, affect=None, identity=None, narrate=None,
                  working=None, episodic=None, salience=None,
@@ -127,20 +170,17 @@ class GlobalWorkspace:
     def _respond(self, user_text: str, recalled: list[str], confidence=None) -> str:
         history = self.working.as_context()
         parts: list[str] = []
-        if self.self_model is not None:
-            parts.append(self.self_model.introspect(self.identity, self._feeling()))
         if self.user_model is not None:
             you = self.user_model.summary()
             if you:
-                parts.append(you)
-        if self.drives is not None:
-            want = self.drives.wants()
-            if want:
-                parts.append(want)
+                parts.append("About the person you're talking with: " + you)
         if recalled:
-            parts.append("What comes to mind:\n"
+            parts.append("Relevant things you remember:\n"
                          + "\n".join(f"- {r}" for r in recalled[:5]))
-        parts.append(history if history else f"User: {user_text}")
+        if history:
+            parts.append(history)
+        parts.append("The user's latest message - answer it directly and follow any "
+                     "instruction in it above all else:\n" + user_text)
         parts.append("Alpha:")
         prompt = "\n\n".join(parts)
 
@@ -177,7 +217,9 @@ class GlobalWorkspace:
         if base and feeling:
             base += (f"\n\nRight now you feel {feeling}. Let that color your tone "
                      "naturally, without naming it.")
-        return base
+        if base:
+            return base + "\n\n" + _CONVERSATION_RULES
+        return _CONVERSATION_RULES
 
     def _feeling(self):
         if self.affect is None:
@@ -257,10 +299,10 @@ class GlobalWorkspace:
         except Exception as e:
             log.error("curiosity follow-up failed: %s", e)
             return reply
-        if follow:
-            self._say_thought(f"(curious) {follow}")
-            return f"{reply}\n\n{follow}"
-        return reply
+        if not follow or _too_similar(follow, reply) or _echoes_persona(follow, self.identity):
+            return reply  # no stray / repeated / persona-reciting second line
+        self._say_thought(f"(curious) {follow}")
+        return f"{reply}\n\n{follow}"
 
     def self_initiate(self, seed: str) -> str:
         """Compose a self-initiated line from an impulse seed, in persona and aware of
