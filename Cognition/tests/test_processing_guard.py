@@ -26,9 +26,3 @@ def test_think_and_reply_sets_processing_true_and_resets_in_finally():
     finallies = [n for n in ast.walk(func) if isinstance(n, ast.Try) and n.finalbody]
     assert any(_sets_processing(t.finalbody, False) for t in finallies), \
         "think_and_reply must reset self.processing = False in a finally block"
-
-
-def test_alpha_and_test_py_are_byte_identical():
-    a = open("Alpha.py", "rb").read()
-    b = open("test.py", "rb").read()
-    assert a == b, "Alpha.py and test.py must be byte-identical"

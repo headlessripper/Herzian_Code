@@ -3,9 +3,6 @@
 The intelligence lives in the standalone packages (GraphMemory, CognitiveLoop,
 WorldModel, LLMRunner) and is wired into the Brain class via mind.py.
 """
-
-from PySide6.QtCore import Qt, QTimer, Signal, QElapsedTimer, QObject, QThreadPool, QRunnable
-from PySide6.QtWidgets import QApplication, QWidget, QTextBrowser, QSplashScreen, QLineEdit, QGridLayout, QVBoxLayout, QHBoxLayout, QLabel
 import logging
 import re
 import os
@@ -44,37 +41,6 @@ def is_admin():
         return ctypes.windll.shell32.IsUserAnAdmin()
     except:
         return False
-
-
-# Shared handle to the main window, toggled by Brain for its busy indicator.
-window = None
-
-
-def set_dark_theme(self):
-    """Apply Alpha's dark stylesheet to a widget."""
-    self.setStyleSheet("""
-    QWidget {
-        background-color: #000000;
-        color: #ffffff;
-    }
-    QLineEdit, QTextEdit, QPlainTextEdit, QTextBrowser {
-        background-color: #2a2c31;
-        color: #ffffff;
-        border: none;
-        padding: 5px;
-        border-radius: 10px;
-    }
-    QPushButton {
-        background-color: #000000;
-        color: white;
-        font-size: 16px;
-        padding: 10px;
-        border-radius: 5px;
-    }
-    QPushButton:hover { background-color: #f50000; }
-    QPushButton:pressed { background-color: #FFFFFF; }
-    """)
-
 
 # OpenVox is the single, fully-offline voice stack for both speaking (TTS) and
 # listening (STT). No cloud, no API keys — audio never leaves the machine.
@@ -166,17 +132,24 @@ def get_stt_engine():
     return stt_engine
 
 
+_EVENT_SINK = None  # callable(name: str, value) -> None, or None
+
+
+def set_event_sink(fn):
+    """Register where Brain narrates its inner life (thought/feeling/state/heard/said/...).
+    None restores the silent default. The web backend sets this."""
+    global _EVENT_SINK
+    _EVENT_SINK = fn
+
+
 def _ui(name, value=""):
-    """Narrate an event to the Window if one exists. Qt marshals the emit onto
-    the GUI thread, so this is safe to call from Brain's background threads.
-    A no-op when running headless (no window)."""
-    if window is not None and getattr(window, "signals", None) is not None:
-        sig = getattr(window.signals, name, None)
-        if sig is not None:
-            try:
-                sig.emit(value)
-            except Exception:
-                pass
+    """Narrate one event to the registered sink; a no-op when none is set (headless)."""
+    sink = _EVENT_SINK
+    if sink is not None:
+        try:
+            sink(name, value)
+        except Exception:
+            pass
 
 # --- Local LLM: Alpha.gguf (Llama 3.2 1B Instruct) via llama-cpp-python ---
 # Replaces the old OpenRouter cloud calls. Loaded lazily on first use so startup
@@ -215,87 +188,6 @@ class LazyLLM:
     def json(self, *a, **k):
         return get_local_llm().json(*a, **k)
 
-
-class SplashScreen(QSplashScreen):
-    def __init__(self):
-        from PySide6.QtGui import QPixmap
-        """Initialize the splash screen with a given image."""
-        splash_pix = pixmap_path = self.find_pixmap('UI_Assets/icon.png')  # Try to find the icon
-        # Set the icon if it's found, otherwise use a fallback
-        if pixmap_path:
-            QPixmap(pixmap_path)
-        else:
-            QPixmap('UI_Assets/icon.png')
-        splash_pix = QPixmap(pixmap_path)  # Path to the splash screen image
-        super().__init__(splash_pix, Qt.WindowType.FramelessWindowHint)
-
-        # Set up a timer to close the splash screen after 10 seconds
-        self.timer = QTimer(self)
-        self.timer.timeout.connect(self.close)  # Connect timer to close method
-        self.timer.setSingleShot(True)  # Ensures it runs only once
-        self.timer.start(30000)  # 10 seconds delay (in milliseconds)
-
-    def find_pixmap(self, icon_name):
-        """Attempts to find the icon in and out of the script's directory."""
-        script_dir = os.path.dirname(os.path.realpath(__file__))
-
-        possible_paths = [
-            os.path.join(script_dir, icon_name),
-            os.path.join(script_dir, 'UI_Assets', icon_name),
-            os.path.abspath(os.path.join(script_dir, os.pardir, icon_name)),
-        ]
-
-        for path in possible_paths:
-            if os.path.exists(path):
-                return path
-
-        return None
-
-    def show_splash(self):
-        """Show the splash screen while the app is initializing."""
-        self.show()
-        # No timer here to keep the splash screen open
-
-class _ReplySignals(QObject):
-    done = Signal(str)
-
-
-class _ReplyWorker(QRunnable):
-    """Runs one turn off the UI thread so the window never freezes.
-
-    If the Brain is up, the prompt goes through the full cognitive loop
-    (`Brain.think_and_reply`) — the window perceives, recalls, reasons, acts and
-    *learns* exactly like the voice path, and shows what Alpha would say. Until
-    the Brain has finished booting, fall back to a plain model reply."""
-    def __init__(self, prompt, brain=None):
-        super().__init__()
-        self.prompt = prompt
-        self.brain = brain
-        self.signals = _ReplySignals()
-
-    def run(self):
-        try:
-            if self.brain is not None and self.brain.mind is not None:
-                reply = self.brain.think_and_reply(self.prompt)
-            else:
-                reply = local_llm_chat(self.prompt)
-            reply = reply or "(no response)"
-        except Exception as e:
-            reply = f"Error: {e}"
-        self.signals.done.emit(reply)
-
-
-class UISignals(QObject):
-    """Thread-safe bridge from Brain (running on a background thread) to the
-    Window. Qt marshals each emit onto the GUI thread via a queued connection,
-    so Brain can narrate itself from anywhere without touching widgets directly."""
-    state = Signal(str)     # 'listening' | 'thinking' | 'speaking' | 'waking'
-    heard = Signal(str)     # the raw text STT recognized (whether or not it woke Alpha)
-    thought = Signal(str)   # a line of Alpha's inner monologue
-    said = Signal(str)      # what Alpha speaks aloud
-    feeling = Signal(str)   # current emotion label -> tints the eye
-
-
 # Map Alpha's feeling to an iris hue so the eye's color *is* its mood.
 _FEELING_COLORS = {
     "excited": (255, 90, 40), "happy": (255, 170, 40), "content": (120, 210, 150),
@@ -305,358 +197,9 @@ _FEELING_COLORS = {
 _DEFAULT_IRIS = (255, 40, 40)  # Alpha's signature red
 
 
-class AlphaEye(QWidget):
-    """Alpha, looking back at you through the glass.
-
-    An iris that emerges from darkness rather than a drawn-on cartoon eye: a deep
-    radial base, fine seeded fibers, a limbal ring and layered speculars give it
-    real depth. Its behavior reads its state — attentive and locked to you when
-    listening, wandering and churning while thinking, breathing while it speaks.
-    Colour is its mood. The fibers are precomputed with a fixed seed so they hold
-    still instead of flickering frame to frame."""
-    def __init__(self, parent=None):
-        import math, random
-        super().__init__(parent)
-        self.setMinimumSize(320, 320)
-        # Transparent so the iris blends into the window's gradient with no square.
-        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
-        self._state = "listening"
-        self._iris = _DEFAULT_IRIS
-        self._speak_energy = 0.0   # brief bump each time Alpha speaks
-        # Stable iris fibers: (angle, inner_frac, outer_frac, alpha, width).
-        rng = random.Random(7)
-        self._fibers = []
-        for _ in range(170):
-            self._fibers.append((
-                rng.uniform(0, 2 * math.pi),
-                rng.uniform(0.18, 0.36),
-                rng.uniform(0.70, 0.99),
-                rng.randint(14, 66),
-                rng.choice([1, 1, 1, 2]),
-            ))
-        self.time = QElapsedTimer(); self.time.start()
-        self.timer = QTimer(self)
-        self.timer.timeout.connect(self.update)
-        self.timer.start(16)  # ~60fps
-
-    def set_state(self, state):
-        self._state = state
-        if state == "speaking":
-            self._speak_energy = 1.0
-
-    def set_feeling(self, feeling):
-        if feeling:
-            self._iris = _FEELING_COLORS.get(str(feeling).lower(), self._iris)
-
-    def paintEvent(self, event):
-        from PySide6.QtGui import QColor, QPainter, QBrush, QPen, QRadialGradient
-        import math
-        t = self.time.elapsed() / 1000.0
-        p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
-
-        w, h = self.width(), self.height()
-        cx, cy = w / 2, h / 2
-        R = min(w, h) / 2 - 22
-        state = self._state
-        ir, ig, ib = self._iris
-        bright = lambda d: QColor(min(255, ir + d), min(255, ig + d), min(255, ib + d))
-        breathe = 0.5 + 0.5 * math.sin(t * 1.4)
-        self._speak_energy = max(0.0, self._speak_energy - 0.04)
-
-        # Pupil dilation, gaze drift, and overall "energy" per state.
-        if state == "listening":
-            dil = 0.30 + 0.04 * math.sin(t * 2.6); gx = gy = 0.0; energy = 0.60
-        elif state == "thinking":
-            dil = 0.19 + 0.02 * math.sin(t * 7.0)
-            gx = 0.08 * math.cos(t * 1.9); gy = 0.06 * math.sin(t * 1.5); energy = 0.45
-        elif state == "speaking":
-            dil = 0.26 + 0.12 * self._speak_energy; gx = gy = 0.0
-            energy = 0.5 + 0.5 * self._speak_energy
-        else:  # waking / idle
-            dil = 0.16 + 0.04 * breathe
-            gx = 0.05 * math.sin(t * 0.6); gy = 0.04 * math.cos(t * 0.5); energy = 0.32
-
-        px = cx + gx * R; py = cy + gy * R
-        iris_r = R * 0.66
-        p.setPen(Qt.PenStyle.NoPen)
-
-        # 1) atmosphere — a broad, soft mood glow that fades to nothing before the
-        # widget edge (radius bounded so it never clips into a visible square).
-        gr = min(w, h) * 0.5
-        glow = QRadialGradient(cx, cy, gr)
-        ga = int(46 * (0.6 + 0.7 * energy))
-        glow.setColorAt(0.0, QColor(ir, ig, ib, ga))
-        glow.setColorAt(0.42, QColor(ir, ig, ib, ga // 3))
-        glow.setColorAt(1.0, QColor(0, 0, 0, 0))
-        p.setBrush(QBrush(glow))
-        p.drawEllipse(int(cx - gr), int(cy - gr), int(2 * gr), int(2 * gr))
-
-        # 2) socket — a soft dark disc so the iris emerges from black (no hard rim).
-        socket = QRadialGradient(cx, cy, R * 1.1)
-        socket.setColorAt(0.0, QColor(15, 16, 22))
-        socket.setColorAt(0.70, QColor(8, 9, 13))
-        socket.setColorAt(1.0, QColor(0, 0, 0, 0))
-        p.setBrush(QBrush(socket))
-        p.drawEllipse(int(cx - R * 1.1), int(cy - R * 1.1), int(R * 2.2), int(R * 2.2))
-
-        # 3) iris base — dark around the pupil, luminous mid, dark limbal edge.
-        base = QRadialGradient(px, py, iris_r)
-        base.setColorAt(0.00, QColor(int(ir * 0.34), int(ig * 0.34), int(ib * 0.34)))
-        base.setColorAt(0.34, bright(28))
-        base.setColorAt(0.80, QColor(ir, ig, ib))
-        base.setColorAt(1.00, QColor(int(ir * 0.26), int(ig * 0.26), int(ib * 0.26)))
-        p.setBrush(QBrush(base))
-        p.drawEllipse(int(px - iris_r), int(py - iris_r), int(2 * iris_r), int(2 * iris_r))
-
-        # 4) fine fibers — stable, gently rotating; churn faster while thinking.
-        spin = t * (0.9 if state == "thinking" else 0.14)
-        for a, inner, outer, alpha, width in self._fibers:
-            aa = a + spin
-            x1 = px + math.cos(aa) * iris_r * inner; y1 = py + math.sin(aa) * iris_r * inner
-            x2 = px + math.cos(aa) * iris_r * outer; y2 = py + math.sin(aa) * iris_r * outer
-            c = bright(72); c.setAlpha(int(alpha * (0.7 + 0.6 * energy)))
-            p.setPen(QPen(c, width))
-            p.drawLine(int(x1), int(y1), int(x2), int(y2))
-
-        # 5) inner glow ring hugging the pupil.
-        inner_glow = QRadialGradient(px, py, iris_r * 0.52)
-        inner_glow.setColorAt(0.0, QColor(0, 0, 0, 0))
-        inner_glow.setColorAt(0.72, QColor(0, 0, 0, 0))
-        gc = bright(90); gc.setAlpha(110)
-        inner_glow.setColorAt(1.0, gc)
-        p.setBrush(QBrush(inner_glow)); p.setPen(Qt.PenStyle.NoPen)
-        p.drawEllipse(int(px - iris_r * 0.52), int(py - iris_r * 0.52), int(iris_r * 1.04), int(iris_r * 1.04))
-
-        # 6) limbal ring — a crisp dark edge, with a faint mood rim inside it.
-        p.setBrush(Qt.BrushStyle.NoBrush)
-        p.setPen(QPen(QColor(0, 0, 0, 160), max(2, int(iris_r * 0.055))))
-        p.drawEllipse(int(px - iris_r), int(py - iris_r), int(2 * iris_r), int(2 * iris_r))
-        rim = QColor(ir, ig, ib); rim.setAlpha(90)
-        p.setPen(QPen(rim, 1))
-        p.drawEllipse(int(px - iris_r * 0.955), int(py - iris_r * 0.955), int(2 * iris_r * 0.955), int(2 * iris_r * 0.955))
-
-        # 7) pupil — near-black, with a faint mood rim.
-        pr = iris_r * dil
-        p.setBrush(QBrush(QColor(3, 3, 5))); p.setPen(Qt.PenStyle.NoPen)
-        p.drawEllipse(int(px - pr), int(py - pr), int(2 * pr), int(2 * pr))
-        pc = bright(40); pc.setAlpha(70)
-        p.setBrush(Qt.BrushStyle.NoBrush); p.setPen(QPen(pc, 1))
-        p.drawEllipse(int(px - pr), int(py - pr), int(2 * pr), int(2 * pr))
-
-        # 8) speculars — a soft sheen plus a crisp catch-light: the spark of life.
-        p.setPen(Qt.PenStyle.NoPen)
-        sheen = QRadialGradient(px - iris_r * 0.30, py - iris_r * 0.34, iris_r * 0.55)
-        sheen.setColorAt(0.0, QColor(255, 255, 255, 55))
-        sheen.setColorAt(1.0, QColor(255, 255, 255, 0))
-        p.setBrush(QBrush(sheen))
-        p.drawEllipse(int(px - iris_r * 0.85), int(py - iris_r * 0.89), int(iris_r * 1.1), int(iris_r * 1.1))
-        clr = max(1.6, pr * 0.40)
-        p.setBrush(QBrush(QColor(255, 255, 255, 235)))
-        p.drawEllipse(int(px - pr * 0.52 - clr), int(py - pr * 0.6 - clr), int(2 * clr), int(2 * clr))
-        p.setBrush(QBrush(QColor(255, 255, 255, 90)))
-        s2 = clr * 0.5
-        p.drawEllipse(int(px + pr * 0.32), int(py + pr * 0.18), int(2 * s2), int(2 * s2))
-
-        # 9) state accents, all rendered outside the iris so they never muddy it.
-        if state == "listening":
-            for k in range(2):
-                phase = ((t * 0.6) + k * 0.5) % 1.0
-                rr = iris_r * (1.14 + phase * 0.9)
-                p.setBrush(Qt.BrushStyle.NoBrush)
-                p.setPen(QPen(QColor(ir, ig, ib, int(85 * (1 - phase))), 1.4))
-                p.drawEllipse(int(cx - rr), int(cy - rr), int(2 * rr), int(2 * rr))
-        elif state == "thinking":
-            p.setBrush(Qt.BrushStyle.NoBrush)
-            p.setPen(QPen(QColor(ir, ig, ib, 170), 2))
-            start = int((-t * 120) % 360) * 16
-            rr = R * 1.04
-            p.drawArc(int(cx - rr), int(cy - rr), int(2 * rr), int(2 * rr), start, 62 * 16)
-        elif state == "speaking":
-            rr = iris_r * (1.12 + 0.10 * self._speak_energy)
-            p.setBrush(Qt.BrushStyle.NoBrush)
-            p.setPen(QPen(QColor(ir, ig, ib, int(120 * (0.4 + self._speak_energy))), 2))
-            p.drawEllipse(int(cx - rr), int(cy - rr), int(2 * rr), int(2 * rr))
-
-
-class Window(QWidget):
-    """Alpha's window: not a chat box but a presence. A living eye watches from
-    the glass; beneath it, Alpha names its state, shows what it just heard, and
-    streams its own thoughts and replies. Text input still works for a quiet turn.
-
-    Intelligence lives in Brain/mind; the Window subscribes to Brain via `signals`
-    (a UISignals) so the cognitive loop can narrate itself onto these widgets from
-    its background thread."""
-    def __init__(self, cli_window=None):
-        super().__init__()
-        self.cli_window = cli_window
-        self.is_dark_mode = True
-        self.API_KEY = None
-        # Set by Brain.__init__ once it boots (so the window can think through it).
-        self.brain = None
-        self.signals = UISignals()
-        self._build_ui()
-        self._connect_signals()
-
-    def _build_ui(self):
-        from PySide6.QtGui import QFont, QIcon
-        self.setWindowTitle('Alpha-X')
-        self.setFixedSize(560, 700)
-
-        icon_path = self.find_icon('UI_Assets/icon.png')
-        if icon_path:
-            self.setWindowIcon(QIcon(icon_path))
-
-        # One cohesive dark surface — a whisper of a vertical gradient, scoped to
-        # this window so it never bleeds onto the children (which style themselves).
-        self.setObjectName("AlphaWindow")
-        self.setStyleSheet(
-            "#AlphaWindow{background:qlineargradient(x1:0,y1:0,x2:0,y2:1,"
-            " stop:0 #0a0b10, stop:1 #050608);}")
-        self._accent = _DEFAULT_IRIS
-
-        root = QVBoxLayout(self)
-        root.setContentsMargins(34, 30, 34, 26)
-        root.setSpacing(10)
-
-        root.addStretch(1)
-
-        # The presence — Alpha's eye, watching. It fills the width so its glow sits
-        # on black (no square); height is fixed so min(w,h) drives the eye size.
-        self.eye = AlphaEye(self)
-        self.eye.setFixedHeight(360)
-        root.addWidget(self.eye)
-
-        # State line: what Alpha is doing right now (tinted by its mood).
-        self.state_label = QLabel("WAKING")
-        self.state_label.setAlignment(Qt.AlignmentFlag.AlignHCenter)
-        self._style_state_label(self._accent)
-        root.addWidget(self.state_label)
-
-        # What Alpha just heard (live caption of recognized speech).
-        self.heard_label = QLabel("")
-        self.heard_label.setAlignment(Qt.AlignmentFlag.AlignHCenter)
-        self.heard_label.setWordWrap(True)
-        self.heard_label.setStyleSheet(
-            "color:#dfe2ea; font-family:'Segoe UI'; font-size:17px;"
-            " font-weight:300; font-style:italic; padding:4px 12px;")
-        root.addWidget(self.heard_label)
-
-        root.addSpacing(6)
-
-        # The thought stream: Alpha's inner monologue and its replies — borderless,
-        # floating on the dark so it reads as subtitles, not a chat box.
-        self.text_browser = QTextBrowser()
-        self.text_browser.setOpenExternalLinks(True)
-        self.text_browser.setFont(QFont('Segoe UI', 10))
-        self.text_browser.setFrameStyle(0)
-        self.text_browser.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
-        self.text_browser.setStyleSheet(
-            "QTextBrowser{background:transparent; border:none; color:#8a90a0;}"
-            "QScrollBar:vertical{background:transparent;width:6px;margin:0;}"
-            "QScrollBar::handle:vertical{background:#23262f;border-radius:3px;min-height:24px;}"
-            "QScrollBar::add-line:vertical,QScrollBar::sub-line:vertical{height:0;}")
-        root.addWidget(self.text_browser, 2)
-
-        # Input — a quiet way to speak to Alpha without the mic.
-        self.search_bar = QLineEdit(self)
-        self.search_bar.setPlaceholderText('type to Alpha…')
-        self.search_bar.returnPressed.connect(self.execute_command)
-        self.search_bar.setStyleSheet(
-            "QLineEdit{background:#111319; color:#e8eaf0; padding:12px 16px;"
-            " font-family:'Segoe UI'; font-size:13px; border:1px solid #1b1e27;"
-            " border-radius:13px; selection-background-color:#33240f;}"
-            "QLineEdit:focus{border:1px solid rgba(255,120,90,0.55);}")
-        root.addWidget(self.search_bar)
-
-        self.setLayout(root)
-        # keep the loader name alive for any legacy caller; it's a no-op stand-in.
-        self.loader = _LoaderShim(self.eye)
-
-    def _style_state_label(self, accent):
-        r, g, b = accent
-        self.state_label.setStyleSheet(
-            f"color:rgb({r},{g},{b}); font-family:'Segoe UI'; font-size:11px;"
-            " font-weight:700; letter-spacing:6px; padding-top:6px;")
-
-    def _connect_signals(self):
-        self.signals.state.connect(self._on_state)
-        self.signals.heard.connect(self._on_heard)
-        self.signals.thought.connect(self._on_thought)
-        self.signals.said.connect(self._on_said)
-        self.signals.feeling.connect(self._on_feeling)
-
-    # ---- slots (run on the GUI thread) -----------------------------------
-    def _on_state(self, state):
-        self.eye.set_state(state)
-        self.state_label.setText(str(state).upper())
-
-    def _on_feeling(self, feeling):
-        self.eye.set_feeling(feeling)
-        self._accent = _FEELING_COLORS.get(str(feeling).lower(), self._accent)
-        self._style_state_label(self._accent)
-
-    def _on_heard(self, text):
-        if text:
-            self.heard_label.setText(f"“{text}”")
-
-    def _on_thought(self, text):
-        if text:
-            self.text_browser.append(
-                f"<div style='color:#565b69; margin:3px 0'>— {text}</div>")
-
-    def _on_said(self, text):
-        if text:
-            r, g, b = self._accent
-            self.text_browser.append(
-                f"<div style='color:#e7e3df; margin:7px 0; font-size:14px'>"
-                f"<span style='color:rgb({r},{g},{b})'>▸ </span>{text}</div>")
-
-    def execute_command(self):
-        """Send the typed prompt through Alpha's cognitive loop on a worker
-        thread (so a slow thought never freezes the UI)."""
-        user_command = self.search_bar.text().strip()
-        if not user_command:
-            return
-        self.search_bar.clear()
-        self.text_browser.append(
-            f"<div style='color:#6f7688; margin:7px 0; font-size:14px'>"
-            f"<span style='color:#464c5b'>you&nbsp;&nbsp;</span>{user_command}</div>")
-        self.heard_label.setText(f"“{user_command}”")
-        self.signals.state.emit("thinking")
-        self._worker = _ReplyWorker(user_command, brain=self.brain)
-        self._worker.signals.done.connect(self._on_reply)
-        QThreadPool.globalInstance().start(self._worker)
-
-    def _on_reply(self, reply):
-        self.signals.state.emit("listening")
-        self._on_said(reply)
-
-    def find_icon(self, icon_name):
-        base = os.path.dirname(os.path.realpath(__file__))
-        for p in (os.path.join(base, icon_name),
-                  os.path.join(base, 'UI_Assets', icon_name)):
-            if os.path.exists(p):
-                return p
-        return None
-
-    def find_bg_image(self, image_name):
-        return self.find_icon(image_name)
-
-    def closeEvent(self, event):
-        event.accept()
-
-
-class _LoaderShim:
-    """Back-compat stand-in for the old `window.loader`. The eye now conveys busy
-    state, so setVisible is a no-op that simply nudges the eye's state."""
-    def __init__(self, eye):
-        self._eye = eye
-    def setVisible(self, visible):
-        pass
 
 class Brain:
-    def __init__(self, json_file="Alarm_sound.json", window=None):
+    def __init__(self, json_file="Alarm_sound.json"):
         super().__init__()
         # Initialize SQLite connections
         import sqlite3
@@ -676,6 +219,7 @@ class Brain:
         self._reply_buffer = None
         self.listening = True
         self.processing = False
+        self.speak_aloud = False
         self.processed_commands = set()
 
         self.memories = []
@@ -728,17 +272,6 @@ class Brain:
         import atexit
         atexit.register(self._shutdown_memory)  # durable memory flush on exit
 
-        # Loader set to off
-        self.window = window
-        if self.window and hasattr(self.window, "loader"):  # Ensure window and loader exist
-            self.window.loader.setVisible(False)
-            # Hand the window a reference so its input can think through this Brain.
-            self.window.brain = self
-        else:
-            logging.warning("Window or loader not initialized properly.")
-
-        asyncio.run(self.short())
-
     async def short(self):
         try:
             await asyncio.gather(
@@ -766,7 +299,8 @@ class Brain:
         else:
             _ui("said", str(text))
         _ui("state", "speaking")
-        external_speak(text)
+        if self.speak_aloud:
+            external_speak(text)
         _ui("state", "listening")
 
     def respond(self, text):
@@ -1106,9 +640,8 @@ class Brain:
         self.recognize_speech()
 
     def _set_loader(self, visible):
-        """Toggle the busy indicator if the window and its loader exist."""
-        if window is not None and hasattr(window, "loader"):
-            window.loader.setVisible(visible)
+        """No-op headless stand-in for the old window loader indicator."""
+        pass
 
     # Wake words that open a turn. A bare "hey"/"hi" is treated as a greeting.
     WAKE_WORDS = ("hey", "hi")
@@ -1329,14 +862,10 @@ class Brain:
         import sys
         """Shutdown assistant (exit program)."""
         try:
-            external_speak("Shutting down assistant.")  # Announce shutdown
+            if self.speak_aloud:
+                external_speak("Shutting down assistant.")  # Announce shutdown
             self.log_file.close()  # Close log file if it's open
-            
-            # Close the UI window safely
-            if hasattr(self, 'window') and self.window is not None:
-                self.window.close()  # Close PyQt UI window properly
-                logging.info("UI window closed successfully.")
-            
+
             # Terminate the program gracefully
             logging.info("Shutting down the assistant.")
             sys.exit(0)  # Ensure a clean exit
@@ -1469,36 +998,5 @@ class Brain:
         # Close the log file
         self.log_file.close()
 
-if __name__ == '__main__':
-    import sys
-
-    is_admin()
-    app = QApplication(sys.argv)
-
-    splash = SplashScreen()
-    splash.show_splash()
-
-    # The minimal GUI shell. Assigned to the module global so Brain can toggle
-    # its busy indicator.
-    window = Window()
-    window.show()
-
-    # Run Brain (voice assistant + cognitive loop + GraphMemory) in the
-    # background so the UI stays responsive. Brain.__init__ blocks on its own
-    # asyncio loop, hence the daemon thread.
-    def _run_brain():
-        try:
-            Brain(window=window)
-        except Exception as e:
-            logging.error(f"Brain crashed: {e}")
-
-    threading.Thread(target=_run_brain, daemon=True).start()
-
-    # Flush durable memory on a clean Qt quit too, not just at interpreter
-    # teardown. window.brain is set by Brain.__init__ once it boots; the
-    # guard covers the not-yet-booted case. atexit backup stays registered.
-    app.aboutToQuit.connect(
-        lambda: window.brain._shutdown_memory() if getattr(window, "brain", None) is not None else None
-    )
-
-    sys.exit(app.exec())
+if __name__ == "__main__":
+    print("Alpha is a headless mind. Run the web interface with:  python -m WebUI.server")
