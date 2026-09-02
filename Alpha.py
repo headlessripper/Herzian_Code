@@ -261,9 +261,11 @@ class Brain:
         self.simulator = Simulator()
         # Phase 4 — Deep Memory: forgetting, reconsolidation, habits.
         from Cognition import ForgettingCurve, Reconsolidator, ProceduralMemory
+        from Cognition.reward import RewardSignal, text_valence
         self.forgetting = ForgettingCurve()
         self.reconsolidator = Reconsolidator(self.mind.memory) if self.mind is not None else None
         self.procedural = ProceduralMemory(self.mind.memory) if self.mind is not None else None
+        self._reward = RewardSignal()
         # Phase 5 — Spontaneous Mind: dreaming and emotion regulation.
         from Cognition import Wanderer, EmotionRegulator
         self.wanderer = Wanderer(self.mind.memory) if self.mind is not None else None
@@ -398,7 +400,7 @@ class Brain:
             logging.warning("No mind; workspace unavailable (degraded to respond()).")
             return
         try:
-            from Cognition import GlobalWorkspace, EpisodicMemory, MemoryController
+            from Cognition import GlobalWorkspace, EpisodicMemory, MemoryController, ProceduralMemory
             episodic = EpisodicMemory(self.mind.memory, reconsolidator=self.reconsolidator)
             controller = MemoryController(
                 memory=self.mind.memory,
@@ -406,6 +408,7 @@ class Brain:
                 forgetting=self.forgetting,
                 affect=self.mind.affect,
             )
+            reasoning_policy = ProceduralMemory(self.mind.memory, relation="reasoning")
             self.workspace = GlobalWorkspace(
                 llm=LazyLLM(),
                 memory=self.mind.memory,
@@ -418,6 +421,7 @@ class Brain:
                 simulator=self.simulator,
                 episodic=episodic,
                 controller=controller,
+                reasoning_policy=reasoning_policy,
             )
             logging.info("GlobalWorkspace online (MemoryController Gen 1).")
         except Exception as e:
@@ -870,6 +874,7 @@ class Brain:
             return
         logging.info(f"Thinking about: {text}")
         from Cognition import route
+        from Cognition.reward import text_valence
         with self.mind_lock:
             # Front gate: genuine action-intent -> the (inhibition-checked) action path;
             # everything else stays conversation. Ambiguous phrasing -> conversation.
@@ -898,9 +903,10 @@ class Brain:
                     # (bias only; the intent gate + inhibition above already gated this).
                     if self.procedural is not None and intent.action:
                         try:
-                            self.procedural.record(intent.action, intent.action, success=True)
+                            reward = self._reward.evaluate(text_valence(text))
+                            self.procedural.reinforce(intent.action, intent.action, reward)
                         except Exception as e:
-                            logging.error(f"Procedural record failed: {e}")
+                            logging.error(f"Procedural reinforce failed: {e}")
                     self.drives.observe(novelty=0.5, interacted=True)
                     return
                 except Exception as e:
