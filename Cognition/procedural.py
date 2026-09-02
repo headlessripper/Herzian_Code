@@ -26,6 +26,17 @@ class ProceduralMemory:
         except Exception as e:
             log.error("procedural record failed: %s", e)
 
+    def reinforce(self, situation: str, action: str, reward: float) -> None:
+        """Reinforcement with a continuous signal: strengthen (reward>0) or weaken
+        (reward<0) the situation->action synapse in proportion to the reward, clamped
+        to [-1, 1]. reward==0 is a no-op. Fails soft."""
+        try:
+            delta = max(-1.0, min(1.0, float(reward)))
+            if delta != 0.0:
+                self.memory.relate(situation, self.relation, action, weight_delta=delta)
+        except Exception as e:
+            log.error("procedural reinforce failed: %s", e)
+
     def bias(self, situation: str, action: str) -> float:
         try:
             w = self.memory.edge_strength(situation, action, self.relation)
