@@ -1,0 +1,51 @@
+from GraphMemory.graph_memory import GraphMemory
+from GraphMemory.embeddings import HashingEmbedder
+from Cognition.workspace import GlobalWorkspace
+
+
+def _mem(tmp_path):
+    return GraphMemory(str(tmp_path / "m.sqlite"), embedder=HashingEmbedder(dim=64))
+
+
+class ReasonLLM:
+    def __init__(self, steps="1. Light hits the air.\n2. Blue scatters most.", answer="ok"):
+        self.steps, self.answer = steps, answer
+        self.ask_prompts, self.stream_prompts = [], []
+    def ask(self, prompt, system=None, **kw):
+        self.ask_prompts.append(prompt)
+        return self.steps
+    def ask_stream(self, prompt, system=None, on_token=None, **kw):
+        self.stream_prompts.append(prompt)
+        if on_token:
+            on_token(self.answer)
+        return self.answer
+
+
+def test_needs_reasoning_fires_on_reasoning_cues(tmp_path):
+    ws = GlobalWorkspace(llm=ReasonLLM(), memory=_mem(tmp_path))
+    for t in ["why does the sky look blue",
+              "how do i solve this equation",
+              "compare a car and a train",
+              "if it rains tomorrow should i drive or take the bus and why"]:
+        assert ws._needs_reasoning(t) is True, t
+
+
+def test_needs_reasoning_skips_greetings_and_small_talk(tmp_path):
+    ws = GlobalWorkspace(llm=ReasonLLM(), memory=_mem(tmp_path))
+    for t in ["hi", "thanks a lot", "hello there friend", "show me the list"]:
+        assert ws._needs_reasoning(t) is False, t
+
+
+def test_reason_returns_parsed_capped_steps(tmp_path):
+    llm = ReasonLLM(steps="1. First point\n- Second point\n\n3) Third\n4. F\n5. Fifth\n6. Sixth")
+    ws = GlobalWorkspace(llm=llm, memory=_mem(tmp_path))
+    steps = ws._reason("why is that", recalled=[], history="")
+    assert steps == ["First point", "Second point", "Third", "F", "Fifth"]   # stripped, capped at 5
+
+
+def test_reason_fails_soft_to_empty(tmp_path):
+    class Boom(ReasonLLM):
+        def ask(self, *a, **k):
+            raise RuntimeError("llm down")
+    ws = GlobalWorkspace(llm=Boom(), memory=_mem(tmp_path))
+    assert ws._reason("why is that", recalled=[], history="") == []

@@ -35,6 +35,15 @@ _NEG = {"no", "bad", "hate", "angry", "sad", "stop", "wrong", "terrible",
 # Feelings intense enough to be worth a "think before you speak" moment.
 _HIGH_AROUSAL = {"angry", "excited", "anxious", "afraid", "furious", "elated"}
 
+# Turns that look like they need working-through. "how" is spelled out in specific
+# forms so it doesn't match "show". Bare "if " is caught only inside a long question.
+_REASONING_CUES = (
+    "why", "how do", "how does", "how did", "how can", "how many", "how come",
+    "explain", "compare", "difference between", "calculate", "solve", "work out",
+    "figure out", "decide", "should i", "what if", "because", "reason",
+    "step by step", "prove",
+)
+
 
 def _keywords(text: str, k: int = 6) -> list[str]:
     seen: list[str] = []
@@ -165,6 +174,43 @@ class GlobalWorkspace:
         except Exception as e:
             log.error("episodic recall failed: %s", e)
             return []
+
+    # ---- reasoning --------------------------------------------------------
+    def _needs_reasoning(self, user_text: str) -> bool:
+        """True when a turn looks like it needs working-through: a reasoning cue, or a
+        genuinely multi-clause / long question. Greetings and small-talk return False."""
+        t = (user_text or "").strip().lower()
+        if len(t.split()) < 4:
+            return False
+        if any(cue in t for cue in _REASONING_CUES):
+            return True
+        return t.endswith("?") and (len(t.split()) >= 12 or " and " in t or " or " in t)
+
+    def _reason(self, user_text, recalled, history) -> list[str]:
+        """Reason toward an answer in a few short steps. Returns the steps (the caller
+        narrates each as a thought). Fails soft to [] — the caller then answers directly."""
+        parts = []
+        if recalled:
+            parts.append("Relevant things you recall:\n" + "\n".join(f"- {r}" for r in recalled[:5]))
+        if history:
+            parts.append(history)
+        parts.append("Question:\n" + user_text)
+        parts.append("Think it through in a few short steps before answering. "
+                     "Write ONE short step per line. Do not write the final answer yet.")
+        try:
+            raw = self.llm.ask("\n\n".join(parts), system=self._persona(),
+                               max_tokens=120, temperature=0.5)
+        except Exception as e:
+            log.error("reasoning pass failed: %s", e)
+            return []
+        steps = []
+        for line in (raw or "").splitlines():
+            s = line.strip().lstrip("-*0123456789.) ").strip()
+            if s:
+                steps.append(s)
+            if len(steps) >= 5:
+                break
+        return steps
 
     # ---- integrate / respond ---------------------------------------------
     def _respond(self, user_text: str, recalled: list[str], confidence=None) -> str:
