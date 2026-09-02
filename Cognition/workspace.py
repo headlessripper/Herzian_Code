@@ -228,6 +228,16 @@ class GlobalWorkspace:
         parts.append("The user's latest message - answer it directly and follow any "
                      "instruction in it above all else:\n" + user_text)
         parts.append("Alpha:")
+
+        if self._needs_reasoning(user_text):
+            reasoning = self._reason(user_text, recalled, history)
+            for step in reasoning:
+                self._say_thought(step)          # visible in the thought-stream
+            if reasoning:
+                parts.insert(len(parts) - 1,      # before the trailing "Alpha:" line
+                    "Your reasoning so far (use it, don't repeat it):\n"
+                    + "\n".join(f"- {s}" for s in reasoning))
+
         prompt = "\n\n".join(parts)
 
         system = self._persona()

@@ -49,3 +49,42 @@ def test_reason_fails_soft_to_empty(tmp_path):
             raise RuntimeError("llm down")
     ws = GlobalWorkspace(llm=Boom(), memory=_mem(tmp_path))
     assert ws._reason("why is that", recalled=[], history="") == []
+
+
+def test_respond_reasons_then_answers_on_a_gated_turn(tmp_path):
+    llm = ReasonLLM(steps="1. Light hits the air.\n2. Blue scatters most.", answer="Because blue scatters.")
+    thoughts = []
+    ws = GlobalWorkspace(llm=llm, memory=_mem(tmp_path),
+                         narrate=lambda kind, text: thoughts.append((kind, text)))
+    reply = ws._respond("why does the sky look blue", recalled=[], confidence=None)
+    assert ("thought", "Light hits the air.") in thoughts
+    assert ("thought", "Blue scatters most.") in thoughts
+    assert reply == "Because blue scatters."
+    # the answer prompt was conditioned on the reasoning, but the reply isn't required to quote it
+    assert "reasoning so far" in llm.stream_prompts[-1].lower()
+    assert len(llm.ask_prompts) == 1          # exactly one reasoning pass
+
+
+def test_respond_skips_reasoning_on_a_non_gated_turn(tmp_path):
+    llm = ReasonLLM(answer="hey")
+    thoughts = []
+    ws = GlobalWorkspace(llm=llm, memory=_mem(tmp_path),
+                         narrate=lambda kind, text: thoughts.append((kind, text)))
+    reply = ws._respond("hello there friend", recalled=[], confidence=None)
+    assert reply == "hey"
+    assert llm.ask_prompts == []              # no reasoning pass
+    assert not any("Light hits" in t for _, t in thoughts)   # no reasoning thoughts
+    assert "reasoning so far" not in (llm.stream_prompts[-1].lower() if llm.stream_prompts else "")
+
+
+def test_respond_fails_soft_when_reasoning_raises(tmp_path):
+    class Boom(ReasonLLM):
+        def ask(self, *a, **k):
+            raise RuntimeError("down")
+    llm = Boom(answer="still answered")
+    thoughts = []
+    ws = GlobalWorkspace(llm=llm, memory=_mem(tmp_path),
+                         narrate=lambda kind, text: thoughts.append((kind, text)))
+    reply = ws._respond("why would that ever happen", recalled=[], confidence=None)
+    assert reply == "still answered"          # answer pass still runs
+    assert "reasoning so far" not in llm.stream_prompts[-1].lower()   # no reasoning context added
