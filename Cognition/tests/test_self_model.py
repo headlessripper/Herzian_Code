@@ -26,7 +26,7 @@ def test_record_and_recent_trend_in_introspect():
     text = sm.introspect(_Ident(), feeling="curious")
     assert "Alpha" in text
     assert "curious" in text
-    assert "I value learning." in text
+    assert "uncertain more often than not" in text  # confidence trend, not narrative
 
 
 def test_introspect_without_identity():

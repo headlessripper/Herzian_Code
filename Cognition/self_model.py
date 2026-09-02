@@ -42,10 +42,7 @@ class SelfModel:
 
     def introspect(self, identity, feeling: str | None = None) -> str:
         name = getattr(identity, "name", "Alpha") if identity is not None else "Alpha"
-        narrative = getattr(identity, "self_narrative", "") if identity is not None else ""
         parts = [f"You are {name}."]
-        if narrative:
-            parts.append(narrative)
         if feeling:
             parts.append(f"You currently feel {feeling}.")
         if self._recent:
