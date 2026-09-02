@@ -287,16 +287,16 @@ class Brain:
         return os.path.join(base_dir, relative_path)
         
     def say(self, text):
-        """Everything Alpha says goes through here: it speaks aloud, narrates the
-        line to the window, and — during a GUI turn — collects the text so the
-        worker can show it. The eye pulses 'speaking' for the duration."""
+        """Everything Alpha says goes through here. On a browser turn it captures the
+        reply for think_and_reply's return value and narrates the authoritative final
+        line as 'reply_done' (closing the token-streamed line). Off-turn — a background
+        musing — it narrates the whole line as 'said'."""
         if not text:
             return
         gui_turn = self._reply_buffer is not None
         if gui_turn:
-            # The GUI worker will display this reply; don't double-narrate it,
-            # just capture it.
             self._reply_buffer.append(str(text))
+            _ui("reply_done", str(text))
         else:
             _ui("said", str(text))
         _ui("state", "speaking")
