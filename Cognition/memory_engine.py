@@ -29,16 +29,16 @@ import numpy as np
 log = logging.getLogger("alpha.memory")
 
 # ---- fusion weights (named so tuning is a one-line change) -----------------
-# Starting weights.
+# Tuned: recall clung to old conversational context instead of adapting to recent
+# turns, so recency is weighted up and activation down (W_SEM/W_EMO unchanged;
+# still sums to 1.0).
 W_SEM = 0.45
-W_ACT = 0.30
-W_REC = 0.15
+W_ACT = 0.20   # was 0.30
+W_REC = 0.25   # was 0.15
 W_EMO = 0.10
-# Conditional fallback — if recall clings to old conversational context instead of
-# adapting to instructions in recent turns, swap to these (recency up, activation
-# down; W_SEM/W_EMO unchanged; still sums to 1.0):
-#     W_ACT = 0.20
-#     W_REC = 0.25
+
+# Minimum semantic similarity for a memory to count as on-topic (primary tuning knob).
+SEM_FLOOR = 0.30
 
 # Max Euclidean distance over the affect space (valence in [-1,1], arousal in [0,1]).
 _DIST_MAX = math.sqrt(2.0 ** 2 + 1.0 ** 2)  # sqrt(5)
@@ -98,6 +98,8 @@ class MemoryController:
 
         hits: list[MemoryHit] = []
         for i, r in enumerate(rows):
+            if sem[i] < SEM_FLOOR:            # off-topic: excluded before ranking
+                continue
             score = W_SEM * sem[i] + W_ACT * act[i] + W_REC * rec[i] + W_EMO * cong[i]
             hits.append(MemoryHit(
                 text=r.content, score=score, semantic=sem[i], activation=act[i],
