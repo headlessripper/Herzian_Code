@@ -44,16 +44,9 @@ _TRIVIAL = {
 
 
 def _is_substantive(subject: str) -> bool:
-    """A real topic: non-empty, contains at least one word >= 4 chars, not trivial."""
+    """A real topic word: alphabetic, length >= 4, not a greeting/filler word."""
     s = (subject or "").strip().lower()
-    if not s or s in _TRIVIAL:
-        return False
-    # Allow multi-word subjects; check all are alphabetic
-    if not all(c.isalpha() or c.isspace() for c in s):
-        return False
-    # At least one word should be >= 4 characters
-    words = s.split()
-    return any(len(w) >= 4 for w in words) and all(w.isalpha() for w in words)
+    return s.isalpha() and len(s) >= 4 and s not in _TRIVIAL
 
 
 @dataclass

@@ -11,24 +11,24 @@ def test_tick_raises_boredom_and_social():
 
 def test_high_novelty_sparks_curiosity_about_subject():
     d = DriveSystem()
-    d.observe(novelty=1.0, interacted=True, subject="black holes")
-    assert d._spark_subject == "black holes"
+    d.observe(novelty=1.0, interacted=True, subject="combustion")
+    assert d._spark_subject == "combustion"
     assert d._levels["curiosity"] >= 0.85
     assert d._levels["social"] == 0.0  # interaction fully sates social need
 
 
 def test_low_novelty_does_not_spark_curiosity():
     d = DriveSystem()
-    d.observe(novelty=0.1, interacted=True, subject="the weather")
+    d.observe(novelty=0.1, interacted=True, subject="weather")
     assert d._spark_subject is None
     assert d.reflex(now=0.0) is None
 
 
 def test_curiosity_reflex_fires_same_turn_with_subject():
     d = DriveSystem()
-    d.observe(novelty=1.0, interacted=True, subject="black holes")
+    d.observe(novelty=1.0, interacted=True, subject="combustion")
     imp = d.reflex(now=100.0)
-    assert imp is not None and imp.kind == "curiosity" and "black holes" in imp.seed
+    assert imp is not None and imp.kind == "curiosity" and "combustion" in imp.seed
     # consumed: an immediate second reflex does not re-fire
     assert d.reflex(now=100.0) is None
 
