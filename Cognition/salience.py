@@ -17,7 +17,9 @@ _MEMORY_CUES = (
     "my name is", "my favorite", "my favourite",
     "i like", "i love", "i prefer", "i hate", "i want", "i need", "i live",
 )
-_HIGH_AROUSAL = {"excited", "angry", "anxious", "sad", "afraid", "elated", "furious"}
+# The activating emotions the affect system actually emits (Affect/affect.py _GRID):
+# a strongly-felt moment is worth remembering. Calm/neutral/pleasant-low are not.
+_HIGH_AROUSAL = {"excited", "alert", "distressed"}
 
 
 @dataclass
