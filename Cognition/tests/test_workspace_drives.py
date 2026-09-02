@@ -12,14 +12,17 @@ class FakeLLM:
         return self.reply
 
 
-def test_wants_appears_in_prompt(tmp_path):
+def test_wants_not_injected_into_reply_prompt(tmp_path):
     mem = GraphMemory(str(tmp_path / "m.sqlite"))
     d = DriveSystem()
     d._levels.update({"curiosity": 0.95, "boredom": 0.0, "social": 0.0})
+    assert d.wants()  # sanity: the drive actually has something to say
     llm = FakeLLM()
     ws = GlobalWorkspace(llm=llm, memory=mem, drives=d)
-    ws.process("tell me something")
-    assert "curious" in (llm.calls[-1][0]).lower()
+    ws._respond("tell me something", recalled=[])
+    prompt, system = llm.calls[-1]
+    assert d.wants() not in prompt
+    assert d.wants() not in (system or "")
 
 
 def test_no_drives_matches_phase2(tmp_path):
