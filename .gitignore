@@ -27,3 +27,6 @@ Alpha.py.bak_*
 
 # Secrets
 .env
+
+# Superpowers brainstorm mockups
+.superpowers/
