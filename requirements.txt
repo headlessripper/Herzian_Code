@@ -1,3 +1,5 @@
+--extra-index-url https://download.pytorch.org/whl/cu121
+# torch cu121 build; falls back to CPU wheels on machines without CUDA
 annotated-doc==0.0.5
 anyio==4.14.2
 attrs==26.1.0
