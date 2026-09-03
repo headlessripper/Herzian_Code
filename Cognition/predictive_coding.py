@@ -163,7 +163,11 @@ class PredictiveCodingMemory:
             return
         try:
             t = self._torch
-            data = t.load(self.path, map_location=self.device)
+            # weights_only=False: this is our own trusted checkpoint (a plain
+            # dict of arrays + a "sizes" list), not untrusted input. Pinning it
+            # explicitly silences the torch>=2.6 FutureWarning and keeps the
+            # load behavior stable across future torch versions.
+            data = t.load(self.path, map_location=self.device, weights_only=False)
             sizes = list(data["sizes"])
             if len(sizes) < 2 or sizes[0] != sizes[-1]:
                 raise ValueError("bad sizes")
