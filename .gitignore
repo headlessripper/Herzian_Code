@@ -19,6 +19,7 @@ venv/
 *.sqlite-shm
 *.db
 *.log
+*.npz
 
 # Backups / scratch
 *.bak

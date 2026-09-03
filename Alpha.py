@@ -401,6 +401,7 @@ class Brain:
             return
         try:
             from Cognition import GlobalWorkspace, EpisodicMemory, MemoryController, ProceduralMemory
+            from Cognition.plasticity import FastWeightMemory
             episodic = EpisodicMemory(self.mind.memory, reconsolidator=self.reconsolidator)
             controller = MemoryController(
                 memory=self.mind.memory,
@@ -409,6 +410,11 @@ class Brain:
                 affect=self.mind.affect,
             )
             reasoning_policy = ProceduralMemory(self.mind.memory, relation="reasoning")
+            try:
+                predictor = FastWeightMemory(path="alpha_fastweights.npz")
+            except Exception as e:
+                logging.error("Failed to build predictor: %s", e)
+                predictor = None
             self.workspace = GlobalWorkspace(
                 llm=LazyLLM(),
                 memory=self.mind.memory,
@@ -422,6 +428,7 @@ class Brain:
                 episodic=episodic,
                 controller=controller,
                 reasoning_policy=reasoning_policy,
+                predictor=predictor,
             )
             logging.info("GlobalWorkspace online (MemoryController Gen 1).")
         except Exception as e:
