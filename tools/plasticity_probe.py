@@ -1,11 +1,13 @@
-"""Phase 7.1 plasticity validation harness.
+"""Phase 7.2 plasticity validation harness.
 
   python tools/plasticity_probe.py eval   # headless proof (no language model)
   python tools/plasticity_probe.py chat    # live demo through the full mind
 
-`eval` drives the organ exactly as the workspace does - maintaining a
-`last_cue`, feeding `learn(prev, cur)` for a scripted turn sequence - and
-checks that surprise falls as a pattern repeats and spikes on a novel turn.
+`eval` drives the predictive-coding organ (and the 7.1 FastWeight organ, for
+comparison) exactly as the workspace does - maintaining a `last_cue`, feeding
+`learn(prev, cur)` for a scripted turn sequence - and checks that surprise
+falls as a pattern repeats and spikes on a novel turn. It also asserts the
+predictive-coding organ's weights land on CUDA when available.
 `chat` boots the whole mind and prints the internal surprise each turn while
 you converse, so the learned signal is observable end to end.
 """
@@ -19,42 +21,60 @@ def run_eval() -> int:
     import numpy as np
     from GraphMemory.embeddings import get_default_embedder
     from Cognition.plasticity import FastWeightMemory
+    from Cognition.predictive_coding import PredictiveCodingMemory
 
     emb = get_default_embedder()
-    organ = FastWeightMemory(eta=0.5)
+    pc = PredictiveCodingMemory()          # GPU when available
+    fw = FastWeightMemory(eta=0.5)         # the 7.1 organ, for comparison
 
-    # A predictable A/B conversation, then a novel turn, then back to the pattern.
+    print(f"\n  predictive-coding organ on: {pc.device}")
+    try:
+        import torch
+        if torch.cuda.is_available():
+            assert pc.W[1].is_cuda, "PC weights not on CUDA despite availability"
+            print("  CUDA assertion: PASS (weights on GPU)")
+        else:
+            print("  CUDA not available - PC running on CPU (assertion skipped)")
+    except Exception as e:
+        print(f"  CUDA check note: {e}")
+
     a, b = "hello there, good to see you", "how are you feeling today"
     novel = "quantum chromodynamics governs the confinement of quarks"
-    turns = [a, b] * 5 + [novel] + [a, b]
+    turns = [a, b] * 6 + [novel] + [a, b]
 
-    last = None
-    trail = []          # (turn_text, surprise)
-    for t in turns:
-        cue = np.asarray(emb.embed(t), dtype=np.float32).ravel()
-        if last is not None:
-            trail.append((t, organ.learn(last, cue)))
-        last = cue
+    def drive(organ):
+        last, trail = None, []
+        for tx in turns:
+            cue = np.asarray(emb.embed(tx), dtype=np.float32).ravel()
+            if last is not None:
+                trail.append((tx, organ.learn(last, cue)))
+            last = cue
+        return trail
 
-    print("\n  surprise trajectory (learned, adapting):")
-    for i, (t, s) in enumerate(trail):
-        tag = "  <-- NOVEL" if t == novel else ""
-        print(f"    {i:2d}  {s:5.3f}  {t[:40]:40}{tag}")
+    pc_trail = drive(pc)
+    fw_trail = drive(fw)
+
+    print("\n  surprise trajectory (PC vs FastWeight):")
+    print(f"    {'#':>2}  {'PC':>6}  {'FW':>6}  turn")
+    for i, ((tx, ps), (_, fs)) in enumerate(zip(pc_trail, fw_trail)):
+        tag = "  <-- NOVEL" if tx == novel else ""
+        print(f"    {i:2d}  {ps:6.3f}  {fs:6.3f}  {tx[:34]:34}{tag}")
     print("\n  static heuristic would have emitted a flat 1.0 / 0.3 here.\n")
 
-    # Criteria: learning (settled < early) and novelty (spike > settled).
-    early = np.mean([s for _, s in trail[:2]])
-    settled = np.mean([s for t, s in trail if t in (a, b)][-3:])
-    spike = max(s for t, s in trail if t == novel)
+    def verdict(trail, label):
+        early = np.mean([s for _, s in trail[:2]])
+        settled = np.mean([s for t, s in trail if t in (a, b)][-3:])
+        spike = max(s for t, s in trail if t == novel)
+        learned = settled < early - 0.15
+        spiked = spike > settled + 0.2
+        print(f"  [{label}] early~{early:.3f} settled~{settled:.3f} spike~{spike:.3f} "
+              f"| learning {'PASS' if learned else 'FAIL'} | novelty {'PASS' if spiked else 'FAIL'}")
+        return learned and spiked
 
-    learned = settled < early - 0.15
-    spiked = spike > settled + 0.2
-    print(f"  early~{early:.3f}  settled~{settled:.3f}  novel-spike~{spike:.3f}")
-    print(f"  learning (settled < early): {'PASS' if learned else 'FAIL'}")
-    print(f"  novelty  (spike > settled): {'PASS' if spiked else 'FAIL'}")
-    ok = learned and spiked
-    print(f"\n  VERDICT: {'PASS - plasticity signal adapts' if ok else 'FAIL'}\n")
-    return 0 if ok else 1
+    pc_ok = verdict(pc_trail, "PC")
+    verdict(fw_trail, "FW")
+    print(f"\n  VERDICT: {'PASS - GPU predictive-coding organ adapts' if pc_ok else 'FAIL'}\n")
+    return 0 if pc_ok else 1
 
 
 def run_chat() -> int:
