@@ -11,6 +11,8 @@ from __future__ import annotations
 import logging
 import re
 
+import numpy as np
+
 from .working_memory import WorkingMemory
 from .episodic import EpisodicMemory
 from .salience import SalienceGate
@@ -105,7 +107,7 @@ class GlobalWorkspace:
     def __init__(self, llm, memory, affect=None, identity=None, narrate=None,
                  working=None, episodic=None, salience=None,
                  self_model=None, user_model=None, drives=None, simulator=None,
-                 controller=None, reasoning_policy=None):
+                 controller=None, reasoning_policy=None, predictor=None):
         self.llm = llm
         self.memory = memory
         self.affect = affect
@@ -120,8 +122,10 @@ class GlobalWorkspace:
         self.simulator = simulator
         self.controller = controller
         self.reasoning_policy = reasoning_policy
+        self.predictor = predictor
         self._reward = RewardSignal()
         self._reasoning_choice = None   # (bucket, arm) chosen this turn, or None
+        self._last_cue = None           # previous turn's embedding, for the predictor
 
     # ---- the turn ---------------------------------------------------------
     def process(self, user_text: str) -> str:
@@ -369,9 +373,27 @@ class GlobalWorkspace:
             except Exception as e:
                 log.error("self model record failed: %s", e)
 
+        learned_surprise = None
+        if self.predictor is not None:
+            try:
+                cue = self._embed_turn(user_text)
+                if cue is not None:
+                    if self._last_cue is not None:
+                        learned_surprise = self.predictor.learn(self._last_cue, cue)
+                        self._say_thought(f"surprise {learned_surprise:.2f}")
+                    self._last_cue = cue
+                    try:
+                        self.predictor.save()
+                    except Exception:
+                        pass
+            except Exception as e:
+                log.error("predictor step failed: %s", e)
+                learned_surprise = None
+
         if self.affect is not None:
             try:
-                novelty = 1.0 if not recalled else 0.3
+                novelty = learned_surprise if learned_surprise is not None \
+                    else (1.0 if not recalled else 0.3)
                 new_feeling = self.affect.update(surprise=novelty,
                                                  rpe=_valence(user_text))
                 self.narrate("feeling", new_feeling)
@@ -380,7 +402,8 @@ class GlobalWorkspace:
 
         if self.drives is not None:
             try:
-                novelty = 1.0 if not recalled else 0.3
+                novelty = learned_surprise if learned_surprise is not None \
+                    else (1.0 if not recalled else 0.3)
                 subject = cues[0] if cues else ""
                 self.drives.observe(novelty, interacted=True, subject=subject)
             except Exception as e:
@@ -396,6 +419,16 @@ class GlobalWorkspace:
                 self.reasoning_policy.reinforce(bucket, arm, reward)
             except Exception as e:
                 log.error("reasoning reinforce failed: %s", e)
+
+    def _embed_turn(self, text: str):
+        """Embed a turn into the organ's cue space; None on any failure."""
+        try:
+            emb = self.memory.embedder.embed(text)
+        except Exception as e:
+            log.error("turn embed failed: %s", e)
+            return None
+        v = np.asarray(emb, dtype=np.float32).ravel()
+        return v if v.size and np.all(np.isfinite(v)) else None
 
     # ---- narration --------------------------------------------------------
     def _say_thought(self, text: str) -> None:
