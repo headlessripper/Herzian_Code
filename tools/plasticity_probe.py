@@ -3,8 +3,8 @@
   python tools/plasticity_probe.py eval   # headless proof (no language model)
   python tools/plasticity_probe.py chat    # live demo through the full mind
 
-`eval` drives the organ exactly as the workspace does — maintaining a
-`last_cue`, feeding `learn(prev, cur)` for a scripted turn sequence — and
+`eval` drives the organ exactly as the workspace does - maintaining a
+`last_cue`, feeding `learn(prev, cur)` for a scripted turn sequence - and
 checks that surprise falls as a pattern repeats and spikes on a novel turn.
 `chat` boots the whole mind and prints the internal surprise each turn while
 you converse, so the learned signal is observable end to end.
@@ -49,11 +49,11 @@ def run_eval() -> int:
 
     learned = settled < early - 0.15
     spiked = spike > settled + 0.2
-    print(f"  early≈{early:.3f}  settled≈{settled:.3f}  novel-spike≈{spike:.3f}")
+    print(f"  early~{early:.3f}  settled~{settled:.3f}  novel-spike~{spike:.3f}")
     print(f"  learning (settled < early): {'PASS' if learned else 'FAIL'}")
     print(f"  novelty  (spike > settled): {'PASS' if spiked else 'FAIL'}")
     ok = learned and spiked
-    print(f"\n  VERDICT: {'PASS — plasticity signal adapts' if ok else 'FAIL'}\n")
+    print(f"\n  VERDICT: {'PASS - plasticity signal adapts' if ok else 'FAIL'}\n")
     return 0 if ok else 1
 
 
@@ -99,6 +99,10 @@ def run_chat() -> int:
 
 
 def main() -> int:
+    try:
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        pass
     mode = sys.argv[1] if len(sys.argv) > 1 else "eval"
     if mode == "eval":
         return run_eval()
