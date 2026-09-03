@@ -411,10 +411,15 @@ class Brain:
             )
             reasoning_policy = ProceduralMemory(self.mind.memory, relation="reasoning")
             try:
-                predictor = FastWeightMemory(path="alpha_fastweights.npz")
+                from Cognition.predictive_coding import PredictiveCodingMemory
+                predictor = PredictiveCodingMemory(path="alpha_pc_net.pt")
             except Exception as e:
-                logging.error("Failed to build predictor: %s", e)
-                predictor = None
+                logging.error("PredictiveCoding unavailable (%s); using FastWeightMemory", e)
+                try:
+                    predictor = FastWeightMemory(path="alpha_fastweights.npz")
+                except Exception as e2:
+                    logging.error("Failed to build predictor: %s", e2)
+                    predictor = None
             self.workspace = GlobalWorkspace(
                 llm=LazyLLM(),
                 memory=self.mind.memory,

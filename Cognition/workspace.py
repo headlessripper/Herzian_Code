@@ -345,8 +345,29 @@ class GlobalWorkspace:
     def _reflect(self, user_text: str, reply: str, recalled: list[str],
                  cues: list[str]) -> None:
         feeling = self._feeling()
+
+        # Plastic organ first: predict prev->now, learn, surface the surprise.
+        # Runs before salience so the learned signal can gate encoding.
+        learned_surprise = None
+        if self.predictor is not None:
+            try:
+                cue = self._embed_turn(user_text)
+                if cue is not None:
+                    if self._last_cue is not None:
+                        learned_surprise = self.predictor.learn(self._last_cue, cue)
+                        self._say_thought(f"surprise {learned_surprise:.2f}")
+                    self._last_cue = cue
+                    try:
+                        self.predictor.save()
+                    except Exception:
+                        pass
+            except Exception as e:
+                log.error("predictor step failed: %s", e)
+                learned_surprise = None
+
         try:
-            sal = self.salience.assess(user_text, recalled, feeling)
+            sal = self.salience.assess(user_text, recalled, feeling,
+                                       surprise=learned_surprise)
         except Exception as e:
             log.error("salience failed: %s", e)
             sal = None
@@ -372,23 +393,6 @@ class GlobalWorkspace:
                 self.self_model.record(self.self_model.assess(recalled, feeling))
             except Exception as e:
                 log.error("self model record failed: %s", e)
-
-        learned_surprise = None
-        if self.predictor is not None:
-            try:
-                cue = self._embed_turn(user_text)
-                if cue is not None:
-                    if self._last_cue is not None:
-                        learned_surprise = self.predictor.learn(self._last_cue, cue)
-                        self._say_thought(f"surprise {learned_surprise:.2f}")
-                    self._last_cue = cue
-                    try:
-                        self.predictor.save()
-                    except Exception:
-                        pass
-            except Exception as e:
-                log.error("predictor step failed: %s", e)
-                learned_surprise = None
 
         if self.affect is not None:
             try:

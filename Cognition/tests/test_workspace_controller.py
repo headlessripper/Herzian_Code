@@ -37,7 +37,7 @@ class _Sal:
 
 class FakeSalience:
     """Forces encoding so the test is about the emotion pass-through, not heuristics."""
-    def assess(self, user_text, recalled, feeling):
+    def assess(self, user_text, recalled, feeling=None, surprise=None):
         return _Sal()
 
 

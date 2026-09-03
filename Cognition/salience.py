@@ -20,6 +20,7 @@ _MEMORY_CUES = (
 # The activating emotions the affect system actually emits (Affect/affect.py _GRID):
 # a strongly-felt moment is worth remembering. Calm/neutral/pleasant-low are not.
 _HIGH_AROUSAL = {"excited", "alert", "distressed"}
+_SURPRISE_ENCODE = 0.5   # learned prediction-error at/above this is worth encoding
 
 
 @dataclass
@@ -33,7 +34,8 @@ class SalienceGate:
     def __init__(self, min_words: int = 3):
         self.min_words = min_words
 
-    def assess(self, user_text: str, recalled, feeling: str | None = None) -> Salience:
+    def assess(self, user_text: str, recalled, feeling: str | None = None,
+               surprise: float | None = None) -> Salience:
         text = (user_text or "").strip().lower()
         if len(text.split()) < self.min_words:
             return Salience(False, "too short", 0.0)
@@ -45,7 +47,13 @@ class SalienceGate:
         if feeling and feeling.lower() in _HIGH_AROUSAL:
             return Salience(True, f"high arousal: {feeling}", 1.0)
 
-        recalled_count = len(recalled) if recalled else 0
+        if surprise is not None:                       # learned plastic signal
+            if surprise >= _SURPRISE_ENCODE:
+                return Salience(True, f"surprising ({surprise:.2f})",
+                                min(max(surprise, 0.0), 1.0))
+            return Salience(False, f"unsurprising ({surprise:.2f})", 0.1)
+
+        recalled_count = len(recalled) if recalled else 0   # 7.1 fallback
         if recalled_count == 0:
             return Salience(True, "novel (nothing recalled)", 0.3)
 

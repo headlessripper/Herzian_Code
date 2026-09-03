@@ -20,6 +20,7 @@ venv/
 *.db
 *.log
 *.npz
+*.pt
 
 # Backups / scratch
 *.bak
