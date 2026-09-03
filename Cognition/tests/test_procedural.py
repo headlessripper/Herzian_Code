@@ -38,3 +38,32 @@ def test_failure_weakens_habit(tmp_path):
     strong = pm.bias("s", "a")
     pm.record("s", "a", success=False)
     assert pm.bias("s", "a") <= strong
+
+
+def test_reinforce_positive_raises_bias(tmp_path):
+    from GraphMemory.graph_memory import GraphMemory
+    mem = GraphMemory(str(tmp_path / "m.sqlite"))
+    pm = ProceduralMemory(mem)
+    before = pm.bias("greet", "wave")
+    pm.reinforce("greet", "wave", 0.8)
+    assert pm.bias("greet", "wave") > before
+
+
+def test_reinforce_negative_lowers_bias(tmp_path):
+    from GraphMemory.graph_memory import GraphMemory
+    mem = GraphMemory(str(tmp_path / "m.sqlite"))
+    pm = ProceduralMemory(mem)
+    pm.reinforce("greet", "wave", 1.0)      # build some strength
+    high = pm.bias("greet", "wave")
+    pm.reinforce("greet", "wave", -1.0)     # then punish
+    assert pm.bias("greet", "wave") < high
+
+
+def test_reinforce_zero_is_noop(tmp_path):
+    from GraphMemory.graph_memory import GraphMemory
+    mem = GraphMemory(str(tmp_path / "m.sqlite"))
+    pm = ProceduralMemory(mem)
+    pm.reinforce("s", "a", 1.0)
+    b = pm.bias("s", "a")
+    pm.reinforce("s", "a", 0.0)
+    assert pm.bias("s", "a") == b
