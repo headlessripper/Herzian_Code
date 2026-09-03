@@ -84,7 +84,7 @@ The organ predicts **the next turn's representation from the current turn's**, a
   Applied at **both** workspace.py:374 (affect.update surprise=) and workspace.py:383 (drives.observe). `rpe=_valence(user_text)` and every other argument are unchanged.
 
 - **Narration:** when a learned surprise is used, emit one `thought` via the existing `_say_thought` (e.g. `f"surprise {learned_surprise:.2f}"`) so the adapting signal is *visible* in the UI and the transcript — no new event type, no frontend change. Skipped on the heuristic path (keeps non-predictor turns byte-identical).
-- **Save cadence:** the organ is persisted on the same checkpoint the memory already takes (`self.memory.checkpoint()` in `_reflect`), guarded fail-soft.
+- **Save cadence:** the organ persists its weights each turn via `self.predictor.save()` in `_reflect`, guarded fail-soft (a ~590 KB `.npz` write, harmless for a local PoC; a future organ can throttle this).
 
 The turn representation is the **user turn's** embedding (Alpha's input side — "where is this conversation going"). Keeping it to one vector keeps the PoC legible; 7.2 can enrich the representation behind the same seam.
 
