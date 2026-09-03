@@ -30,13 +30,21 @@ def run_eval() -> int:
     print(f"\n  predictive-coding organ on: {pc.device}")
     try:
         import torch
-        if torch.cuda.is_available():
-            assert pc.W[1].is_cuda, "PC weights not on CUDA despite availability"
-            print("  CUDA assertion: PASS (weights on GPU)")
-        else:
-            print("  CUDA not available - PC running on CPU (assertion skipped)")
     except Exception as e:
+        torch = None
+        cuda_ok = True
         print(f"  CUDA check note: {e}")
+
+    if torch is not None:
+        if torch.cuda.is_available():
+            cuda_ok = bool(pc.W[1].is_cuda)
+            if cuda_ok:
+                print("  CUDA assertion: PASS (weights on GPU)")
+            else:
+                print("  CUDA assertion: FAIL (weights not on GPU despite CUDA available)")
+        else:
+            cuda_ok = True
+            print("  CUDA not available - PC running on CPU (assertion skipped)")
 
     a, b = "hello there, good to see you", "how are you feeling today"
     novel = "quantum chromodynamics governs the confinement of quarks"
@@ -73,8 +81,9 @@ def run_eval() -> int:
 
     pc_ok = verdict(pc_trail, "PC")
     verdict(fw_trail, "FW")
-    print(f"\n  VERDICT: {'PASS - GPU predictive-coding organ adapts' if pc_ok else 'FAIL'}\n")
-    return 0 if pc_ok else 1
+    ok = pc_ok and cuda_ok
+    print(f"\n  VERDICT: {'PASS - GPU predictive-coding organ adapts' if ok else 'FAIL'}\n")
+    return 0 if ok else 1
 
 
 def run_chat() -> int:
