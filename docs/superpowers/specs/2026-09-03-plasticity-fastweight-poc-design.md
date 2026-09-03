@@ -47,8 +47,8 @@ A single associative weight matrix `W` (shape `dim × dim`, numpy float32), lear
 
 - **Lazy sizing:** `W` is `None` until the first vector arrives; its length fixes `dim`. This avoids hard-coding the embedder's dimension (MiniLM = 384) and survives an embedder swap by resetting on dimension mismatch at load time.
 - **Predict:** `predict(cue) = W @ cue` (zero vector when `W` is `None`).
-- **Surprise (bounded contract):** cosine distance between prediction and target,
-  `surprise = clamp((1 − cos(pred, target)) / 2, 0, 1)`; when `‖pred‖ == 0` (untrained), `surprise = 1.0` (untrained = maximally surprised — correct).
+- **Surprise (bounded contract):** normalized prediction-error magnitude,
+  `surprise = clamp(‖target − pred‖ / ‖target‖, 0, 1)`; when `‖target‖ == 0`, `surprise = 1.0`. Untrained (`W is None`, `pred == 0`) gives `‖target‖/‖target‖ = 1.0` — maximally surprised, correct. This yields a smooth geometric decay (`≈ (1−η)ⁿ`) as a pair repeats, which demonstrates gradual learning more convincingly than a one-shot cosine collapse.
 - **Learn (delta rule):** `e = target − predict(cue)`; `W += η · outer(e, cue)` with learning rate `η` (default `0.5`). Return the surprise computed *before* the update.
 - **Dynamics that make it a valid PoC:** for a repeated `(cue, target)` pair, `predict(cue)` converges toward `target`, so surprise → 0. For a cue whose association was never learned, prediction is off, so surprise stays high. This monotone decay-on-repetition / spike-on-novelty is exactly what we validate.
 - **Stability:** optional weight-norm clip (`‖W‖_F ≤ W_MAX`, default large) so runaway inputs cannot blow up the matrix. Pure numpy, microseconds per turn.
