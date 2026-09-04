@@ -568,7 +568,20 @@ class GlobalWorkspace:
                 novelty = learned_surprise if learned_surprise is not None \
                     else (1.0 if not recalled else 0.3)
                 subject = cues[0] if cues else ""
-                self.drives.observe(novelty, interacted=True, subject=subject)
+                if appraisal is not None:
+                    # THE SEAM: only on an appraiser-wired turn does drives get
+                    # an appraised concept (preferred over the raw keyword
+                    # token) and a per-turn homeostatic decay -- with
+                    # appraiser=None this stays the exact call it always was.
+                    concept = appraisal.concepts[0] if appraisal.concepts else None
+                    self.drives.observe(novelty, interacted=True, subject=subject,
+                                        concept=concept)
+                    try:
+                        self.drives.decay_step()
+                    except Exception as e:
+                        log.error("drives decay_step failed: %s", e)
+                else:
+                    self.drives.observe(novelty, interacted=True, subject=subject)
             except Exception as e:
                 log.error("drives observe failed: %s", e)
 
@@ -593,12 +606,25 @@ class GlobalWorkspace:
         prev_surprise = getattr(self, "_prev_surprise", 1.0)
         recall_thr = getattr(self, "_recall_thr", None)
         encode_thr = getattr(self, "_encode_thr", None)
+        # `appraisal.relevance` is computed in process() against recalled=[]
+        # (recall hasn't run yet at that point in the turn), so it is
+        # permanently 0.0 and unusable as a usefulness signal here. Recompute
+        # relevance against THIS turn's ACTUAL recalled context instead --
+        # fail-soft to 0.0, exactly like Appraiser.relevance/_relevance already
+        # are, so a bad embed/appraiser here never breaks the turn.
+        turn_relevance = 0.0
+        if appraisal is not None and self.appraiser is not None:
+            try:
+                turn_relevance = self.appraiser.relevance(user_text, recalled)
+            except Exception as e:
+                log.error("turn relevance recompute failed: %s", e)
+                turn_relevance = 0.0
         if (recall_thr is not None and appraisal is not None
                 and learned_surprise is not None):
             # Recall was useful if what surfaced was relevant AND surprise
             # dropped vs last turn. learned_surprise is only compared once we
             # know it isn't None -- never compare a float threshold to None.
-            useful = (appraisal.relevance >= 0.4) and (learned_surprise < prev_surprise)
+            useful = (turn_relevance >= 0.4) and (learned_surprise < prev_surprise)
             for c in getattr(self, "_last_recall_acts", []):
                 try:
                     recall_thr.observe(sample=c, useful=useful)
@@ -609,7 +635,7 @@ class GlobalWorkspace:
                 high_arousal = feeling in _HIGH_AROUSAL
                 encode_thr.observe(
                     sample=appraisal.worth_remembering,
-                    useful=(appraisal.relevance >= 0.4
+                    useful=(turn_relevance >= 0.4
                             or abs(appraisal.sentiment) >= 0.5
                             or high_arousal))
             except Exception as e:

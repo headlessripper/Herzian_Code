@@ -104,6 +104,20 @@ class Appraiser:
     def concepts_of(self, text) -> list[str]:
         return self.appraise(text, [], "").concepts
 
+    def relevance(self, user_text, recalled) -> float:
+        """Public entry point for recomputing relevance against a specific
+        recalled context, independent of `appraise()`'s own (necessarily
+        stranded) `relevance` field. `process()` calls `appraise()` before
+        recall runs, so `Appraisal.relevance` is always 0.0 at turn time;
+        callers that need relevance against THIS turn's actual recall
+        (e.g. `_reflect`'s predictive-usefulness learning) should call this
+        instead. Delegates to `_relevance`; same fail-soft contract (returns
+        0.0 on any error or empty `recalled`)."""
+        try:
+            return self._relevance(user_text, recalled)
+        except Exception:
+            return 0.0
+
     def _relevance(self, user_text, recalled) -> float:
         if not recalled:
             return 0.0
