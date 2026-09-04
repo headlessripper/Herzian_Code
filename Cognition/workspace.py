@@ -228,19 +228,6 @@ class GlobalWorkspace:
             return []
 
     # ---- concept encode / concept-spread recall ---------------------------
-    def _encode_turn(self, text: str, worth: float, valence=None, arousal=None) -> None:
-        """Encode a turn under this turn's appraised concepts (if any), and seed
-        `similar_to` edges so spreading activation can cross a semantic gap even
-        before co-occurrence is observed. Fail-soft: never raises."""
-        appraisal = getattr(self, "_appraisal", None)
-        concepts = appraisal.concepts if appraisal else []
-        try:
-            self.memory.remember(text, mentions=concepts or None,
-                                 valence=valence, arousal=arousal)
-            self._seed_similar(concepts)        # semantic seeding edges
-        except Exception as e:
-            log.error("encode failed: %s", e)
-
     def _seed_similar(self, concepts: list[str], k: int = 3, floor: float = 0.5) -> None:
         """For each concept, relate it to its top-k most cosine-similar existing
         graph nodes (>= floor). Fail-soft per concept — one bad embed never stops
@@ -527,9 +514,19 @@ class GlobalWorkspace:
             try:
                 val = getattr(self.affect, "valence", None) if self.affect is not None else None
                 aro = getattr(self.affect, "arousal", None) if self.affect is not None else None
-                self.episodic.encode(user_text, reply, feeling, mentions=cues,
+                # THE SEAM: once an appraiser is wired, live encoding stores the
+                # turn under its APPRAISED concepts (e.g. "math"), not the raw
+                # keyword cues -- that's what lets a later, textually-unrelated
+                # turn find it via concept-spread recall (falls back to cues
+                # only if the appraiser produced no concepts this turn). With
+                # appraiser=None this is byte-identical to before: mentions=cues.
+                mentions = ((appraisal.concepts or cues) if appraisal is not None
+                           else cues)
+                self.episodic.encode(user_text, reply, feeling, mentions=mentions,
                                      valence=val, arousal=aro,
                                      gist=self._gist(user_text, reply, feeling))
+                if appraisal is not None:
+                    self._seed_similar(appraisal.concepts)   # semantic seeding edges
                 self.memory.checkpoint()
                 self._say_thought(f"remembering this ({sal.reason})")
             except Exception as e:
