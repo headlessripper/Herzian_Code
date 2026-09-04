@@ -15,6 +15,13 @@ if (typeof document !== "undefined") {
 
   let openReply = null;   // the Alpha turn currently being streamed, or null
 
+  function scrollToBottom() {
+    stream.scrollTo({
+      top: stream.scrollHeight,
+      behavior: "smooth"
+    });
+  }
+
   function turn(who) {
     const t = document.createElement("div"); t.className = "turn";
     const m = document.createElement("div"); m.className = "margin";
@@ -23,13 +30,14 @@ if (typeof document !== "undefined") {
     c.querySelector(".who").textContent = who;
     t.appendChild(m); t.appendChild(c);
     stream.appendChild(t);
-    window.scrollTo(0, document.body.scrollHeight);
+    scrollToBottom();
     return { row: t, margin: m, body: c.querySelector(".body") };
   }
 
   function youSaid(text) {
     const t = turn("You"); t.body.classList.add("you"); t.body.textContent = text;
   }
+
   function ensureOpenReply() {
     if (!openReply) {
       openReply = turn("Alpha");
@@ -40,20 +48,25 @@ if (typeof document !== "undefined") {
     }
     return openReply;
   }
+
   function appendDelta(tok) {
     const r = ensureOpenReply();
     r.acc.push(tok);
     r.cursor.insertAdjacentText("beforebegin", tok);
-    window.scrollTo(0, document.body.scrollHeight);
+    scrollToBottom();
   }
+
   function finishReply(finalText) {
     const r = ensureOpenReply();
     r.body.textContent = assembleReply(r.acc, finalText);   // authoritative
     openReply = null;
+    scrollToBottom();
   }
+
   function wholeLine(text) {   // an unsolicited 'said' (background musing)
     const t = turn("Alpha"); t.body.textContent = text;
   }
+
   function marginNote(text, tick) {
     // attach to the open reply's margin if any, else the last Alpha turn
     const target = openReply ? openReply.margin
@@ -66,6 +79,19 @@ if (typeof document !== "undefined") {
     n.className = "note" + (tick ? " tick" : "");
     n.textContent = text;
     target.appendChild(n);
+    scrollToBottom();
+  }
+
+  function updateAccent(hex) {
+    root.style.setProperty("--acc", hex);
+    // Convert HEX to RGBA for smooth CSS radial glows & soft accents
+    if (hex.startsWith("#") && hex.length === 7) {
+      const r = parseInt(hex.slice(1, 3), 16);
+      const g = parseInt(hex.slice(3, 5), 16);
+      const b = parseInt(hex.slice(5, 7), 16);
+      root.style.setProperty("--acc-glow", `rgba(${r}, ${g}, ${b}, 0.25)`);
+      root.style.setProperty("--acc-subtle", `rgba(${r}, ${g}, ${b}, 0.08)`);
+    }
   }
 
   const es = new EventSource("/stream");
@@ -75,7 +101,8 @@ if (typeof document !== "undefined") {
   es.addEventListener("thought", e => marginNote(JSON.parse(e.data), false));
   es.addEventListener("feeling", e => {
     const word = JSON.parse(e.data);
-    root.style.setProperty("--acc", accentFor(word));
+    const hex = accentFor(word);
+    updateAccent(hex);
     moodEl.textContent = String(word).toUpperCase();
   });
   es.addEventListener("state", e => {
@@ -95,7 +122,7 @@ if (typeof document !== "undefined") {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ message: msg })
     });
-    if (resp.status === 409) {   // busy — restore the text, mark the composer
+    if (resp.status === 409) {   // busy restore the text, mark the composer
       input.value = msg; form.classList.add("busy");
       setTimeout(() => form.classList.remove("busy"), 800);
     }

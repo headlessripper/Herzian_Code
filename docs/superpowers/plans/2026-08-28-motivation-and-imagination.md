@@ -12,17 +12,17 @@
 
 - Fully offline; **no new third-party dependencies** (stdlib + existing packages only).
 - Platform Windows; run Python via `.venv/Scripts/python.exe` (pytest, py_compile).
-- Unit tests must pass with **no model, no GUI, no audio device, and without launching any real app or browser** — actions take injected launchers/openers/timers that tests substitute.
-- Every stage fails soft — a failed action logs + returns an error label (and Alpha says it couldn't), never crashes the turn; IntentGate/InhibitionControl/Simulator/DriveSystem never raise out.
+- Unit tests must pass with **no model, no GUI, no audio device, and without launching any real app or browser** actions take injected launchers/openers/timers that tests substitute.
+- Every stage fails soft a failed action logs + returns an error label (and Alpha says it couldn't), never crashes the turn; IntentGate/InhibitionControl/Simulator/DriveSystem never raise out.
 - **No Phase 2 regression:** with `drives=None` and `simulator=None`, `GlobalWorkspace.process` behaves exactly as Phase 2; with intent gating absent, `Brain.think` still converses.
 - **Safety:** `InhibitionControl` denies destructive/sensitive intents (delete/erase/format, credentials/passwords, buy/sell/transfer/pay, system/security settings). Alpha never performs a prohibited action. `open_app` launches by app *name*, never an arbitrary path from user text.
 - `Alpha.py` and `test.py` kept **byte-identical**: after editing `Alpha.py`, `cp Alpha.py test.py`.
-- `pytest.ini` already exists with `addopts = -m "not integration"` — do NOT create another.
+- `pytest.ini` already exists with `addopts = -m "not integration"` do NOT create another.
 - Run a single test: `.venv/Scripts/python.exe -m pytest <path>::<name> -v`.
 
 ---
 
-### Task 1: DriveSystem — intrinsic motivation
+### Task 1: DriveSystem intrinsic motivation
 
 **Files:**
 - Create: `Cognition/drives.py`
@@ -32,7 +32,7 @@
 - Consumes: nothing (pure Python + stdlib json/time).
 - Produces:
   - `Impulse(kind: str, seed: str)` dataclass.
-  - `DriveSystem(path: str | None = None, rng=None)` with `tick(dt: float) -> None`, `observe(novelty: float, interacted: bool, subject: str = "") -> None`, `wants() -> str`, `reflex(now: float | None = None) -> Impulse | None` (curiosity, content-triggered, same-turn), `impulse(now: float | None = None) -> Impulse | None` (boredom/social, homeostatic, background loop), `save() -> None`, classmethod `load(path, rng=None) -> DriveSystem`. `rng` (a `random.Random`) is injectable so the **randomized** cooldown is deterministic in tests; after any self-initiation fires, the next allowed time for that drive is `now + rng.uniform(COOLDOWN_MIN, COOLDOWN_MAX)` — never a fixed cadence. **Curiosity is a reflex to content** (a novel thing Alpha can't recall sparks a wonder about that specific subject), not a time-driven tank; boredom and social need are homeostatic (rise with time).
+  - `DriveSystem(path: str | None = None, rng=None)` with `tick(dt: float) -> None`, `observe(novelty: float, interacted: bool, subject: str = "") -> None`, `wants() -> str`, `reflex(now: float | None = None) -> Impulse | None` (curiosity, content-triggered, same-turn), `impulse(now: float | None = None) -> Impulse | None` (boredom/social, homeostatic, background loop), `save() -> None`, classmethod `load(path, rng=None) -> DriveSystem`. `rng` (a `random.Random`) is injectable so the **randomized** cooldown is deterministic in tests; after any self-initiation fires, the next allowed time for that drive is `now + rng.uniform(COOLDOWN_MIN, COOLDOWN_MAX)` never a fixed cadence. **Curiosity is a reflex to content** (a novel thing Alpha can't recall sparks a wonder about that specific subject), not a time-driven tank; boredom and social need are homeostatic (rise with time).
 
 - [ ] **Step 1: Write the failing test**
 
@@ -131,18 +131,18 @@ def test_load_missing_file_neutral(tmp_path):
 - [ ] **Step 2: Run test to verify it fails**
 
 Run: `.venv/Scripts/python.exe -m pytest Cognition/tests/test_drives.py -v`
-Expected: FAIL — `ModuleNotFoundError: No module named 'Cognition.drives'`.
+Expected: FAIL `ModuleNotFoundError: No module named 'Cognition.drives'`.
 
 - [ ] **Step 3: Write the implementation**
 
 Create `Cognition/drives.py`:
 
 ```python
-"""DriveSystem — Alpha's intrinsic motivation.
+"""DriveSystem Alpha's intrinsic motivation.
 
 Three homeostatic drives (curiosity, boredom, social need) rise with time and are
 sated by events. They shade replies (`wants()`), and when one crosses threshold past
-its cooldown they produce an `Impulse` — a seed for a self-initiated line. This is
+its cooldown they produce an `Impulse` a seed for a self-initiated line. This is
 what gives Alpha wants of its own and an inner life between turns.
 """
 
@@ -157,13 +157,13 @@ from dataclasses import dataclass
 
 log = logging.getLogger("alpha.cognition")
 
-# Boredom and social need are homeostatic — they rise with time. Curiosity is NOT
+# Boredom and social need are homeostatic they rise with time. Curiosity is NOT
 # time-driven: it is a reflex, sparked by content (a novel thing Alpha can't recall).
 _RISE = {"boredom": 1.0 / 1800.0, "social": 1.0 / 900.0}
 _THRESHOLD = 0.85
 _SPARK_NOVELTY = 0.7   # novelty at/above this (an information gap) sparks curiosity
 # The cooldown after any self-initiation is RANDOMIZED in this range (seconds), never
-# fixed — so Alpha's spontaneity has a human, unpredictable rhythm, not a metronome.
+# fixed so Alpha's spontaneity has a human, unpredictable rhythm, not a metronome.
 COOLDOWN_MIN = 120.0
 COOLDOWN_MAX = 600.0
 # Seeds for the homeostatic (background-loop) drives; curiosity's seed is built live
@@ -245,7 +245,7 @@ class DriveSystem:
     def impulse(self, now: float | None = None) -> "Impulse | None":
         """Homeostatic self-initiation for the background loop: boredom and social need
         rise with time and fire when they cross threshold (past a randomized cooldown).
-        Curiosity is not here — it is a same-turn reflex (see reflex())."""
+        Curiosity is not here it is a same-turn reflex (see reflex())."""
         now = time.time() if now is None else now
         for name in ("social", "boredom"):
             if self._levels[name] >= _THRESHOLD and now >= self._cooldown_until[name]:
@@ -301,7 +301,7 @@ git commit -m "feat: DriveSystem intrinsic motivation"
 
 ---
 
-### Task 2: IntentGate + InhibitionControl — classify and gate actions
+### Task 2: IntentGate + InhibitionControl classify and gate actions
 
 **Files:**
 - Create: `Cognition/intent.py`
@@ -371,20 +371,20 @@ def test_route_modes():
 - [ ] **Step 2: Run test to verify it fails**
 
 Run: `.venv/Scripts/python.exe -m pytest Cognition/tests/test_intent.py -v`
-Expected: FAIL — `ModuleNotFoundError: No module named 'Cognition.intent'`.
+Expected: FAIL `ModuleNotFoundError: No module named 'Cognition.intent'`.
 
 - [ ] **Step 3: Write the implementation**
 
 Create `Cognition/intent.py`:
 
 ```python
-"""IntentGate + InhibitionControl — the front gate of the turn.
+"""IntentGate + InhibitionControl the front gate of the turn.
 
 IntentGate decides, deterministically and with high precision, whether an utterance
 is a genuine ACTION request (and which action + argument) or ordinary conversation.
 InhibitionControl is the veto: it refuses destructive or sensitive actions. `route`
 combines them into the decision Brain.think acts on. Ambiguous phrasing always stays
-conversation — this is what keeps action-selection from ever hijacking talk again.
+conversation this is what keeps action-selection from ever hijacking talk again.
 """
 
 from __future__ import annotations
@@ -448,7 +448,7 @@ class InhibitionControl:
         haystack = f"{intent.action} {intent.args}".lower()
         for bad in _DENY:
             if bad in haystack:
-                return Verdict(False, "I won't do that — it looks destructive or sensitive, "
+                return Verdict(False, "I won't do that it looks destructive or sensitive, "
                                       "so I'd rather you do it yourself.")
         return Verdict(True, "")
 
@@ -478,7 +478,7 @@ git commit -m "feat: IntentGate + InhibitionControl action gating"
 
 ---
 
-### Task 3: Simulator — mental simulation
+### Task 3: Simulator mental simulation
 
 **Files:**
 - Create: `Cognition/imagination.py`
@@ -541,16 +541,16 @@ def test_consequence_check_fails_soft():
 - [ ] **Step 2: Run test to verify it fails**
 
 Run: `.venv/Scripts/python.exe -m pytest Cognition/tests/test_imagination.py -v`
-Expected: FAIL — `ModuleNotFoundError: No module named 'Cognition.imagination'`.
+Expected: FAIL `ModuleNotFoundError: No module named 'Cognition.imagination'`.
 
 - [ ] **Step 3: Write the implementation**
 
 Create `Cognition/imagination.py`:
 
 ```python
-"""Simulator — Alpha's imagination: think before acting.
+"""Simulator Alpha's imagination: think before acting.
 
-Two modes. `foresee` is model-based action lookahead — it reuses the WorldModel's
+Two modes. `foresee` is model-based action lookahead it reuses the WorldModel's
 learned situation→action→outcome statistics (cheap, no LLM), the same foresight the
 Planner uses, exposed cleanly. `consequence_check` is a sparing LLM "what if" for
 conversation: imagine how a draft reply would land, so the caller can reconsider.
@@ -619,7 +619,7 @@ git commit -m "feat: Simulator mental simulation"
 
 ---
 
-### Task 4: actions.py — real, testable action handlers
+### Task 4: actions.py real, testable action handlers
 
 **Files:**
 - Create: `Cognition/actions.py`
@@ -686,14 +686,14 @@ def test_schedule_reminder_bad_time():
 - [ ] **Step 2: Run test to verify it fails**
 
 Run: `.venv/Scripts/python.exe -m pytest Cognition/tests/test_actions.py -v`
-Expected: FAIL — `ModuleNotFoundError: No module named 'Cognition.actions'`.
+Expected: FAIL `ModuleNotFoundError: No module named 'Cognition.actions'`.
 
 - [ ] **Step 3: Write the implementation**
 
 Create `Cognition/actions.py`:
 
 ```python
-"""actions.py — Alpha's real capabilities, as small fail-soft functions.
+"""actions.py Alpha's real capabilities, as small fail-soft functions.
 
 Each side-effecting dependency (app launcher, browser opener, timer) is injected so
 the functions are unit-testable without launching anything. Brain wires the real
@@ -891,7 +891,7 @@ def test_novel_turn_appends_same_turn_curiosity_followup(tmp_path):
 - [ ] **Step 2: Run test to verify it fails**
 
 Run: `.venv/Scripts/python.exe -m pytest Cognition/tests/test_workspace_drives.py -v`
-Expected: FAIL — `TypeError: __init__() got an unexpected keyword argument 'drives'`.
+Expected: FAIL `TypeError: __init__() got an unexpected keyword argument 'drives'`.
 
 - [ ] **Step 3: Extend the constructor**
 
@@ -940,11 +940,11 @@ In `_respond`, right before the final `return reply or _FAILED_REPLY`, add the b
                 log.error("consequence check failed: %s", e)
 ```
 
-(`reply` is already computed above; this narrates Alpha's imagined consequence to the inner-monologue stream without changing the reply in Phase 3 — a visible deliberation moment, gated to rare charged turns.)
+(`reply` is already computed above; this narrates Alpha's imagined consequence to the inner-monologue stream without changing the reply in Phase 3 a visible deliberation moment, gated to rare charged turns.)
 
 - [ ] **Step 4c: Feed content to the drives and voice a same-turn curiosity reflex**
 
-Still in `Cognition/workspace.py`. In `_reflect` (which already computes `novelty` for affect and receives `recalled` and `cues`), let a novel turn spark curiosity about its subject — add, inside `_reflect`, right after the affect `novelty` is available (or compute it the same way):
+Still in `Cognition/workspace.py`. In `_reflect` (which already computes `novelty` for affect and receives `recalled` and `cues`), let a novel turn spark curiosity about its subject add, inside `_reflect`, right after the affect `novelty` is available (or compute it the same way):
 
 ```python
         if self.drives is not None:
@@ -990,7 +990,7 @@ In `process`, change the end from `return reply` (the Phase 1-2 tail after `_ref
 
 (The `_reflect` call arms the spark via `drives.observe`; `_maybe_wonder` then fires the reflex the same turn. With `drives=None`, both are no-ops and the turn is exactly Phase 2.)
 
-Also add a `self_initiate` method (used by Brain's background spontaneity loop for boredom/social impulses) that composes a self-initiated line WITHOUT recording the impulse seed as a user turn — only Alpha's resulting line joins working memory:
+Also add a `self_initiate` method (used by Brain's background spontaneity loop for boredom/social impulses) that composes a self-initiated line WITHOUT recording the impulse seed as a user turn only Alpha's resulting line joins working memory:
 
 ```python
     def self_initiate(self, seed: str) -> str:
@@ -1099,14 +1099,14 @@ def test_plain_talk_routes_to_converse():
 - [ ] **Step 2: Run it (it passes on the units; Brain edits verified by import smoke in Step 8)**
 
 Run: `.venv/Scripts/python.exe -m pytest Cognition/tests/test_brain_agency.py -v`
-Expected: PASS (3 tests) — this locks the routing contract Brain.think depends on.
+Expected: PASS (3 tests) this locks the routing contract Brain.think depends on.
 
 - [ ] **Step 3: Build the Phase 3 faculties in `Brain.__init__`**
 
 In `Alpha.py`, in `Brain.__init__`, find the Phase 2 block that builds the faculties and calls `_init_workspace`:
 
 ```python
-        # Phase 2 — Self & Other: metacognition, a model of the user, a life story.
+        # Phase 2 Self & Other: metacognition, a model of the user, a life story.
         from Cognition import SelfModel, UserModel, Autobiography
         self.self_model = SelfModel()
         self.user_model = UserModel.load("alpha_user_model.json")
@@ -1117,12 +1117,12 @@ In `Alpha.py`, in `Brain.__init__`, find the Phase 2 block that builds the facul
 Replace it with (adds the Phase 3 faculties BEFORE `_init_workspace`, then starts the spontaneity loop after):
 
 ```python
-        # Phase 2 — Self & Other: metacognition, a model of the user, a life story.
+        # Phase 2 Self & Other: metacognition, a model of the user, a life story.
         from Cognition import SelfModel, UserModel, Autobiography
         self.self_model = SelfModel()
         self.user_model = UserModel.load("alpha_user_model.json")
         self.autobiography = Autobiography.load("alpha_autobiography.json")
-        # Phase 3 — Motivation & Imagination: drives, imagination, gated agency.
+        # Phase 3 Motivation & Imagination: drives, imagination, gated agency.
         from Cognition import DriveSystem, IntentGate, InhibitionControl, Simulator
         self.drives = DriveSystem.load("alpha_drives.json")
         self.intent_gate = IntentGate()
@@ -1231,7 +1231,7 @@ In `Alpha.py`, add this method to `Brain` (near `consolidation_loop`):
         """Alpha's inner life between turns: periodically let drives rise, and when an
         impulse crosses threshold (past its randomized cooldown), speak a self-initiated
         line. The check interval itself is randomized so there is no fixed, robotic
-        cadence — Alpha's spontaneity has a human, unpredictable rhythm."""
+        cadence Alpha's spontaneity has a human, unpredictable rhythm."""
         import time
         import random
         last = time.time()
@@ -1332,7 +1332,7 @@ def test_real_self_initiated_line(tmp_path):
 - [ ] **Step 2: Confirm it is deselected by default**
 
 Run: `.venv/Scripts/python.exe -m pytest Cognition/tests/test_agency_integration.py -v`
-Expected: `1 deselected` — the model is NOT loaded.
+Expected: `1 deselected` the model is NOT loaded.
 
 - [ ] **Step 3: Commit**
 
@@ -1345,8 +1345,8 @@ git commit -m "test: opt-in end-to-end self-initiated line"
 
 ## Notes for the implementer
 
-- `pytest.ini` already exists (Phase 1) — do NOT create a second.
+- `pytest.ini` already exists (Phase 1) do NOT create a second.
 - Keep `import llama_cpp` before torch-bearing imports in integration tests.
-- Do not modify the Phase 1 `respond()` / `AlphaMind.think()` fallback paths, or the Phase 2 self/user/autobiography wiring — Phase 3 is additive.
+- Do not modify the Phase 1 `respond()` / `AlphaMind.think()` fallback paths, or the Phase 2 self/user/autobiography wiring Phase 3 is additive.
 - The action handlers deliberately reuse the deterministic `CommandRouter` (via `mind.register(..., patterns=...)`) so the weak LLM reasoner is never the executor for a matched action intent.
 - After each task, run the named tests before committing; keep the branch green.

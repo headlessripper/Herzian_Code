@@ -1,10 +1,10 @@
-"""IntentGate + InhibitionControl — the front gate of the turn.
+"""IntentGate + InhibitionControl the front gate of the turn.
 
 IntentGate decides, deterministically and with high precision, whether an utterance
 is a genuine ACTION request (and which action + argument) or ordinary conversation.
 InhibitionControl is the veto: it refuses destructive or sensitive actions. `route`
 combines them into the decision Brain.think acts on. Ambiguous phrasing always stays
-conversation — this is what keeps action-selection from ever hijacking talk again.
+conversation this is what keeps action-selection from ever hijacking talk again.
 """
 
 from __future__ import annotations
@@ -46,7 +46,7 @@ _PATTERNS: list[tuple[str, re.Pattern]] = [
     ("remember_this", re.compile(r"^\s*remember\s+(?:that\s+)?(?P<args>.+)$", re.I)),
     # NOTE: no "recall" action. Recall is a conversational reflex, not a chosen
     # action ("Conversation is what the mind does; recall ... [is a] reflex around
-    # it, not [a] chosen action" — workspace.py). "What do you remember about X"
+    # it, not [a] chosen action" workspace.py). "What do you remember about X"
     # is a question: it stays conversation so the MemoryController's relevance gate
     # and gist framing compose one grounded reply, instead of the old action-path
     # handler that dumped raw episode transcripts (one utterance per memory).
@@ -73,7 +73,7 @@ class IntentGate:
             # not matched to an app-launch regex. Return non-action; routing to the
             # reasoning path happens in the workspace via needs_reasoning. The
             # InhibitionControl veto still runs downstream on whatever route() does
-            # with this Intent — it is never bypassed.
+            # with this Intent it is never bypassed.
             return Intent(False, None, "", 0.0)
         for action, pat in _PATTERNS:
             m = pat.match(text)
@@ -95,7 +95,7 @@ class InhibitionControl:
         haystack = f"{intent.action} {intent.args}".lower()
         for bad in _DENY:
             if bad in haystack:
-                return Verdict(False, "I won't do that — it looks destructive or sensitive, "
+                return Verdict(False, "I won't do that it looks destructive or sensitive, "
                                       "so I'd rather you do it yourself.")
         return Verdict(True, "")
 

@@ -3,21 +3,21 @@
 **Date:** 2026-09-02
 **Status:** Approved (design), proceeding to implementation plan
 **Scope:** Teach Alpha to **reason step-by-step before answering** on turns that warrant it. The
-reasoning is **visible** — each step is narrated as a `thought`, so you watch the mind work — and
+reasoning is **visible** each step is narrated as a `thought`, so you watch the mind work and
 the final answer is conditioned on that reasoning and streamed as the reply, exactly as today. A
 cheap heuristic gates it so trivial turns skip straight to answering.
 
-Alpha is a **synthetic mind**, not an AI assistant/chatbot — nothing here uses assistant branding.
+Alpha is a **synthetic mind**, not an AI assistant/chatbot nothing here uses assistant branding.
 
 ---
 
 ## 1. Problem statement
 
 Today `workspace._respond` builds a prompt and makes one LLM call for the reply. The model answers
-in a single shot with no intermediate reasoning — so multi-step questions ("why", "how", "compare",
+in a single shot with no intermediate reasoning so multi-step questions ("why", "how", "compare",
 "if…then", anything needing a couple of inferential hops) get a flat, often shallow answer from the
 already-limited local 1B model. A mind should be able to *think a problem through* before speaking,
-and — given Alpha is a mind you observe — to think where you can watch it.
+and given Alpha is a mind you observe to think where you can watch it.
 
 ## 2. Goal
 
@@ -30,7 +30,7 @@ Success looks like:
 - Asked a reasoning question ("Why would X cause Y?"), Alpha narrates a few `thought` steps
   ("1. …", "2. …") that appear in the margin/inner-life stream, then streams an answer that reflects
   them.
-- Asked "hi", Alpha answers directly — no reasoning pass, no extra latency.
+- Asked "hi", Alpha answers directly no reasoning pass, no extra latency.
 - The reasoning informs the answer without being recited back verbatim.
 - The Cognition suite stays green; new tests cover the gate, the reasoning pass, and the fail-soft
   fallback.
@@ -41,8 +41,8 @@ Success looks like:
 | --- | --- |
 | Visibility | **Visible as thought-stream.** Each reasoning step is narrated via the existing `_say_thought` → `narrate("thought", …)` channel, so it renders in the margin exactly like recall/confidence thoughts. No new event type, no frontend change. |
 | Trigger | **Heuristic gate.** A cheap `_needs_reasoning(text)` (reasoning cues + multi-clause/length) engages CoT only on turns that warrant it; greetings/small-talk skip it. No extra LLM call to decide. |
-| Structure | **Two passes on gated turns.** Pass 1 (blocking `ask`) produces the reasoning steps → narrated as thoughts. Pass 2 (`ask_stream`) produces the final answer, conditioned on the reasoning, streamed as `reply_delta` — the 6.5-UI-b streaming path, unchanged. |
-| Reasoning → answer | The reasoning is added to the answer prompt as **private context** ("Your reasoning so far — use it, don't repeat it: …"), so it shapes the answer without being recited (same discipline as the gist work). |
+| Structure | **Two passes on gated turns.** Pass 1 (blocking `ask`) produces the reasoning steps → narrated as thoughts. Pass 2 (`ask_stream`) produces the final answer, conditioned on the reasoning, streamed as `reply_delta` the 6.5-UI-b streaming path, unchanged. |
+| Reasoning → answer | The reasoning is added to the answer prompt as **private context** ("Your reasoning so far use it, don't repeat it: …"), so it shapes the answer without being recited (same discipline as the gist work). |
 | Fail-soft | Any error/empty in the reasoning pass → fall through to today's single-call answer with no reasoning shown. A turn never breaks because reasoning failed. |
 | Scope | **Prompting only.** No reinforcement learning (the next roadmap item), no LLM-runner/web/memory/affect changes. |
 
@@ -55,7 +55,7 @@ All changes are in `Cognition/workspace.py`. Two new helpers and a gated branch 
 
 ### `_needs_reasoning(user_text) -> bool`
 
-A heuristic in the style of the existing `salience`/`drives` gates — no LLM call:
+A heuristic in the style of the existing `salience`/`drives` gates no LLM call:
 
 ```python
 _REASONING_CUES = (
@@ -83,7 +83,7 @@ One blocking LLM call, tight budget, parsed into short steps:
 ```python
 def _reason(self, user_text, recalled, history) -> list[str]:
     """Reason toward an answer in a few short steps. Returns the steps (each narrated
-    by the caller as a thought). Fails soft to [] — the caller then answers directly."""
+    by the caller as a thought). Fails soft to [] the caller then answers directly."""
     parts = []
     if recalled:
         parts.append("Relevant things you recall:\n" + "\n".join(f"- {r}" for r in recalled[:5]))
@@ -108,7 +108,7 @@ def _reason(self, user_text, recalled, history) -> list[str]:
     return steps
 ```
 
-### `_respond` — the gated two-pass
+### `_respond` the gated two-pass
 
 Insert before the existing answer call. The existing prompt construction (`parts`, `system`,
 hedging hint) is unchanged; when reasoning ran, one private-context part is added before the answer
@@ -130,7 +130,7 @@ call:
         # ... existing hedging-hint + ask_stream/ask answer call, unchanged ...
 ```
 
-The answer pass is the current streaming call verbatim — reasoning only enriches its prompt.
+The answer pass is the current streaming call verbatim reasoning only enriches its prompt.
 
 ## 5. Data flow
 
@@ -143,12 +143,12 @@ _respond(user_text, recalled):
     answer = ask_stream(prompt, on_token=reply_delta)   # Pass 2: streamed reply (unchanged)
 ```
 
-Non-gated turns skip Pass 1 entirely — identical to today's single call.
+Non-gated turns skip Pass 1 entirely identical to today's single call.
 
 ## 6. Error handling / fail-soft
 
 - `_reason` catches any LLM exception and returns `[]`; `_respond` then answers with no reasoning
-  context — today's behavior. A reasoning failure is invisible and harmless.
+  context today's behavior. A reasoning failure is invisible and harmless.
 - Empty/garbage reasoning (no parseable steps) → `[]` → same fallback.
 - `_needs_reasoning` is pure string logic; it cannot raise on normal input.
 - The answer pass is unchanged, so its existing failure handling (empty → `_FAILED_REPLY`) still
@@ -190,6 +190,6 @@ a non-empty reply; a greeting yields no reasoning step.
 
 This is the first step of Alpha reasoning rather than reacting: a mind that, faced with a real
 question, pauses to think it through where you can see the thinking, then answers from it. It reuses
-the thought-stream Alpha already has and the streaming answer it already gives — the only new thing
+the thought-stream Alpha already has and the streaming answer it already gives the only new thing
 is the pause to reason. Reinforcement learning, which would let Alpha get *better* at that reasoning
 from experience, is the next phase.

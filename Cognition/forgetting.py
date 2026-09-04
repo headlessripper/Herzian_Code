@@ -1,4 +1,4 @@
-"""ForgettingCurve — how memories fade, and when they are truly forgotten.
+"""ForgettingCurve how memories fade, and when they are truly forgotten.
 
 Retention follows Ebbinghaus: R = exp(-elapsed / halflife), with halflife growing
 with a memory's strength (retrieval, via Storage.touch_observations, raises strength —

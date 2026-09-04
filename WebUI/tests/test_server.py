@@ -75,7 +75,7 @@ class FakeBrain:
 
 
 def test_send_runs_a_turn_and_does_not_publish_said(monkeypatch):
-    # The worker must NOT synthesize a 'said' — a real Brain narrates reply_delta/
+    # The worker must NOT synthesize a 'said' a real Brain narrates reply_delta/
     # reply_done itself. Here the fake narrates nothing, so no 'said' should appear.
     fake = FakeBrain()
     server._brain = fake

@@ -1,7 +1,7 @@
-"""GlobalWorkspace — the centerpiece: one integrated cognitive moment per turn.
+"""GlobalWorkspace the centerpiece: one integrated cognitive moment per turn.
 
 It gathers what surfaces (recent dialogue + recalled memory), fuses it with identity
-and mood into a single natural reply, then reflects — encoding what mattered and
+and mood into a single natural reply, then reflects encoding what mattered and
 letting the exchange shift affect. Conversation is what the mind does; recall and
 encoding are reflexes around it, not chosen actions.
 """
@@ -22,7 +22,7 @@ from .reward import RewardSignal
 log = logging.getLogger("alpha.cognition")
 
 # Sentinel returned by _respond when the LLM call fails or comes back empty.
-# Never worth remembering — process()/_reflect() check for it and skip
+# Never worth remembering process()/_reflect() check for it and skip
 # adding it to working memory / encoding it as an episode.
 _FAILED_REPLY = "…"
 
@@ -32,7 +32,7 @@ _STOPWORDS = {
     "just", "like", "want", "need", "know", "tell", "make", "very", "really",
 }
 # Feelings intense enough to be worth a "think before you speak" moment. These are
-# exactly the activating (high-arousal) regions the affect grid emits — the "high"
+# exactly the activating (high-arousal) regions the affect grid emits the "high"
 # band of each valence: excited (pos), alert (neu), distressed (neg). Anything else
 # it names (pleased, content, neutral, calm, disappointed, gloomy) is calm enough to
 # answer without a consequence check. (Salience keeps its own copy, on a separate
@@ -92,7 +92,7 @@ def _too_similar(a: str, b: str, thresh: float = 0.6) -> bool:
 def _flatten_messages(messages: list[dict]) -> tuple[str | None, str]:
     """Flatten chat-role messages into (system_text, prompt_text) for legacy
     ask/ask_stream LLMs that only understand a single prompt + system string.
-    No dialogue labels or "Alpha:"/"User:" cues are added here — that completion-
+    No dialogue labels or "Alpha:"/"User:" cues are added here that completion-
     style scaffolding is exactly what A1 removes, and reintroducing it in the
     fallback would just relocate the bug. Real LocalLLM always exposes chat/
     chat_stream, so production never takes this path; it exists only so older
@@ -204,7 +204,7 @@ class GlobalWorkspace:
 
         confidence = self.self_model.assess(recalled, self._feeling()) if self.self_model else None
         if confidence is not None:
-            self._say_thought(f"confidence: {confidence.level} — {confidence.reason}")
+            self._say_thought(f"confidence: {confidence.level} {confidence.reason}")
 
         reply = self._respond(user_text, recalled, confidence)
         if reply != _FAILED_REPLY:
@@ -232,7 +232,7 @@ class GlobalWorkspace:
     # ---- concept encode / concept-spread recall ---------------------------
     def _seed_similar(self, concepts: list[str], k: int = 3, floor: float = 0.5) -> None:
         """For each concept, relate it to its top-k most cosine-similar existing
-        graph nodes (>= floor). Fail-soft per concept — one bad embed never stops
+        graph nodes (>= floor). Fail-soft per concept one bad embed never stops
         the rest."""
         if not concepts:
             return
@@ -319,7 +319,7 @@ class GlobalWorkspace:
 
     def _reason(self, user_text, recalled, history) -> list[str]:
         """Reason toward an answer in a few short steps. Returns the steps (the caller
-        narrates each as a thought). Fails soft to [] — the caller then answers directly."""
+        narrates each as a thought). Fails soft to [] the caller then answers directly."""
         parts = []
         if recalled:
             parts.append("Relevant things you recall:\n" + "\n".join(f"- {r}" for r in recalled[:5]))
@@ -346,7 +346,7 @@ class GlobalWorkspace:
     # ---- integrate / respond ---------------------------------------------
     def _chat(self, messages, stop=None, stream=False, max_tokens=200, temperature=0.7):
         """Send chat-role messages to the model. Prefers real per-turn chat/chat_stream
-        (the actual bugfix — no more feeding a chat model one giant completion-style
+        (the actual bugfix no more feeding a chat model one giant completion-style
         blob); falls back to legacy ask/ask_stream, flattening messages into a system
         string + a plain prompt, so pre-chat FakeLLMs in older tests keep working.
         Real LocalLLM always exposes chat/chat_stream, so production never takes the
@@ -381,7 +381,7 @@ class GlobalWorkspace:
                 # as-is so the model treats it as a loose impression, not a dossier.
                 context_bits.append(you)
         if recalled:
-            context_bits.append("Things you recall (context — don't quote them):\n"
+            context_bits.append("Things you recall (context don't quote them):\n"
                                 + "\n".join(f"- {r}" for r in recalled[:5]))
 
         do_reason, _bucket = self._should_reason(user_text)
@@ -397,14 +397,14 @@ class GlobalWorkspace:
         # Real chat turns, not one completion-style blob: persona/rules as system,
         # recalled/reasoning as a second system context note, working history as
         # alternating user/assistant turns, and the current message as the final
-        # user turn — no "Alpha:" cue anywhere for the model to script off of.
+        # user turn no "Alpha:" cue anywhere for the model to script off of.
         messages = [{"role": "system", "content": system or "You are Alpha."}]
         if context_bits:
             messages.append({"role": "system", "content": "\n\n".join(context_bits)})
         messages.extend(self.working.as_messages())
         # process() already adds this turn to working memory before calling
         # _respond, so as_messages() above may already end with this exact
-        # user turn — only append it if it isn't already the trailing message,
+        # user turn only append it if it isn't already the trailing message,
         # otherwise the model sees the same turn twice, back to back, on every
         # real production turn (task 2 review, Finding 2).
         if not (messages and messages[-1]["role"] == "user"
@@ -460,9 +460,9 @@ class GlobalWorkspace:
             return None
 
     def _gist(self, user_text, reply, feeling):
-        """One short third-person gist of the exchange — what it was ABOUT, not its words.
+        """One short third-person gist of the exchange what it was ABOUT, not its words.
         Fails soft to a stripped, non-dialogue summary (never the [user]/[alpha] markers)."""
-        prompt = ("Summarize this exchange in ONE short third-person sentence — what it was about, "
+        prompt = ("Summarize this exchange in ONE short third-person sentence what it was about, "
                   "not a quote. No dialogue markers.\n"
                   f"Person: {user_text}\nAlpha: {reply}")
         try:
@@ -473,14 +473,14 @@ class GlobalWorkspace:
         except Exception as e:
             log.error("gist failed: %s", e)
         felt = f" (felt {feeling})" if feeling else ""
-        return f"{user_text} — {reply}{felt}"
+        return f"{user_text} {reply}{felt}"
 
     # ---- reflect / encode -------------------------------------------------
     def _reflect(self, user_text: str, reply: str, recalled: list[str],
                  cues: list[str]) -> None:
         feeling = self._feeling()
         # getattr guard: some tests construct a GlobalWorkspace via __new__(),
-        # bypassing __init__ and never setting _appraisal — fail soft to None
+        # bypassing __init__ and never setting _appraisal fail soft to None
         # rather than crash, exactly like every other optional collaborator here.
         appraisal = getattr(self, "_appraisal", None)
 

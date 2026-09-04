@@ -71,7 +71,7 @@ def main(apply=False):
         if os.path.exists("alpha_identity.json"):
             print("self_narrative cleared:", clean_self_narrative("alpha_identity.json"))
     else:
-        print("dry run — pass --apply to write. Files:", _STATE)
+        print("dry run pass --apply to write. Files:", _STATE)
 
 
 if __name__ == "__main__":

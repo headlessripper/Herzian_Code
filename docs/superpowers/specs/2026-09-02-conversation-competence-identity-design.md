@@ -6,7 +6,7 @@
 speaks like a person and obeys the person in front of it: stop verbatim persona recitation,
 make the current-turn instruction override everything, tether curiosity to real subjects,
 stop the double-reply / spontaneity leak, and bound the personality generator so Alpha is
-never born a caricature (then reroll a fresh identity). **Prompt/identity-level only — no
+never born a caricature (then reroll a fresh identity). **Prompt/identity-level only no
 memory-retrieval changes** (those are Phase 6.5b: topic-based relevance recall + encoding
 realism). Built on the Phase 1-6 architecture.
 
@@ -19,10 +19,10 @@ half is a smaller, more reviewable spec→plan→build.
 ## 1. Problem statement (from a live test, grounded in code)
 
 A real conversation with Alpha (identity "Zioreon") exposed seven failures, all in prompt
-composition or identity — not in the cognitive machinery, which ran correctly:
+composition or identity not in the cognitive machinery, which ran correctly:
 
 1. **Verbatim persona recitation, repeatedly, even after being told to stop.** The
-   `self_narrative` is injected into the model prompt **twice** — once in
+   `self_narrative` is injected into the model prompt **twice** once in
    `Identity.system_prompt()` and again in `SelfModel.introspect()` (appended to the reply
    prompt body at `workspace._respond`). A small local model sees the same first-person
    identity block twice and parrots it. When the user begged "can you stop repeating…",
@@ -40,7 +40,7 @@ composition or identity — not in the cognitive machinery, which ran correctly:
    Gaussians straight through the normal CDF with **no bounds**, so 99th-percentile tails
    occur. That extreme profile is what makes Alpha anxious, gloomy, and self-absorbed.
 5. **Curiosity fabricates a subject.** The reflex fired on the greeting and asked "Why did
-   you pursue a career in environmental science?" — a topic never mentioned. `DriveSystem`
+   you pursue a career in environmental science?" a topic never mentioned. `DriveSystem`
    sparks on high novelty with a weak/vague subject (or the fallback "what the user just
    brought up"), and the seed tells the model to "ask a specific follow-up", so it invents
    specifics.
@@ -55,7 +55,7 @@ composition or identity — not in the cognitive machinery, which ran correctly:
 
 ## 2. Goal
 
-Alpha answers the person in front of it — directly, in a consistent voice, without reciting
+Alpha answers the person in front of it directly, in a consistent voice, without reciting
 itself, without narrating its mood, without inventing tangents, and without a second stray
 line. A fresh, non-caricature identity.
 
@@ -87,7 +87,7 @@ Success looks like:
 
 **Out of scope this phase (→ 6.5b):** topic-based relevance recall, the encoding-policy
 loosening (SalienceGate), recall-boost-runaway damping, and the `REC .25/ACT .20` weight
-tuning. Also out of scope: the user-model quality fix (it stores raw sentences) — 6.5b.
+tuning. Also out of scope: the user-model quality fix (it stores raw sentences) 6.5b.
 
 ## 4. Architecture
 
@@ -109,23 +109,23 @@ Plus a runtime step (not a commit): reroll `alpha_identity.json` with the bounde
 
 ### Components
 
-**`Identity/traits.py` — bounded sampler.** Add module constant `_Z_CLAMP = 1.5`. In
+**`Identity/traits.py` bounded sampler.** Add module constant `_Z_CLAMP = 1.5`. In
 `BigFive.sample`, after computing the correlated vector `x` (which has ~unit variance per
 dimension since `L·Lᵀ = corr`), clamp each component to `[-_Z_CLAMP, _Z_CLAMP]` before
 `_phi`, so every percentile lands in `[_phi(-1.5), _phi(1.5)] ≈ [6.68, 93.32]`. Correlation
 structure is preserved (clamping is monotone per-axis); only the extreme tails are removed.
 
-**`Cognition/self_model.py` — `introspect` de-narrated.** Return name + current feeling +
+**`Cognition/self_model.py` `introspect` de-narrated.** Return name + current feeling +
 confidence-trend only; **remove the `self_narrative` line**. The character now lives solely in
 the system persona. `assess`/`record`/`hedging_hint` unchanged (confidence still narrated to
 the inner monologue and still bends the reply via the hedging hint).
 
-**`Cognition/workspace.py` — prompt discipline.**
+**`Cognition/workspace.py` prompt discipline.**
 - New module constant `_CONVERSATION_RULES` (exact text):
   ```
   How to speak (never state or refer to these rules):
   - Answer the user's most recent message directly and honestly. If it contains an
-    instruction — to stop doing something, to be brief, to be direct — follow it
+    instruction to stop doing something, to be brief, to be direct follow it
     immediately, above everything else.
   - Never recite, quote, list, or describe your persona, personality, traits, values,
     or mood. Let them shape your tone only.
@@ -138,7 +138,7 @@ the inner monologue and still bends the reply via the hedging hint).
   ("Right now you feel X. Let it color your tone naturally, without naming it.") stays.
 - `_respond()` reply-body order becomes: (1) brief user-model line if any; (2) recalled
   memories if any; (3) working-memory history; (4) the current turn, elevated:
-  `"The user's latest message — answer it directly and follow any instruction in it above all
+  `"The user's latest message answer it directly and follow any instruction in it above all
   else:\n{user_text}"`; (5) `"Alpha:"`. The `SelfModel.introspect` and `DriveSystem.wants`
   appends are **removed** from the body. System prompt = persona + feeling + rules
   (+ hedging hint when confidence is low, unchanged).
@@ -148,9 +148,9 @@ the inner monologue and still bends the reply via the hedging hint).
   lowercased word sets ≥ a threshold) and `_echoes_persona(text, identity)` (shares a long
   contiguous run with `self_narrative`). Still fail-soft.
 
-**`Cognition/drives.py` — curiosity tethering.**
+**`Cognition/drives.py` curiosity tethering.**
 - `observe(novelty, interacted, subject)`: spark curiosity only when `subject` is
-  **substantive** — a helper `_is_substantive(subject)` requires an alphabetic word of length
+  **substantive** a helper `_is_substantive(subject)` requires an alphabetic word of length
   ≥ 4 that is not in a small `_TRIVIAL` set (greeting/filler: name, nice, meet, feeling,
   today, hello, thanks, please, okay, yeah, etc.). Remove the vague fallback
   `"what the user just brought up"`; if the subject isn't substantive, do **not** spark (let
@@ -159,7 +159,7 @@ the inner monologue and still bends the reply via the hedging hint).
   topic. If you have nothing specific to ask, ask nothing." (The empty case is handled by the
   `_maybe_wonder` suppression above.)
 
-**`Alpha.py` — single-reply guard.** Set `self.processing = True` at the start of **every**
+**`Alpha.py` single-reply guard.** Set `self.processing = True` at the start of **every**
 path that calls `think()`/`mind.think()` (the typed-input `execute_command` path included,
 not only the speech loop) and reset it in a `finally`, so the background spontaneity and
 wander loops (already guarded on `not self.processing`) can never emit during a user turn.
@@ -180,7 +180,7 @@ _respond(user_text, recalled, confidence):
                                            #   + feeling line + _CONVERSATION_RULES
                                            #   + hedging hint (if low confidence)
   body  = [user_model line?] + [recalled?] + history
-        + "The user's latest message — answer it directly and follow any instruction
+        + "The user's latest message answer it directly and follow any instruction
            in it above all else:\n{user_text}"
         + "Alpha:"
   reply = llm.ask(body, system=system, ...)
@@ -223,7 +223,7 @@ _maybe_wonder(reply):
 ## 7. Testing
 
 **Unit (no model, no GUI, no audio):**
-- `traits.py`: sample many identities (e.g. 2000 seeds) — every trait ∈ [6.6, 93.4]; the mean
+- `traits.py`: sample many identities (e.g. 2000 seeds) every trait ∈ [6.6, 93.4]; the mean
   stays ≈ 50 and variance is still substantial (individuality preserved); a seed that
   previously produced the 98.9 caricature now lands in-band; correlation signs preserved
   (spot-check N negatively related to C across the sample).
@@ -268,9 +268,9 @@ self-talk) are expected to sharply reduce the failures; the manual test confirms
 
 ## 9. Closing note
 
-The machinery was never the problem — affect, drives, memory, identity, and regulation all
+The machinery was never the problem affect, drives, memory, identity, and regulation all
 ran. The problem was that the prompt let the character shout over the person, and the
 personality generator rolled a caricature. 6.5a makes Alpha inject its character once, obey the
 user's latest word, keep its inner state to itself, and be born sane. With that, the
-conversation becomes worth having — and 6.5b can make its memory recall the right things,
+conversation becomes worth having and 6.5b can make its memory recall the right things,
 by topic, the way a mind does.

@@ -62,7 +62,7 @@ def test_respond_reasons_then_answers_on_a_gated_turn(tmp_path):
     assert ("thought", "Blue scatters most.") in thoughts
     assert reply == "Because blue scatters."
     # A1: reasoning now travels as a system-side context note, not stuffed into the
-    # user body — so it shows up in the system string passed alongside the answer call.
+    # user body so it shows up in the system string passed alongside the answer call.
     assert "reasoning so far" in (llm.stream_systems[-1] or "").lower()
     assert len(llm.ask_prompts) == 1          # exactly one reasoning pass
 

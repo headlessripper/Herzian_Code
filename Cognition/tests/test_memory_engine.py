@@ -52,7 +52,7 @@ def test_semantic_dominates_when_other_signals_equal():
     cue = [1.0, 0.0]
     rows = [
         _row(1, "aligned", [1.0, 0.0]),      # cosine 1.0
-        _row(2, "partial", [0.6, 0.8]),      # cosine 0.6 — clears the floor, ranks below row 1
+        _row(2, "partial", [0.6, 0.8]),      # cosine 0.6 clears the floor, ranks below row 1
     ]
     mc = MemoryController(memory=FakeMemory(rows, cue, recall_obs=[]),
                           forgetting=FakeForget(), affect=None)
@@ -111,7 +111,7 @@ def test_empty_store_returns_empty():
 
 def test_missing_affect_and_forgetting_still_ranks():
     cue = [1.0, 0.0]
-    rows = [_row(1, "a", [1.0, 0.0]), _row(2, "b", [0.6, 0.8])]   # cosine 1.0 vs 0.6 — both clear the floor
+    rows = [_row(1, "a", [1.0, 0.0]), _row(2, "b", [0.6, 0.8])]   # cosine 1.0 vs 0.6 both clear the floor
     mc = MemoryController(memory=FakeMemory(rows, cue, recall_obs=[]),
                           forgetting=None, affect=None)
     hits = mc.retrieve("q", k=2)
@@ -127,7 +127,7 @@ def test_raising_embedder_is_failsoft():
     mc = MemoryController(memory=mem, forgetting=FakeForget(), affect=None)
     hits = mc.retrieve("q", k=2)
     # No SEM_FLOOR hard gate (Phase 7.3): a dead semantic signal no longer drops
-    # every row — the other signals (here, activation from recall) still rank them.
+    # every row the other signals (here, activation from recall) still rank them.
     assert [h.obs_id for h in hits] == [2, 1]
     assert hits[0].semantic == 0.0 and hits[1].semantic == 0.0
     assert hits[0].activation > hits[1].activation
@@ -162,7 +162,7 @@ def test_mixed_dimension_embeddings_is_failsoft():
         _row(2, "threedim", [1.0, 0.0, 0.0]),  # ragged -> vstack raises -> semantic falls back to 0
     ]
     # No SEM_FLOOR hard gate (Phase 7.3): semantic collapse no longer drops both
-    # rows outright — the recall-activation signal still ranks "threedim" first.
+    # rows outright the recall-activation signal still ranks "threedim" first.
     mc = MemoryController(memory=FakeMemory(rows, cue, recall_obs=["threedim"]),
                           forgetting=FakeForget(), affect=None)
     hits = mc.retrieve("q", k=2)
@@ -173,11 +173,11 @@ def test_mixed_dimension_embeddings_is_failsoft():
 def test_offtopic_ranks_below_ontopic_without_hard_gate():
     cue = [1.0, 0.0]
     rows = [_row(1, "on-topic", [1.0, 0.0]),      # cosine 1.0
-            _row(2, "off-topic", [0.0, 1.0])]     # cosine 0.0 — no longer excluded
+            _row(2, "off-topic", [0.0, 1.0])]     # cosine 0.0 no longer excluded
     mc = MemoryController(memory=FakeMemory(rows, cue, recall_obs=[]),
                           forgetting=FakeForget(), affect=None)
     hits = mc.retrieve("q", k=5)
-    # Phase 7.3: SEM_FLOOR is retired as a hard exclusion — both rows survive,
+    # Phase 7.3: SEM_FLOOR is retired as a hard exclusion both rows survive,
     # ordering (not exclusion) is what carries the "off-topic" signal now.
     assert [h.obs_id for h in hits] == [1, 2]
     assert hits[0].semantic > hits[1].semantic

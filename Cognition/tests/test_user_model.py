@@ -4,7 +4,7 @@ from Cognition.user_model import UserModel
 def test_note_captures_self_disclosure():
     um = UserModel()
     um.note("my name is Nate")
-    um.note("my name is Nate")          # confirm — a name needs repetition to be surfaced
+    um.note("my name is Nate")          # confirm a name needs repetition to be surfaced
     um.note("i like cognitive science")
     s = um.summary()
     assert "Nate" in s
@@ -49,7 +49,7 @@ def test_transient_statements_not_captured():
 # ---- stale-identity-bleed fixes (2026-09-02) --------------------------------
 
 def test_name_extraction_trims_rambling():
-    """The whole rambling utterance must not be stored as the 'name' — only the name.
+    """The whole rambling utterance must not be stored as the 'name' only the name.
     This is the exact bug: 'Hi my name is Samuel, nice to meet you...' got stored whole."""
     um = UserModel()
     um.note("Hi my name is Samuel, nice to meet you how are you feeling today")
@@ -79,7 +79,7 @@ def test_newer_name_supersedes_older():
 
 
 def test_single_mention_name_is_withheld():
-    """A name disclosed once is held but NOT surfaced — over-trusting one self-disclosure
+    """A name disclosed once is held but NOT surfaced over-trusting one self-disclosure
     is what let a stranger's test name brand every future user, which the weak model recited."""
     um = UserModel()
     um.note("my name is Samuel")

@@ -21,7 +21,7 @@ def test_plain_talk_routes_to_converse():
 def test_gated_actions_route_deterministically():
     """remember_this/suspend must resolve via the deterministic router (never fall
     through to the LLM/Planner, which could pick an ungated action like
-    clear_memory or exit) — closes the act-branch inhibition bypass. Recall is not
+    clear_memory or exit) closes the act-branch inhibition bypass. Recall is not
     an action; it stays in the conversation path."""
     r = CommandRouter()
     r.add_pattern(r"^\s*remember\s+(?:that\s+)?.+$", "remember_this")

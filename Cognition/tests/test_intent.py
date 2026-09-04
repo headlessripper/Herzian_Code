@@ -72,7 +72,7 @@ def test_recall_questions_are_conversation():
     """Recall is a conversational reflex, not a chosen action. 'What do you
     remember/know about X' and 'recall X' must stay in the conversation path —
     where the MemoryController's relevance gate and gist framing compose a single
-    grounded reply — instead of routing to the action path's raw-transcript dump."""
+    grounded reply instead of routing to the action path's raw-transcript dump."""
     g, inh = IntentGate(), InhibitionControl()
     for line in ["what do you remember about cars?",
                  "what do you know about dogs",

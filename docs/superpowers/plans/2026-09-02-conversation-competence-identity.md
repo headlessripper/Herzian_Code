@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Make Alpha speak like a person and obey the person in front of it — stop verbatim persona recitation, elevate the current-turn instruction, bound the personality generator so it is never a caricature, tether curiosity to real subjects, and stop the double-reply/spontaneity leak.
+**Goal:** Make Alpha speak like a person and obey the person in front of it stop verbatim persona recitation, elevate the current-turn instruction, bound the personality generator so it is never a caricature, tether curiosity to real subjects, and stop the double-reply/spontaneity leak.
 
 **Architecture:** Five small, independent, prompt/identity-level changes across `Identity/traits.py`, `Cognition/self_model.py`, `Cognition/workspace.py`, `Cognition/drives.py`, and `Alpha.py`. No memory-retrieval changes (those are Phase 6.5b). Character is injected once (system persona); the reply body is decluttered of self-talk and the current turn is elevated; the trait sampler is clamped; curiosity requires a substantive subject; the `processing` flag guards every user-turn entry.
 
@@ -24,11 +24,11 @@
 
 ## File Structure
 
-- **Modify** `Identity/traits.py` — clamp the latent value in `BigFive.sample`. (Task 1)
-- **Modify** `Cognition/self_model.py` — `introspect()` drops the `self_narrative` line. (Task 2)
-- **Modify** `Cognition/drives.py` — curiosity sparks only on a substantive subject; seed forbids inventing a topic. (Task 3)
-- **Modify** `Cognition/workspace.py` — `_CONVERSATION_RULES` in `_persona()`; `_respond` body restructured (drop introspect+wants, elevate current turn); `_maybe_wonder` echo/duplicate/empty suppression + helpers. (Task 4)
-- **Modify** `Alpha.py` + `test.py` — `processing` guard around the typed `think_and_reply` path; runtime identity reroll. (Task 5)
+- **Modify** `Identity/traits.py` clamp the latent value in `BigFive.sample`. (Task 1)
+- **Modify** `Cognition/self_model.py` `introspect()` drops the `self_narrative` line. (Task 2)
+- **Modify** `Cognition/drives.py` curiosity sparks only on a substantive subject; seed forbids inventing a topic. (Task 3)
+- **Modify** `Cognition/workspace.py` `_CONVERSATION_RULES` in `_persona()`; `_respond` body restructured (drop introspect+wants, elevate current turn); `_maybe_wonder` echo/duplicate/empty suppression + helpers. (Task 4)
+- **Modify** `Alpha.py` + `test.py` `processing` guard around the typed `think_and_reply` path; runtime identity reroll. (Task 5)
 - **Create** tests: `Identity/tests/test_trait_bounds.py`, `Cognition/tests/test_introspect.py`, `Cognition/tests/test_curiosity_tethering.py`, `Cognition/tests/test_prompt_discipline.py`, `Cognition/tests/test_processing_guard.py`.
 
 ---
@@ -69,7 +69,7 @@ def test_the_old_caricature_seed_is_now_in_band():
 
 
 def test_individuality_is_preserved():
-    # Traits must still spread widely — clamping tails must not collapse variance.
+    # Traits must still spread widely clamping tails must not collapse variance.
     ns = [getattr(BigFive.sample(random.Random(s)), "openness") for s in range(1000)]
     assert statistics.pstdev(ns) > 12.0  # still a broad population, not all ~50
 
@@ -88,7 +88,7 @@ def test_correlation_sign_preserved_neuroticism_vs_conscientiousness():
 - [ ] **Step 2: Run test to verify it fails**
 
 Run: `python -m pytest Identity/tests/test_trait_bounds.py -v`
-Expected: FAIL — `_Z_CLAMP` does not exist / traits exceed the band.
+Expected: FAIL `_Z_CLAMP` does not exist / traits exceed the band.
 
 - [ ] **Step 3: Write minimal implementation**
 
@@ -177,7 +177,7 @@ def test_introspect_handles_missing_identity_and_feeling():
 - [ ] **Step 2: Run test to verify it fails**
 
 Run: `python -m pytest Cognition/tests/test_introspect.py -v`
-Expected: FAIL — `self_narrative` is currently included.
+Expected: FAIL `self_narrative` is currently included.
 
 - [ ] **Step 3: Write minimal implementation**
 
@@ -207,7 +207,7 @@ Expected: PASS (2 tests).
 - [ ] **Step 5: Run the self-model suite for no regression**
 
 Run: `python -m pytest Cognition/tests/test_self_model.py Cognition/tests/test_workspace_self.py -q`
-Expected: PASS. (If a pre-existing test asserted the narrative appeared in `introspect`, update that assertion to match the new contract — the narrative now lives only in the system persona.)
+Expected: PASS. (If a pre-existing test asserted the narrative appeared in `introspect`, update that assertion to match the new contract the narrative now lives only in the system persona.)
 
 - [ ] **Step 6: Commit**
 
@@ -279,14 +279,14 @@ def test_low_novelty_does_not_spark():
 - [ ] **Step 2: Run test to verify it fails**
 
 Run: `python -m pytest Cognition/tests/test_curiosity_tethering.py -v`
-Expected: FAIL — `_is_substantive` does not exist; blank/trivial subjects still spark.
+Expected: FAIL `_is_substantive` does not exist; blank/trivial subjects still spark.
 
 - [ ] **Step 3: Write minimal implementation**
 
 In `Cognition/drives.py`, add the helper and set near the other module constants (after `_SEEDS`):
 
 ```python
-# Words that pass the keyword filter but are not real topics — a greeting/filler
+# Words that pass the keyword filter but are not real topics a greeting/filler
 # subject must NOT spark curiosity (it makes the model invent a topic).
 _TRIVIAL = {
     "name", "nice", "meet", "meeting", "feeling", "feelings", "today", "hello",
@@ -341,7 +341,7 @@ Expected: PASS (5 tests).
 - [ ] **Step 5: Run the drives suite for no regression**
 
 Run: `python -m pytest Cognition/tests/test_drives.py Cognition/tests/test_workspace_drives.py -q`
-Expected: PASS. (A pre-existing test that sparked curiosity with a trivial/blank subject must be updated to use a substantive subject like `"combustion"` — the new contract requires it.)
+Expected: PASS. (A pre-existing test that sparked curiosity with a trivial/blank subject must be updated to use a substantive subject like `"combustion"` the new contract requires it.)
 
 - [ ] **Step 6: Commit**
 
@@ -470,7 +470,7 @@ def test_maybe_wonder_suppresses_persona_echo_and_duplicates():
 - [ ] **Step 2: Run test to verify it fails**
 
 Run: `python -m pytest Cognition/tests/test_prompt_discipline.py -v`
-Expected: FAIL — `_CONVERSATION_RULES`/helpers don't exist; body still carries self-talk.
+Expected: FAIL `_CONVERSATION_RULES`/helpers don't exist; body still carries self-talk.
 
 - [ ] **Step 3: Write minimal implementation**
 
@@ -677,11 +677,11 @@ def test_alpha_and_test_py_are_byte_identical():
 - [ ] **Step 2: Run test to verify it fails**
 
 Run: `python -m pytest Cognition/tests/test_processing_guard.py -v`
-Expected: FAIL — `think_and_reply` does not set `self.processing`.
+Expected: FAIL `think_and_reply` does not set `self.processing`.
 
 - [ ] **Step 3: Write minimal implementation**
 
-In `Alpha.py`, update `think_and_reply` to raise the `processing` flag around the turn (the method already has the `mind_lock` + `_reply_buffer` try/finally — add the flag to it):
+In `Alpha.py`, update `think_and_reply` to raise the `processing` flag around the turn (the method already has the `mind_lock` + `_reply_buffer` try/finally add the flag to it):
 
 ```python
     def think_and_reply(self, text):
@@ -731,7 +731,7 @@ git add Alpha.py test.py Cognition/tests/test_processing_guard.py
 git commit -m "fix(brain): raise processing flag around the typed think() path so background loops never emit a stray reply"
 ```
 
-- [ ] **Step 7: Runtime identity reroll (manual, documented — not a commit)**
+- [ ] **Step 7: Runtime identity reroll (manual, documented not a commit)**
 
 `alpha_identity.json` is a gitignored runtime file. With the bounded sampler (Task 1) in place, retire the caricature and let a fresh, in-band Alpha be born on next launch:
 
@@ -739,11 +739,11 @@ git commit -m "fix(brain): raise processing flag around the typed think() path s
 mv alpha_identity.json alpha_identity.json.bak 2>/dev/null || true
 ```
 
-On the next app launch, `Identity.load_or_create` generates a new bounded identity. (No code change; the sampler guarantees it is in-band. Do not commit `alpha_identity.json` — it stays gitignored.)
+On the next app launch, `Identity.load_or_create` generates a new bounded identity. (No code change; the sampler guarantees it is in-band. Do not commit `alpha_identity.json` it stays gitignored.)
 
 ---
 
-## Manual re-test (the honest behavioral gate — after all tasks)
+## Manual re-test (the honest behavioral gate after all tasks)
 
 Deterministic pieces are unit-tested; whether the small model *stops* reciting and *starts* obeying is its behavior. After merging and rerolling the identity, replay the failing conversation and confirm:
 
@@ -760,6 +760,6 @@ Note anything still off for a follow-up; the deterministic fixes (especially rem
 ## Self-Review (completed while writing)
 
 - **Spec coverage:** persona recite/self-talk (Task 2 introspect + Task 4 body declutter + one-time character); instruction priority (Task 4 elevation + rules); mood-narration/gatekeeping (Task 4 rules); caricature identity (Task 1 clamp + Task 5 reroll); curiosity fabrication (Task 3); double-reply/leak (Task 4 `_maybe_wonder` + Task 5 `processing` guard). All spec sections map to a task.
-- **Placeholder scan:** none — every code and test step is concrete, including the verbatim `_CONVERSATION_RULES` and the exact `_TRIVIAL` set.
+- **Placeholder scan:** none every code and test step is concrete, including the verbatim `_CONVERSATION_RULES` and the exact `_TRIVIAL` set.
 - **Type consistency:** `_Z_CLAMP`, `_is_substantive`, `_CONVERSATION_RULES`, `_too_similar`, `_echoes_persona`, `_words`, and the `introspect`/`_persona`/`_respond`/`_maybe_wonder`/`think_and_reply` signatures match across tasks and the spec. Tests reference only symbols the tasks define.
 ```

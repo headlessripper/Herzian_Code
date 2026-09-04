@@ -1,4 +1,4 @@
-"""Alpha — a local, brain-inspired synthetic mind (headless core).
+"""Alpha a local, brain-inspired synthetic mind (headless core).
 
 The intelligence lives in the standalone packages (GraphMemory, CognitiveLoop,
 WorldModel, LLMRunner) and is wired into the Brain class via mind.py. The
@@ -28,7 +28,7 @@ warnings.filterwarnings("ignore", category=UserWarning, module="comtypes")
 import threading
 
 # One logging config. basicConfig is a no-op once handlers exist, so the previous
-# six stacked calls only ever applied the first — this is that one, made explicit.
+# six stacked calls only ever applied the first this is that one, made explicit.
 logging.basicConfig(
     filename='Alpha.log',
     format='%(asctime)s - %(levelname)s - %(message)s',
@@ -44,7 +44,7 @@ def is_admin():
         return False
 
 # OpenVox is the single, fully-offline voice stack for both speaking (TTS) and
-# listening (STT). No cloud, no API keys — audio never leaves the machine.
+# listening (STT). No cloud, no API keys audio never leaves the machine.
 tts_engine = None
 tts_lock = threading.Lock()  # Lock for thread-safe TTS
 _tts_speed = None            # cached speaking-rate multiplier (from settings)
@@ -89,7 +89,7 @@ def external_speak(audio):
         else:
             logging.error("Failed to initialize TTS engine.")
 
-# Speech recognition setup — OpenVox streaming STT (neural VAD, offline). Built
+# Speech recognition setup OpenVox streaming STT (neural VAD, offline). Built
 # lazily so startup stays fast and the model only loads once we listen. The model
 # is configurable so you can switch it without editing code (see below); it
 # defaults to distil-large-v3 (near large-v3 accuracy at a fraction of the cost,
@@ -98,8 +98,8 @@ stt_engine = None
 
 # STT settings live in stt_settings.json (mirrors tts_settings.json):
 #   {"model": "distil-large-v3", "language": "en", "device": null}
-# model    — tiny | base | small | distil-large-v3 | large-v3
-# device   — "cuda" | "cpu" | null (null = auto-detect, CPU fallback)
+# model    tiny | base | small | distil-large-v3 | large-v3
+# device   "cuda" | "cpu" | null (null = auto-detect, CPU fallback)
 # The ALPHA_STT_MODEL env var overrides "model" for quick one-off switches.
 STT_CONFIG_FILE = "stt_settings.json"
 
@@ -178,7 +178,7 @@ def local_llm_chat(prompt, max_tokens=256, temperature=0.2, system=None):
 class LazyLLM:
     """Defers model load until the mind first reasons. Handed to AlphaMind so the
     cognitive loop chooses actions and extracts memory with the real model —
-    Alpha thinks its way to a decision instead of matching keywords — without
+    Alpha thinks its way to a decision instead of matching keywords without
     paying the 1.3GB load cost at startup."""
     def ask(self, *a, **k):
         return get_local_llm().ask(*a, **k)
@@ -248,25 +248,25 @@ class Brain:
         self.mind = None
         self._load_identity()   # who Alpha is (persona + temperament)
         self._init_mind()       # ...applied into the cognitive loop here
-        # Phase 2 — Self & Other: metacognition, a model of the user, a life story.
+        # Phase 2 Self & Other: metacognition, a model of the user, a life story.
         from Cognition import SelfModel, UserModel, Autobiography
         self.self_model = SelfModel()
         self.user_model = UserModel.load("alpha_user_model.json")
         self.autobiography = Autobiography.load("alpha_autobiography.json")
-        # Phase 3 — Motivation & Imagination: drives, imagination, gated agency.
+        # Phase 3 Motivation & Imagination: drives, imagination, gated agency.
         from Cognition import DriveSystem, IntentGate, InhibitionControl, Simulator
         self.drives = DriveSystem.load("alpha_drives.json")
         self.intent_gate = IntentGate()
         self.inhibition = InhibitionControl()
         self.simulator = Simulator()
-        # Phase 4 — Deep Memory: forgetting, reconsolidation, habits.
+        # Phase 4 Deep Memory: forgetting, reconsolidation, habits.
         from Cognition import ForgettingCurve, Reconsolidator, ProceduralMemory
         from Cognition.reward import RewardSignal, text_valence
         self.forgetting = ForgettingCurve()
         self.reconsolidator = Reconsolidator(self.mind.memory) if self.mind is not None else None
         self.procedural = ProceduralMemory(self.mind.memory) if self.mind is not None else None
         self._reward = RewardSignal()
-        # Phase 5 — Spontaneous Mind: dreaming and emotion regulation.
+        # Phase 5 Spontaneous Mind: dreaming and emotion regulation.
         from Cognition import Wanderer, EmotionRegulator
         self.wanderer = Wanderer(self.mind.memory) if self.mind is not None else None
         self.regulator = EmotionRegulator()
@@ -291,8 +291,8 @@ class Brain:
     def say(self, text):
         """Everything Alpha says goes through here. On a browser turn it captures the
         reply for think_and_reply's return value and narrates the authoritative final
-        line as 'reply_done' (closing the token-streamed line). Off-turn — a background
-        musing — it narrates the whole line as 'said'."""
+        line as 'reply_done' (closing the token-streamed line). Off-turn a background
+        musing it narrates the whole line as 'said'."""
         if not text:
             return
         gui_turn = self._reply_buffer is not None
@@ -309,7 +309,7 @@ class Brain:
     def respond(self, text):
         """Alpha's default action: answer as *itself*, reasoning over what it
         recalls. The reply is grounded in memory (the recalled concepts) and
-        voiced through this individual's persona — so it has a point of view, not
+        voiced through this individual's persona so it has a point of view, not
         a generic assistant tone."""
         context = ""
         if self.mind is not None:
@@ -320,7 +320,7 @@ class Brain:
         name = self.identity.name if self.identity is not None else "Alpha"
         persona = self.identity.system_prompt() if self.identity is not None else None
         # Let the current feeling color the tone (it shifted with the last
-        # cycle's prediction error). Don't name it — let it show.
+        # cycle's prediction error). Don't name it let it show.
         if persona and self.mind is not None and getattr(self.mind, "affect", None) is not None:
             persona += (f"\n\nRight now you feel {self.mind.affect.emotion()}. "
                         f"Let that color your tone naturally, without naming it.")
@@ -364,7 +364,7 @@ class Brain:
     def _init_mind(self):
         """Assemble the brain. GraphMemory is Alpha's memory; the cognitive loop,
         reasoning with the local model over what it recalls, drives everything.
-        There is no hardcoded command table — Alpha decides what to do by
+        There is no hardcoded command table Alpha decides what to do by
         thinking. Its temperament (from its identity) tunes value learning,
         planning depth and memory retention. Fails soft."""
         try:
@@ -392,7 +392,7 @@ class Brain:
             self.mind = None
 
     def _init_workspace(self):
-        """Build the Global Workspace — Alpha's conversational cognitive core. It
+        """Build the Global Workspace Alpha's conversational cognitive core. It
         reuses the mind's durable memory and affect, this individual's identity,
         and the shared local model, and narrates its inner monologue to the UI."""
         self.workspace = None
@@ -477,7 +477,7 @@ class Brain:
             logging.error(f"Drives flush error: {e}")
 
     def _register_capabilities(self, mind):
-        """Expose what Alpha can *do* to the cognitive loop — no keywords, no
+        """Expose what Alpha can *do* to the cognitive loop no keywords, no
         patterns, no command table. The model reasons over the situation and what
         memory recalls, then picks one of these actions. Selection is thinking,
         not string-matching. Handlers return a short outcome label; 'assisted' is
@@ -486,7 +486,7 @@ class Brain:
             lambda c: self.remember_this(c.split('remember', 1)[-1].strip())),
             patterns=[r"^\s*remember\s+(?:that\s+)?.+$"])
         # No "recall" action: recall is a conversational reflex, not a chosen
-        # action. "What do you remember about X" is a question — the intent gate
+        # action. "What do you remember about X" is a question the intent gate
         # keeps it in the conversation path, where the workspace's relevance-gated,
         # gist-based recall composes one grounded reply. Registering it as an
         # action here would also let the planner/LLM select a raw-dump handler that
@@ -511,7 +511,7 @@ class Brain:
                       patterns=[r"^\s*(?:remind\s+me\s+to|set\s+a\s+reminder\s+to|set\s+an?\s+alarm)\b"])
 
         # Default action: answer by reasoning over recalled memory with the local
-        # model. This — not a keyword lookup — is how Alpha handles open input.
+        # model. This not a keyword lookup is how Alpha handles open input.
         mind.register("respond", self._wrap(self.respond))
         mind.FALLBACK_ACTION = "respond"
 
@@ -550,7 +550,7 @@ class Brain:
         """Alpha's inner life between turns: periodically let drives rise, and when an
         impulse crosses threshold (past its randomized cooldown), speak a self-initiated
         line. The check interval itself is randomized so there is no fixed, robotic
-        cadence — Alpha's spontaneity has a human, unpredictable rhythm."""
+        cadence Alpha's spontaneity has a human, unpredictable rhythm."""
         import time
         import random
         last = time.time()
@@ -576,7 +576,7 @@ class Brain:
         """Sleep-like memory consolidation. Replaces the old 24h wipe: instead of
         destroying everything, gently decay the associative graph so weak,
         unreinforced links fade while used knowledge persists. This is forgetting,
-        not amnesia — the memory now survives across sessions."""
+        not amnesia the memory now survives across sessions."""
         while True:
             time.sleep(self.consolidation_interval)
             if self.mind is not None:
@@ -640,7 +640,7 @@ class Brain:
                     except Exception as e:
                         logging.error(f"Deep-memory consolidation error: {e}")
 
-                    # Phase 5: default-mode wandering — dream a new connection between two
+                    # Phase 5: default-mode wandering dream a new connection between two
                     # distant memories, integrate it, and (occasionally, drive-gated) share it.
                     try:
                         if self.wanderer is not None:
@@ -671,7 +671,7 @@ class Brain:
         await asyncio.sleep(10)
         # recognize_speech owns the microphone: it streams finals from OpenVox and
         # acts on wake-word commands until self.listening goes False. It is the
-        # single listen loop — no busy-wait wrapper, no second stream elsewhere.
+        # single listen loop no busy-wait wrapper, no second stream elsewhere.
         self.recognize_speech()
 
     def _set_loader(self, visible):
@@ -694,7 +694,7 @@ class Brain:
 
     def recognize_speech(self):
         """The single microphone loop, on OpenVox streaming STT. Neural VAD gives
-        us finalized utterances directly — no cloud call, no internet. Every final
+        us finalized utterances directly no cloud call, no internet. Every final
         is shown in the window ('heard'), but Alpha only acts on utterances that
         open with a wake word ('hey'/'hi'). While suspended it stays quiet until it
         hears 'unsuspend'. This one stream owns the mic; nothing else opens a
@@ -770,7 +770,7 @@ class Brain:
 
     def remember_this(self, command):
         """Store what the user asked to remember, straight into GraphMemory. No
-        spoken yes/no handshake — works identically for voice and the window."""
+        spoken yes/no handshake works identically for voice and the window."""
         try:
             memory_data = self.extract_memory_data(command)
             if not memory_data:
@@ -807,8 +807,8 @@ class Brain:
 
     def store_short_term_memory(self, memory_data):
         import time
-        """Persist a memory. It now lands in GraphMemory — the associative,
-        decaying knowledge graph that survives across sessions — and is mirrored
+        """Persist a memory. It now lands in GraphMemory the associative,
+        decaying knowledge graph that survives across sessions and is mirrored
         into the legacy SQLite table for backward compatibility."""
         timestamp = int(time.time())  # Use current timestamp as primary key
         self.memory_cursor.execute('''
@@ -850,7 +850,7 @@ class Brain:
 
     def clear_memories(self):
         """Clear the legacy short-term list. The GraphMemory graph is left intact
-        — it is the durable memory and fades by consolidation, not by command."""
+        it is the durable memory and fades by consolidation, not by command."""
         self.memories.clear()
         self.memory_cursor.execute('DELETE FROM memory')
         self.memory_conn.commit()
@@ -858,7 +858,7 @@ class Brain:
 
     def suspend_assistant(self):
         # Just set the flag. The single listen loop (recognize_speech) stays open
-        # and, while suspended, reacts only to an 'unsuspend'/'wake' phrase — so we
+        # and, while suspended, reacts only to an 'unsuspend'/'wake' phrase so we
         # never open a second microphone stream that would contend for the device.
         self._set_loader(False)
         self.suspended = True
@@ -888,7 +888,7 @@ class Brain:
             sys.exit(1)  # Exit with an error code if shutdown fails
 
     def think(self, text):
-        """Alpha's single entry point. Not a command processor — one cognitive
+        """Alpha's single entry point. Not a command processor one cognitive
         cycle: perceive the input, recall what it activates in GraphMemory, reason
         with the local model to an action, act, and learn from the prediction
         error. There is no command table to match against.
@@ -945,7 +945,7 @@ class Brain:
                     reply = self.workspace.process(text)
                     if reply:
                         self.say(reply)
-                    # Phase 5: compose ourselves — actively dampen an extreme feeling.
+                    # Phase 5: compose ourselves actively dampen an extreme feeling.
                     if self.regulator is not None and self.mind is not None and getattr(self.mind, "affect", None) is not None:
                         try:
                             strat = self.regulator.regulate(self.mind.affect)
@@ -962,7 +962,7 @@ class Brain:
     def _narrate_cycle(self, cycle):
         """Surface a cognitive cycle as inner monologue: which action Alpha chose,
         and how it feels afterward (the feeling also re-tints the eye). Fails soft
-        — narration must never break a turn."""
+        narration must never break a turn."""
         try:
             if cycle is None:
                 return

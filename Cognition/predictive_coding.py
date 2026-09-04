@@ -1,4 +1,4 @@
-"""Predictive Coding — Alpha's Phase 7.2 plastic organ (torch, GPU-capable).
+"""Predictive Coding Alpha's Phase 7.2 plastic organ (torch, GPU-capable).
 
 A hierarchical Rao-Ballard predictive-coding network that predicts the next
 turn's representation from the current turn's, learning online with LOCAL

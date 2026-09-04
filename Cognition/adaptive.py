@@ -1,4 +1,4 @@
-"""AdaptiveThreshold — a trip point that learns from experience.
+"""AdaptiveThreshold a trip point that learns from experience.
 
 The frozen constant becomes the initial value and prior; the threshold slides
 slowly toward the value that best separates useful samples from useless ones,

@@ -1,4 +1,4 @@
-"""Cognition — Alpha's human cognitive core (Phase 1)."""
+"""Cognition Alpha's human cognitive core (Phase 1)."""
 
 from .working_memory import WorkingMemory, Turn
 from .episodic import EpisodicMemory, Episode

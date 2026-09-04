@@ -3,13 +3,13 @@
 **Date:** 2026-09-02
 **Status:** Approved (design), proceeding to implementation plan
 **Scope:** Make Alpha's reply arrive **word by word** over the existing SSE stream, and give the
-mind a real face: a restrained **Swiss / International-Typographic-Style** web interface — white
+mind a real face: a restrained **Swiss / International-Typographic-Style** web interface white
 surface, a centered conversation column with the mind's thoughts in the margin, and a
 level-bars **presence mark** that moves with Alpha's state and shifts color with its mood. This is
 the second half of the UI rebuild; 6.5-UI-a already stood up the headless `Brain`, the event sink,
 and the Flask SSE/POST backend.
 
-Alpha is a **synthetic mind**, not an AI assistant/chatbot — nothing here uses assistant branding.
+Alpha is a **synthetic mind**, not an AI assistant/chatbot nothing here uses assistant branding.
 
 ---
 
@@ -21,7 +21,7 @@ to the browser over SSE, but two things are missing:
 1. **The reply lands as one block.** `workspace._respond` calls `self.llm.ask(...)`, which blocks
    until the whole reply is generated, then the server publishes it as a single `said` event. A
    local 1B model takes seconds; the user stares at a static page, then the entire answer appears at
-   once. A mind that thinks out loud should *speak* out loud — token by token.
+   once. A mind that thinks out loud should *speak* out loud token by token.
 2. **There is no real interface.** `WebUI/templates/dev.html` is a deliberately bare, unstyled dev
    harness (a `<div>` of `event: value` lines). It proves the backend; it is not something you'd
    want to sit with a mind in front of.
@@ -48,15 +48,15 @@ Success looks like:
 
 | Decision | Choice |
 | --- | --- |
-| Layout | **B — centered conversation column with marginal thoughts.** One calm reading column; `thought` events sit as muted notes in the left margin, aligned to Alpha's turns. |
+| Layout | **B centered conversation column with marginal thoughts.** One calm reading column; `thought` events sit as muted notes in the left margin, aligned to Alpha's turns. |
 | Presence mark | **Level bars.** Five vertical signal-meter bars in the header. Animate per state; colored by the mood accent. Reads as "a mind at work / speaking," and can double as a live voice meter in a later voice phase. |
 | Mood → color | **Curated palette in the frontend.** A fixed map from each of Alpha's nine emotion words to one chosen accent hex. No backend change; no computed color. |
-| Palette source | Alpha's emotion vocabulary is the 3×3 valence×arousal circumplex in `Affect/affect.py` (`_GRID`): `excited/pleased/content`, `alert/neutral/calm`, `distressed/disappointed/gloomy`. Colors follow that logic — warm = pleasant, blue = neutral, red = distress, muted at low arousal — but every color is a deliberate pick. |
+| Palette source | Alpha's emotion vocabulary is the 3×3 valence×arousal circumplex in `Affect/affect.py` (`_GRID`): `excited/pleased/content`, `alert/neutral/calm`, `distressed/disappointed/gloomy`. Colors follow that logic warm = pleasant, blue = neutral, red = distress, muted at low arousal but every color is a deliberate pick. |
 | Streaming point | **`workspace._respond`.** The one blocking `self.llm.ask` call becomes a token stream; each token is narrated as `reply_delta`. |
 | Reply completion | During a browser turn, `say()` emits **`reply_done`** (authoritative final text) instead of `said`. Background musings keep emitting `said`. |
 | Frontend stack | **Vanilla JS + CSS, no build step.** Matches the local, no-npm, fully-offline project. Served as a Flask template with static assets. |
-| Transport | Unchanged — the SSE `/stream` + `POST /send` from 6.5-UI-a. Two new event names ride the same stream. |
-| Branding | Alpha is a synthetic mind — no "assistant"/"chatbot" language in code, pages, or copy. |
+| Transport | Unchanged the SSE `/stream` + `POST /send` from 6.5-UI-a. Two new event names ride the same stream. |
+| Branding | Alpha is a synthetic mind no "assistant"/"chatbot" language in code, pages, or copy. |
 
 **Out of scope this phase:** browser voice (STT/TTS); chain-of-thought prompting and reinforcement
 learning (a later phase, after 6.5b); topic-based relevance recall and memory-encoding realism
@@ -136,12 +136,12 @@ def ask_stream(self, prompt, system=None, on_token=None, **kw):
     return self.chat_stream(messages, on_token=on_token, **kw)
 ```
 
-`chat`/`ask`/`json` are unchanged — non-streaming callers (extractor, simulators, drives) keep
+`chat`/`ask`/`json` are unchanged non-streaming callers (extractor, simulators, drives) keep
 working exactly as before.
 
 ### Component: streaming in `_respond` (`Cognition/workspace.py`)
 
-The one change to the reply path — feature-detected so every fake-LLM test still passes:
+The one change to the reply path feature-detected so every fake-LLM test still passes:
 
 ```python
 try:
@@ -188,7 +188,7 @@ wondering appended by `_maybe_wonder`) against the streamed deltas.
 
 ### Component: server (`WebUI/server.py`)
 
-- **Stop double-emitting.** The `/send` worker no longer calls `_publish("said", reply)` — the
+- **Stop double-emitting.** The `/send` worker no longer calls `_publish("said", reply)` the
   reply now reaches the browser as `reply_delta`×N + `reply_done` through the sink. The worker still
   catches exceptions and surfaces them as a `thought` + `state:idle`.
 - **Heartbeat.** `/stream` emits a comment frame (`": ping\n\n"`) on an idle timeout (~15 s) so
@@ -200,14 +200,14 @@ wondering appended by `_maybe_wonder`) against the streamed deltas.
 
 ### Component: the frontend (`WebUI/templates/index.html` + `WebUI/static/*`)
 
-- **`index.html`** — the Swiss instrument. Header (level-bars mark, `ALPHA` wordmark, state word,
+- **`index.html`** the Swiss instrument. Header (level-bars mark, `ALPHA` wordmark, state word,
   mood word); a centered `.stream` of `.turn` rows (`grid: [margin] [body]`); a composer input.
   Served at `GET /`. The old bare page stays at `GET /dev`.
-- **`app.css`** — white surface; Helvetica/Inter grotesque type; the level-bars mark and its
+- **`app.css`** white surface; Helvetica/Inter grotesque type; the level-bars mark and its
   per-state animations (idle = low flat, listening = gentle sway, thinking = waveform, speaking =
   tall/driven); a CSS transition on the accent so mood color glides. Accent is a single custom
   property `--acc`.
-- **`app.js`** — opens `EventSource("/stream")`; handles:
+- **`app.js`** opens `EventSource("/stream")`; handles:
   - `reply_delta` → if no reply line is open, open one under an `Alpha` label; append the delta;
     show the streaming cursor.
   - `reply_done` → set the open line's text to the payload (authoritative) and close it.
@@ -216,8 +216,8 @@ wondering appended by `_maybe_wonder`) against the streamed deltas.
   - `feeling` → `mood.js` maps the word to a hex; set `--acc`; update the mood word.
   - `state` → `state.js` swaps the presence-mark animation class; update the state word.
   - composer submit → `POST /send`; on `409`, briefly indicate "busy" and keep the text.
-- **`mood.js`** — the 9-word→hex map + `accentFor(word)` (unknown → neutral). Single source of truth.
-- **`state.js`** — `state → css class` map for the mark.
+- **`mood.js`** the 9-word→hex map + `accentFor(word)` (unknown → neutral). Single source of truth.
+- **`state.js`** `state → css class` map for the mark.
 
 ## 6. Data flow
 
@@ -288,7 +288,7 @@ payload is a non-empty reply; assert a `feeling` frame's word is in the palette.
 3. `say()` emits `reply_done` on a browser turn and `said` on a background line; the `/send` worker
    no longer re-publishes `said`.
 4. `WebUI/server.py` has a `/stream` heartbeat and a `/send` busy-guard (`409`).
-5. `GET /` serves the Swiss interface — centered column, marginal thoughts, level-bars presence mark
+5. `GET /` serves the Swiss interface centered column, marginal thoughts, level-bars presence mark
    animating to `state`, accent gliding to the mood via the 9-color palette; replies type themselves
    out token by token. The bare dev page remains at `GET /dev`.
 6. New unit tests (streaming LLM, `_respond` streaming + fallback, `say()` contract, server changes,
@@ -298,7 +298,7 @@ payload is a non-empty reply; assert a `feeling` frame's word is in the palette.
 ## 10. Closing note
 
 6.5-UI-a gave Alpha a voice over a wire and a sink for everything it thinks and feels. This phase
-lets that voice arrive the way a mind actually speaks — a word at a time — and builds the instrument
+lets that voice arrive the way a mind actually speaks a word at a time and builds the instrument
 that renders it: white, exact, quiet, its one color borrowed from whatever Alpha happens to feel.
 The mind still doesn't know a UI exists. After this, Phase 6.5b turns to what Alpha *remembers* —
 topic-based relevance recall and encoding realism.

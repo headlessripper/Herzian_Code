@@ -36,7 +36,7 @@ def test_respond_does_not_duplicate_current_user_turn(tmp_path):
     """Finding 2 (task 2 review): process() adds the user turn to working memory
     BEFORE calling _respond, so working.as_messages() already ends with the
     current user turn. _respond must not append a second identical trailing
-    user message — that would send the same turn to the model twice, back to
+    user message that would send the same turn to the model twice, back to
     back, on every real production turn."""
     llm = RoleCapturingLLM("A black hole is a region of spacetime.")
     ws = GlobalWorkspace(llm=llm, memory=GraphMemory(str(tmp_path / "m.sqlite")))
@@ -65,7 +65,7 @@ def test_budget_trims_oldest_history_under_cap():
 
 
 def test_budget_clips_oversized_system_messages():
-    """Finding 1 (task 2 review): system content must be hard-capped too — two
+    """Finding 1 (task 2 review): system content must be hard-capped too two
     system messages whose combined length blows the budget must not sail through
     unclipped (that's the unguarded path D11 exists to prevent). The first
     (persona) system message should survive intact; the second (context/reasoning
@@ -120,7 +120,7 @@ def test_persona_always_includes_rules():
 
 class FakeAffect:
     """Yields a non-empty feeling so introspect() WOULD have said 'You currently
-    feel content.' if _respond still called it — makes the absence assertion below
+    feel content.' if _respond still called it makes the absence assertion below
     actually prove the removal rather than pass vacuously."""
     def emotion(self):
         return "content"
@@ -135,7 +135,7 @@ class FakeDrives:
 
 def test_respond_elevates_current_turn_and_drops_self_talk():
     # A1: with a chat-role rewrite, recalled/user-context lives in a system note and
-    # the final user turn carries no completion-style framing or "Alpha:" cue — this
+    # the final user turn carries no completion-style framing or "Alpha:" cue this
     # test was written for the old single-user-blob prompt and is updated accordingly
     # (see task-2-brief.md Step 5: update assertions that looked for the old blob shape).
     llm = FakeLLM()
@@ -159,7 +159,7 @@ def test_respond_elevates_current_turn_and_drops_self_talk():
     assert system.count(nar) == 1
     # rules present in system
     assert _CONVERSATION_RULES in system
-    # useful context kept — now carried as system-side context, not stuffed into the body
+    # useful context kept now carried as system-side context, not stuffed into the body
     assert "Samuel" in system and "a past memory" in system
 
 

@@ -1,6 +1,6 @@
-"""Simulator — Alpha's imagination: think before acting.
+"""Simulator Alpha's imagination: think before acting.
 
-Two modes. `foresee` is model-based action lookahead — it reuses the WorldModel's
+Two modes. `foresee` is model-based action lookahead it reuses the WorldModel's
 learned situation→action→outcome statistics (cheap, no LLM), the same foresight the
 Planner uses, exposed cleanly. `consequence_check` is a sparing LLM "what if" for
 conversation: imagine how a draft reply would land, so the caller can reconsider.

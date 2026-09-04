@@ -1,4 +1,4 @@
-"""actions.py — Alpha's real capabilities, as small fail-soft functions.
+"""actions.py Alpha's real capabilities, as small fail-soft functions.
 
 Each side-effecting dependency (app launcher, browser opener, timer) is injected so
 the functions are unit-testable without launching anything. Brain wires the real

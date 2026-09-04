@@ -132,19 +132,19 @@ def budget_messages(messages, max_tokens, chars_per_token=4):
     chars_per_token chars/token). Keeps all system messages and the newest
     history turns, dropping oldest middle history first; a single oversized
     non-system message is hard-clipped rather than dropped outright. System
-    content is hard-capped too — if the summed system length alone exceeds the
+    content is hard-capped too if the summed system length alone exceeds the
     budget, the LAST system message (the growable recalled/reasoning context
     note) is clipped so total system length can never exceed the budget on its
     own, preserving the first (persona) system message whole wherever there's
     room for it. Without this, an oversized system prompt sails through
-    unclipped — the exact unguarded path that triggers a decode failure
-    (D11: llama_decode returned -1). Pure function — importable without
+    unclipped the exact unguarded path that triggers a decode failure
+    (D11: llama_decode returned -1). Pure function importable without
     loading llama-cpp."""
     if not messages:
         return messages
     budget = max_tokens * chars_per_token
     # Keep every system message (a workspace may build persona + a separate
-    # recalled/reasoning context note as two system turns) — only history/user/
+    # recalled/reasoning context note as two system turns) only history/user/
     # assistant turns are ever trimmed below. But the system portion itself
     # must never be allowed to exceed the budget unclipped.
     system = [m for m in messages if m.get("role") == "system"]

@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Give Alpha one `MemoryController.retrieve()` that ranks memories by a fusion of semantic similarity, graph activation, recency, and mood-congruence — replacing the graph-only, unindexed, feeling-blind recall of "Generation 0".
+**Goal:** Give Alpha one `MemoryController.retrieve()` that ranks memories by a fusion of semantic similarity, graph activation, recency, and mood-congruence replacing the graph-only, unindexed, feeling-blind recall of "Generation 0".
 
 **Architecture:** A new `MemoryController` layered over the existing `GraphMemory` + `EpisodicMemory` + `ForgettingCurve` + `AffectiveState`. It pulls one aligned candidate pool (`Storage.observations_with_meta()`, extended to carry the embedding + a per-episode valence/arousal), computes four signals (batched-numpy cosine, an activation rank-map from the untouched `GraphMemory.recall`, `ForgettingCurve.retention`, and emotional congruence to current mood), min-max normalizes each, and fuses them with named weight constants. The `GlobalWorkspace` calls `retrieve()` when a controller is injected and falls back verbatim to the Phase-5 two-path recall when it is `None`.
 
@@ -22,19 +22,19 @@
 
 ## File Structure
 
-- **Modify** `GraphMemory/storage.py` — additive `valence`/`arousal` columns; `Observation` dataclass fields; `add_observation` params; `observations_with_meta` carries embedding + emotion; a `_has_emotion_cols` capability flag. (Task 1)
-- **Modify** `GraphMemory/graph_memory.py` — `remember(...)` gains `valence`/`arousal` pass-through. (Task 2)
-- **Modify** `Cognition/reconsolidation.py` — `encode(...)` gains `valence`/`arousal` pass-through on the fresh-insert path. (Task 2)
-- **Modify** `Cognition/episodic.py` — `encode(...)` gains `valence`/`arousal` and threads them down. (Task 2)
-- **Create** `Cognition/memory_engine.py` — `MemoryController`, `MemoryHit`, `emotional_congruence`, weight constants. (Task 3)
-- **Modify** `Cognition/__init__.py` — export `MemoryController`, `MemoryHit`. (Task 3)
-- **Modify** `Cognition/workspace.py` — `GlobalWorkspace.__init__` gains `controller=None`; `process` routes through it; `_reflect` passes affect valence/arousal to `episodic.encode`. (Task 4)
-- **Modify** `Alpha.py` + `test.py` — Brain builds `MemoryController` and injects it into `GlobalWorkspace`. (Task 4)
+- **Modify** `GraphMemory/storage.py` additive `valence`/`arousal` columns; `Observation` dataclass fields; `add_observation` params; `observations_with_meta` carries embedding + emotion; a `_has_emotion_cols` capability flag. (Task 1)
+- **Modify** `GraphMemory/graph_memory.py` `remember(...)` gains `valence`/`arousal` pass-through. (Task 2)
+- **Modify** `Cognition/reconsolidation.py` `encode(...)` gains `valence`/`arousal` pass-through on the fresh-insert path. (Task 2)
+- **Modify** `Cognition/episodic.py` `encode(...)` gains `valence`/`arousal` and threads them down. (Task 2)
+- **Create** `Cognition/memory_engine.py` `MemoryController`, `MemoryHit`, `emotional_congruence`, weight constants. (Task 3)
+- **Modify** `Cognition/__init__.py` export `MemoryController`, `MemoryHit`. (Task 3)
+- **Modify** `Cognition/workspace.py` `GlobalWorkspace.__init__` gains `controller=None`; `process` routes through it; `_reflect` passes affect valence/arousal to `episodic.encode`. (Task 4)
+- **Modify** `Alpha.py` + `test.py` Brain builds `MemoryController` and injects it into `GlobalWorkspace`. (Task 4)
 - **Create** tests: `GraphMemory/tests/test_emotion_columns.py`, `Cognition/tests/test_encode_emotion.py`, `Cognition/tests/test_memory_engine.py`, `Cognition/tests/test_workspace_controller.py`.
 
 ---
 
-## Task 1: Storage — additive emotion columns + emotion-aware meta
+## Task 1: Storage additive emotion columns + emotion-aware meta
 
 **Files:**
 - Modify: `GraphMemory/storage.py`
@@ -98,7 +98,7 @@ def test_add_observation_without_emotion_is_null(tmp_path):
 - [ ] **Step 2: Run test to verify it fails**
 
 Run: `python -m pytest GraphMemory/tests/test_emotion_columns.py -v`
-Expected: FAIL — `add_observation()` has no `valence` kwarg / `_has_emotion_cols` missing / `Observation` has no `valence`.
+Expected: FAIL `add_observation()` has no `valence` kwarg / `_has_emotion_cols` missing / `Observation` has no `valence`.
 
 - [ ] **Step 3: Write minimal implementation**
 
@@ -230,7 +230,7 @@ Expected: PASS (3 tests).
 - [ ] **Step 5: Run the existing storage/memory suite for no regression**
 
 Run: `python -m pytest GraphMemory/tests -q`
-Expected: PASS (all existing tests still green — the changes are additive).
+Expected: PASS (all existing tests still green the changes are additive).
 
 - [ ] **Step 6: Commit**
 
@@ -241,7 +241,7 @@ git commit -m "feat(storage): additive valence/arousal columns; emotion-aware ob
 
 ---
 
-## Task 2: Encode path — thread felt state through to storage
+## Task 2: Encode path thread felt state through to storage
 
 **Files:**
 - Modify: `GraphMemory/graph_memory.py` (`remember`)
@@ -324,7 +324,7 @@ def test_episodic_encode_without_emotion_is_null(tmp_path):
 - [ ] **Step 2: Run test to verify it fails**
 
 Run: `python -m pytest Cognition/tests/test_encode_emotion.py -v`
-Expected: FAIL — `remember()`/`encode()` have no `valence` kwarg.
+Expected: FAIL `remember()`/`encode()` have no `valence` kwarg.
 
 - [ ] **Step 3: Write minimal implementation**
 
@@ -409,7 +409,7 @@ git commit -m "feat(encode): thread valence/arousal through remember/reconsolida
 
 ---
 
-## Task 3: MemoryController — hybrid retrieval + fusion
+## Task 3: MemoryController hybrid retrieval + fusion
 
 **Files:**
 - Create: `Cognition/memory_engine.py`
@@ -586,29 +586,29 @@ def test_weights_are_the_locked_starting_values():
 - [ ] **Step 2: Run test to verify it fails**
 
 Run: `python -m pytest Cognition/tests/test_memory_engine.py -v`
-Expected: FAIL — `Cognition.memory_engine` does not exist.
+Expected: FAIL `Cognition.memory_engine` does not exist.
 
 - [ ] **Step 3: Write minimal implementation**
 
 Create `Cognition/memory_engine.py`:
 
 ```python
-"""MemoryController — Alpha's unified, hybrid memory retrieval (Gen 1).
+"""MemoryController Alpha's unified, hybrid memory retrieval (Gen 1).
 
 Recall in Gen 0 asked only "what concepts does this cue touch?". Gen 1 asks the
-fuller human question — what is *similar*, what is *linked*, what is *recent*, and
-what *fits how I feel right now* — and answers it in one place by fusing four
+fuller human question what is *similar*, what is *linked*, what is *recent*, and
+what *fits how I feel right now* and answers it in one place by fusing four
 signals over a single candidate pool:
 
-  * semantic   — batched cosine of the cue against every episode's own embedding
-  * activation — a rank score from the untouched GraphMemory.recall (associative)
-  * recency    — ForgettingCurve.retention (fresh/strong memories rank higher)
-  * congruence — closeness of the episode's felt (valence, arousal) to current mood
+  * semantic   batched cosine of the cue against every episode's own embedding
+  * activation a rank score from the untouched GraphMemory.recall (associative)
+  * recency    ForgettingCurve.retention (fresh/strong memories rank higher)
+  * congruence closeness of the episode's felt (valence, arousal) to current mood
 
 Each signal is min-max normalized across the candidates, then combined with named
 weight constants. Every dependency is optional and fails soft: a missing or raising
 signal simply contributes 0 and never breaks retrieval. This controller is the seam
-the rest of the memory engine grows behind — typed-KG extraction and an ANN index
+the rest of the memory engine grows behind typed-KG extraction and an ANN index
 plug in here without the workspace ever changing.
 """
 
@@ -629,7 +629,7 @@ W_SEM = 0.45
 W_ACT = 0.30
 W_REC = 0.15
 W_EMO = 0.10
-# Conditional fallback — if recall clings to old conversational context instead of
+# Conditional fallback if recall clings to old conversational context instead of
 # adapting to instructions in recent turns, swap to these (recency up, activation
 # down; W_SEM/W_EMO unchanged; still sums to 1.0):
 #     W_ACT = 0.20
@@ -890,7 +890,7 @@ def test_reflect_passes_affect_emotion_to_encode(tmp_path):
 - [ ] **Step 2: Run test to verify it fails**
 
 Run: `python -m pytest Cognition/tests/test_workspace_controller.py -v`
-Expected: FAIL — `GlobalWorkspace.__init__` has no `controller` kwarg.
+Expected: FAIL `GlobalWorkspace.__init__` has no `controller` kwarg.
 
 - [ ] **Step 3: Write minimal implementation (workspace)**
 
@@ -936,7 +936,7 @@ In `process`, replace the two-call recall block (currently lines ~80-82) with co
         recalled = deduped
 ```
 
-(Keep `_recall_semantic` and `_recall_episodes` methods in place — they are the fallback.)
+(Keep `_recall_semantic` and `_recall_episodes` methods in place they are the fallback.)
 
 In `_reflect`, pass the current affect's felt numbers into `encode`:
 
@@ -1011,10 +1011,10 @@ python -c "import ast; ast.parse(open('Alpha.py',encoding='utf-8').read()); ast.
 ```
 Expected: `AST OK`.
 
-- [ ] **Step 8: Full suite — no regression**
+- [ ] **Step 8: Full suite no regression**
 
 Run: `python -m pytest -q`
-Expected: PASS — all prior tests plus the new ones (workspace routing, encode emotion, controller fusion, storage columns).
+Expected: PASS all prior tests plus the new ones (workspace routing, encode emotion, controller fusion, storage columns).
 
 - [ ] **Step 9: Commit**
 
@@ -1072,6 +1072,6 @@ git commit -m "test(memory): opt-in integration - end-to-end hybrid retrieval or
 ## Self-Review (completed while writing)
 
 - **Spec coverage:** Storage columns + meta (Task 1); encode pass-through incl. reconsolidator/episodic (Task 2); MemoryController with all four signals, batched semantic, activation rank-map, recency, mood-congruence, named weights + documented conditional fallback, `retrieve`/`retrieve_texts`, fail-soft (Task 3); one-call workspace routing with verbatim Phase-5 fallback, felt-state at encode, Brain wiring, byte-identical `test.py`, no-regression suite (Task 4); opt-in integration test. All spec sections map to a task.
-- **Placeholder scan:** none — every code and test step is concrete.
+- **Placeholder scan:** none every code and test step is concrete.
 - **Type consistency:** `add_observation(..., valence, arousal)`, `remember(..., valence, arousal)`, `Reconsolidator.encode(..., valence, arousal)`, `EpisodicMemory.encode(..., valence, arousal)`, `MemoryController.retrieve/retrieve_texts`, `MemoryHit` fields, and `GlobalWorkspace(..., controller=)` names match across tasks and the spec.
 ```

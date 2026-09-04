@@ -1,10 +1,10 @@
-"""Reward — Alpha's internal reward-prediction-error.
+"""Reward Alpha's internal reward-prediction-error.
 
 Reward = outcome - expectation, both in [-1, 1]. The outcome proxy is the coarse
 sentiment of the turn (text_valence); the expectation is set by the self-model's
 confidence. A better-than-expected turn is rewarding; a confident turn that lands
 flat is mildly disappointing. This is a read-only consumer of signals Alpha already
-has — it does not change affect. Fail-soft: bad input yields 0.0 (no learning)."""
+has it does not change affect. Fail-soft: bad input yields 0.0 (no learning)."""
 
 from __future__ import annotations
 

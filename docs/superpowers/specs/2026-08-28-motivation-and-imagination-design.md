@@ -53,7 +53,7 @@ Success looks like:
 
 | Decision | Choice |
 | --- | --- |
-| Self-initiation | **Yes** — Alpha can speak first. **Curiosity is a reflex to content** (a novel thing it can't recall sparks a wonder about that subject, voiced the same turn); boredom/social are homeostatic (background loop). |
+| Self-initiation | **Yes** Alpha can speak first. **Curiosity is a reflex to content** (a novel thing it can't recall sparks a wonder about that subject, voiced the same turn); boredom/social are homeostatic (background loop). |
 | Action scope | **Broader** apps, web search, reminders/alarms, plus safe local remember/recall/suspend |
 | Action safety | An **inhibition** layer refuses destructive/sensitive actions outright (delete, credentials, financial, system/security settings); Alpha never performs those |
 | Self-initiation cadence | **Randomized** cooldown per impulse + randomized spontaneity-loop interval (injectable RNG) so Alpha's spontaneity has a human, non-fixed rhythm |
@@ -89,7 +89,7 @@ test.py             # kept byte-identical to Alpha.py
 - Holds three drives (curiosity, boredom, social), each a level 0..1. **Curiosity is a
   reflex to content, not a clock**; boredom and social need are homeostatic.
 - `tick(dt_seconds)`: boredom and social need rise with elapsed time (curiosity does
-  not — it is not time-driven).
+  not it is not time-driven).
 - `observe(novelty, interacted, subject="")`: a novel thing Alpha can't recall (high
   novelty = an information gap) *sparks* curiosity about that specific `subject`; a
   rich turn relieves boredom, a dull one builds it; any interaction sates social need.
@@ -98,12 +98,12 @@ test.py             # kept byte-identical to Alpha.py
 - `reflex(now=None) -> Impulse | None`: **curiosity, same-turn.** If something sparked a
   wonder and curiosity is off its randomized cooldown, fire an `Impulse` whose seed
   names the *specific subject* ("You just became curious about <subject>; ask one
-  natural follow-up"). This is the reflex — triggered by content, voiced in the same
-  breath — not a timer.
+  natural follow-up"). This is the reflex triggered by content, voiced in the same
+  breath not a timer.
 - `impulse(now=None) -> Impulse | None`: **boredom/social, for the background loop.** If
   one crosses threshold past its randomized cooldown, return its seed.
 - The cooldown after any self-initiation is a *randomized* gap
-  `rng.uniform(COOLDOWN_MIN, COOLDOWN_MAX)` (injectable rng) — never a fixed cadence.
+  `rng.uniform(COOLDOWN_MIN, COOLDOWN_MAX)` (injectable rng) never a fixed cadence.
 - `to_dict`/`load(path)`/`save()`: persist levels + randomized cooldown timestamps
   (atomic JSON).
 
@@ -171,7 +171,7 @@ reply = _maybe_wonder(reply):                                               # cu
     if imp: reply += "\n\n" + llm(imp.seed)   # a specific wondering about the novel subject
 ```
 
-### Spontaneity loop (background thread in Brain) — boredom/social only
+### Spontaneity loop (background thread in Brain) boredom/social only
 ```
 every RANDOM interval while not suspended and mic idle:
     drives.tick(dt)
@@ -181,7 +181,7 @@ every RANDOM interval while not suspended and mic idle:
         say(line)                                  # voiced, unprompted
 ```
 Randomized cooldowns (per drive) and a randomized loop interval keep this human, not
-metronomic. Curiosity is NOT voiced here — it is the same-turn reflex above.
+metronomic. Curiosity is NOT voiced here it is the same-turn reflex above.
 
 ### Idle consolidation (existing loop) drives also tick and persist there.
 

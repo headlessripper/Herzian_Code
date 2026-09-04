@@ -1,4 +1,4 @@
-"""ProceduralMemory — how to do things, learned by repetition.
+"""ProceduralMemory how to do things, learned by repetition.
 
 A habit is a situation --habit--> action synapse in the durable graph: each success
 strengthens it, a failure weakens it. `bias` maps the accumulated strength through a

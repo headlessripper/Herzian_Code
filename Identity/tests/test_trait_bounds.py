@@ -19,7 +19,7 @@ def test_the_old_caricature_seed_is_now_in_band():
 
 
 def test_individuality_is_preserved():
-    # Traits must still spread widely — clamping tails must not collapse variance.
+    # Traits must still spread widely clamping tails must not collapse variance.
     ns = [getattr(BigFive.sample(random.Random(s)), "openness") for s in range(1000)]
     assert statistics.pstdev(ns) > 12.0  # still a broad population, not all ~50
 

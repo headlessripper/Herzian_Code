@@ -1,8 +1,8 @@
-# Phase 6.6: Chain-of-Thought Reasoning — Implementation Plan
+# Phase 6.6: Chain-of-Thought Reasoning Implementation Plan
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** On turns that warrant it, Alpha reasons step-by-step before answering — each step narrated as a visible `thought`, the streamed answer conditioned on the reasoning — while trivial turns answer directly as today.
+**Goal:** On turns that warrant it, Alpha reasons step-by-step before answering each step narrated as a visible `thought`, the streamed answer conditioned on the reasoning while trivial turns answer directly as today.
 
 **Architecture:** Two helpers in `Cognition/workspace.py` (`_needs_reasoning` heuristic gate; `_reason` one-shot reasoning pass) and a gated branch in `_respond` that narrates the steps and adds them to the answer prompt as private context. The answer call itself (the 6.5-UI-b streaming path) is unchanged. Fully fail-soft: a reasoning failure degrades to today's single-shot reply.
 
@@ -10,10 +10,10 @@
 
 ## Global Constraints
 
-- **Branding:** Alpha is a **synthetic mind**, never an "AI assistant"/"chatbot" — no such wording in code, comments, or tests.
+- **Branding:** Alpha is a **synthetic mind**, never an "AI assistant"/"chatbot" no such wording in code, comments, or tests.
 - **No new dependencies**; fully local/offline; prompting only (no reinforcement learning, no LLM-runner/web/memory/affect changes).
 - **Only `Cognition/workspace.py`** (logic) and its tests change.
-- **Reasoning is visible** — steps go through the existing `self._say_thought(text)` → `narrate("thought", …)` channel (no new event type, no frontend change).
+- **Reasoning is visible** steps go through the existing `self._say_thought(text)` → `narrate("thought", …)` channel (no new event type, no frontend change).
 - **Fail-soft:** any error/empty in the reasoning pass → `[]` → `_respond` answers with no reasoning shown (today's behavior). A turn never breaks because reasoning failed.
 - **Non-gated turns are behavior-identical to today** (no reasoning call, no reasoning thoughts).
 
@@ -89,7 +89,7 @@ def test_reason_fails_soft_to_empty(tmp_path):
 - [ ] **Step 2: Run to verify it fails**
 
 Run: `python -m pytest Cognition/tests/test_reasoning.py -v`
-Expected: FAIL — `_needs_reasoning`/`_reason` do not exist (`AttributeError`).
+Expected: FAIL `_needs_reasoning`/`_reason` do not exist (`AttributeError`).
 
 - [ ] **Step 3: Implement the constant and helpers**
 
@@ -121,7 +121,7 @@ Add the two methods (place them just above `_respond`):
 
     def _reason(self, user_text, recalled, history) -> list[str]:
         """Reason toward an answer in a few short steps. Returns the steps (the caller
-        narrates each as a thought). Fails soft to [] — the caller then answers directly."""
+        narrates each as a thought). Fails soft to [] the caller then answers directly."""
         parts = []
         if recalled:
             parts.append("Relevant things you recall:\n" + "\n".join(f"- {r}" for r in recalled[:5]))
@@ -163,12 +163,12 @@ git commit -m "feat(reasoning): _needs_reasoning heuristic gate + _reason one-sh
 ### Task 2: Wire reasoning into `_respond`
 
 **Files:**
-- Modify: `Cognition/workspace.py` (`_respond`: gated two-pass — narrate steps, add reasoning as private context, fail-soft)
+- Modify: `Cognition/workspace.py` (`_respond`: gated two-pass narrate steps, add reasoning as private context, fail-soft)
 - Test: `Cognition/tests/test_reasoning.py` (extend with `_respond` integration cases)
 
 **Interfaces:**
 - Consumes: `_needs_reasoning`, `_reason` (Task 1); the existing `self._say_thought`, `self.narrate`, and the `ask_stream`/`ask` answer call.
-- Produces: `_respond` behavior — on a gated turn it narrates each reasoning step as a `thought` and conditions the streamed answer on the reasoning; on a non-gated turn it is byte-for-byte the current single-call path.
+- Produces: `_respond` behavior on a gated turn it narrates each reasoning step as a `thought` and conditions the streamed answer on the reasoning; on a non-gated turn it is byte-for-byte the current single-call path.
 
 - [ ] **Step 1: Write the failing tests (append to `Cognition/tests/test_reasoning.py`)**
 
@@ -215,7 +215,7 @@ def test_respond_fails_soft_when_reasoning_raises(tmp_path):
 - [ ] **Step 2: Run to verify they fail**
 
 Run: `python -m pytest Cognition/tests/test_reasoning.py -k respond -v`
-Expected: FAIL — `_respond` does not gate/narrate/condition on reasoning yet (no reasoning thoughts, prompt lacks "reasoning so far").
+Expected: FAIL `_respond` does not gate/narrate/condition on reasoning yet (no reasoning thoughts, prompt lacks "reasoning so far").
 
 - [ ] **Step 3: Add the gated two-pass to `_respond`**
 
@@ -236,7 +236,7 @@ In `Cognition/workspace.py`, in `_respond`, between building `parts` (the block 
         prompt = "\n\n".join(parts)
 ```
 
-Nothing else in `_respond` changes — the `system`/hedging-hint block and the `ask_stream`/`ask` answer call stay exactly as they are.
+Nothing else in `_respond` changes the `system`/hedging-hint block and the `ask_stream`/`ask` answer call stay exactly as they are.
 
 - [ ] **Step 4: Run to verify they pass**
 

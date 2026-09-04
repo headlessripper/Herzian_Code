@@ -1,12 +1,12 @@
-# Phase 7.1 — Plasticity Fast-Weight PoC Implementation Plan
+# Phase 7.1 Plasticity Fast-Weight PoC Implementation Plan
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Give Alpha its first *plastic* organ — a Hebbian fast-weight associative memory whose learned prediction-error replaces the static novelty heuristic feeding affect/drives — and prove, live on the user's machine, that the plasticity signal adapts (decays on repetition, spikes on novelty).
+**Goal:** Give Alpha its first *plastic* organ a Hebbian fast-weight associative memory whose learned prediction-error replaces the static novelty heuristic feeding affect/drives and prove, live on the user's machine, that the plasticity signal adapts (decays on repetition, spikes on novelty).
 
 **Architecture:** A new `PredictiveMemory` interface + `FastWeightMemory` (numpy weight matrix, delta-rule learning, bounded surprise) lives in `Cognition/plasticity.py`. The workspace embeds each turn, feeds `learn(prev_cue, cur_cue)` to the organ, and uses the returned surprise in place of `novelty = 1.0 if not recalled else 0.3` at both the affect and drives sites in `_reflect`. `Alpha.py` constructs the organ and passes it in. A `tools/plasticity_probe.py` harness proves the concept (`eval`, headless) and demonstrates it live (`chat`, full Brain).
 
-**Tech Stack:** Python 3, numpy (already a dependency via GraphMemory embeddings). No PyTorch/CUDA — that is Phase 7.2. pytest for tests.
+**Tech Stack:** Python 3, numpy (already a dependency via GraphMemory embeddings). No PyTorch/CUDA that is Phase 7.2. pytest for tests.
 
 ## Global Constraints
 
@@ -19,7 +19,7 @@
 
 ---
 
-### Task 1: The plastic organ — `Cognition/plasticity.py`
+### Task 1: The plastic organ `Cognition/plasticity.py`
 
 **Files:**
 - Create: `Cognition/plasticity.py`
@@ -125,14 +125,14 @@ def test_missing_file_starts_blank(tmp_path):
 - [ ] **Step 2: Run tests to verify they fail**
 
 Run: `python -m pytest Cognition/tests/test_plasticity.py -v`
-Expected: FAIL — `ModuleNotFoundError: No module named 'Cognition.plasticity'`.
+Expected: FAIL `ModuleNotFoundError: No module named 'Cognition.plasticity'`.
 
 - [ ] **Step 3: Write the implementation**
 
 Create `Cognition/plasticity.py`:
 
 ```python
-"""Plasticity — Alpha's first organ whose own weights change with experience.
+"""Plasticity Alpha's first organ whose own weights change with experience.
 
 `FastWeightMemory` is a Hebbian fast-weight associative memory (numpy/CPU): a
 single weight matrix maps a cue vector to a predicted next vector, learned
@@ -268,7 +268,7 @@ git commit -m "feat(plasticity): FastWeightMemory + PredictiveMemory interface (
 
 ---
 
-### Task 2: Couple learned surprise into the affect/drives loop — `Cognition/workspace.py`
+### Task 2: Couple learned surprise into the affect/drives loop `Cognition/workspace.py`
 
 **Files:**
 - Modify: `Cognition/workspace.py` (imports; `__init__` signature ~105-124; new `_embed_turn`; `_reflect` ~372-387)
@@ -366,7 +366,7 @@ def test_embed_failure_falls_back_to_heuristic():
 - [ ] **Step 2: Run tests to verify they fail**
 
 Run: `python -m pytest Cognition/tests/test_plasticity_coupling.py -v`
-Expected: FAIL — `TypeError: __init__() got an unexpected keyword argument 'predictor'`.
+Expected: FAIL `TypeError: __init__() got an unexpected keyword argument 'predictor'`.
 
 - [ ] **Step 3: Add the numpy import and the constructor parameter**
 
@@ -376,7 +376,7 @@ In `Cognition/workspace.py`, ensure numpy is imported near the top (after `impor
 import numpy as np
 ```
 
-Extend the constructor signature (line ~105-108) — add `predictor=None` as the final parameter:
+Extend the constructor signature (line ~105-108) add `predictor=None` as the final parameter:
 
 ```python
     def __init__(self, llm, memory, affect=None, identity=None, narrate=None,
@@ -460,7 +460,7 @@ Run: `python -m pytest Cognition/tests/test_plasticity_coupling.py -v`
 Expected: PASS (3).
 
 Run: `python -m pytest -q`
-Expected: PASS (all prior tests still green — non-predictor construction is unchanged).
+Expected: PASS (all prior tests still green non-predictor construction is unchanged).
 
 - [ ] **Step 7: Commit**
 
@@ -471,7 +471,7 @@ git commit -m "feat(plasticity): workspace feeds learned surprise into affect/dr
 
 ---
 
-### Task 3: Brain wiring + validation harness — `Alpha.py`, `.gitignore`, `tools/plasticity_probe.py`
+### Task 3: Brain wiring + validation harness `Alpha.py`, `.gitignore`, `tools/plasticity_probe.py`
 
 **Files:**
 - Modify: `Alpha.py` (`_init_workspace` ~402-425)
@@ -525,8 +525,8 @@ Create `tools/plasticity_probe.py`:
   python tools/plasticity_probe.py eval   # headless proof (no language model)
   python tools/plasticity_probe.py chat    # live demo through the full mind
 
-`eval` drives the organ exactly as the workspace does — maintaining a
-`last_cue`, feeding `learn(prev, cur)` for a scripted turn sequence — and
+`eval` drives the organ exactly as the workspace does maintaining a
+`last_cue`, feeding `learn(prev, cur)` for a scripted turn sequence and
 checks that surprise falls as a pattern repeats and spikes on a novel turn.
 `chat` boots the whole mind and prints the internal surprise each turn while
 you converse, so the learned signal is observable end to end.
@@ -575,7 +575,7 @@ def run_eval() -> int:
     print(f"  learning (settled < early): {'PASS' if learned else 'FAIL'}")
     print(f"  novelty  (spike > settled): {'PASS' if spiked else 'FAIL'}")
     ok = learned and spiked
-    print(f"\n  VERDICT: {'PASS — plasticity signal adapts' if ok else 'FAIL'}\n")
+    print(f"\n  VERDICT: {'PASS plasticity signal adapts' if ok else 'FAIL'}\n")
     return 0 if ok else 1
 
 
@@ -683,7 +683,7 @@ Report the `eval` verdict + the live surprise trajectory to the user. The backed
 - §6 tests (dynamics, bounded, fail-soft, persistence, dim-mismatch, coupling/fallback) → Task 1 & 2 tests. ✔
 - §8 non-goals (no GPU/torch, no schema/RL/reasoning change, no new UI events) → respected; surprise rides existing `thought`. ✔
 
-**Placeholder scan:** none — every step carries real code or a real command.
+**Placeholder scan:** none every step carries real code or a real command.
 
 **Type consistency:** `learn(cue, target) -> float`, `predict(cue) -> np.ndarray`, `save()`, `FastWeightMemory(path=, eta=)`, `predictor=` keyword, `_embed_turn`, `_last_cue` used identically across Tasks 1-3 and both test files. Surprise ∈ [0,1], untrained = 1.0, consistent everywhere.
 

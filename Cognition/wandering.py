@@ -1,7 +1,7 @@
-"""Wanderer — Alpha's default-mode mind: it wanders and dreams.
+"""Wanderer Alpha's default-mode mind: it wanders and dreams.
 
 When idle, instead of only replaying known memories (Phase 4), Alpha recombines two
-DISTANT concepts — two entities the graph has never directly linked — and lets the
+DISTANT concepts two entities the graph has never directly linked and lets the
 model find a novel connection. The resulting dream forges a new weak associative edge
 (so the creative link persists and can be recalled) and is stored as a memory. This
 is where genuinely new thought, not just recall, comes from. Fails soft.

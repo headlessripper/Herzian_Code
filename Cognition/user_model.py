@@ -11,7 +11,7 @@ truth let a stranger's one-off test disclosure ("Hi my name is Samuel...") brand
 later user, which a weak model then recited verbatim. So facts are now structured records
 that carry recency and a mention count; a new name supersedes an old one; stale facts age
 out; a name seen once is held tentatively; and summary() frames the whole thing as a loose
-impression the mind must not recite — not an authoritative dossier. Everything is fail-soft.
+impression the mind must not recite not an authoritative dossier. Everything is fail-soft.
 """
 
 from __future__ import annotations
@@ -148,7 +148,7 @@ class UserModel:
 
     def note(self, user_text: str, now: float | None = None, facts: list | None = None) -> None:
         if facts is not None:
-            # Appraisal path: facts already judged salient by the appraiser — store
+            # Appraisal path: facts already judged salient by the appraiser store
             # each directly, bypassing the cue-based _extract() heuristic entirely.
             for f in facts:
                 if isinstance(f, str) and f.strip():
@@ -180,7 +180,7 @@ class UserModel:
                 except (TypeError, ValueError):
                     ts = 0.0
                 if self.ttl_seconds and now - ts > self.ttl_seconds:
-                    continue  # stale — aged out
+                    continue  # stale aged out
                 live.append({
                     "text": text,
                     "kind": self._rec_kind(rec),

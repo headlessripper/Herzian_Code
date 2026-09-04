@@ -2,33 +2,33 @@
 
 **Date:** 2026-09-02
 **Status:** Approved (design), proceeding to implementation plan
-**Scope:** Make Alpha recall the way a mind does — **anchored on the topic of the moment**,
+**Scope:** Make Alpha recall the way a mind does **anchored on the topic of the moment**,
 surfacing what is genuinely related (car → road, engine) and staying silent on what is not
-(never tomato) — and make it **store the gist of a moment rather than its transcript**, so memories
+(never tomato) and make it **store the gist of a moment rather than its transcript**, so memories
 inform Alpha's replies instead of being recited back verbatim. This is a memory-path phase: no LLM,
 web, identity, or affect-vocabulary changes.
 
-Alpha is a **synthetic mind**, not an AI assistant/chatbot — nothing here uses assistant branding.
+Alpha is a **synthetic mind**, not an AI assistant/chatbot nothing here uses assistant branding.
 
 ---
 
 ## 1. Problem statement
 
 The 6.5-UI-b live smoke test made Alpha's memory pathology concrete. Asked *"What do you remember
-about cars?"*, Alpha surfaced unrelated stored episodes — *"[user] Hi my name is Samuel… [alpha]
-Hello, Samuel… felt: gloomy"* — and the model dumped that raw transcript straight into its reply.
+about cars?"*, Alpha surfaced unrelated stored episodes *"[user] Hi my name is Samuel… [alpha]
+Hello, Samuel… felt: gloomy"* and the model dumped that raw transcript straight into its reply.
 Five root causes in the memory path:
 
 1. **No relevance gate.** `MemoryController.retrieve` (`Cognition/memory_engine.py:106`) returns the
    top-k candidates by fused score with **no floor**. When nothing is on-topic it still surfaces the
-   five least-bad memories. There is no boundary that says "this is unrelated — don't recall it."
+   five least-bad memories. There is no boundary that says "this is unrelated don't recall it."
 2. **Transcripts are recited.** Episodes are stored as raw `[user] {text} | [alpha] {reply} | felt:
    {feeling}` (`Cognition/episodic.py:29`) and injected into the prompt verbatim
    (`Cognition/workspace.py:178`). The model treats the stored dialogue as dialogue to continue and
    parrots it.
 3. **Encoding starves.** `SalienceGate` (`Cognition/salience.py:47`) only encodes on novelty when
    `recalled_count == 0`. Once the store is non-empty, recall almost always returns *something*
-   (see #1), so genuinely new turns are tagged "familiar small-talk" and dropped — only a handful of
+   (see #1), so genuinely new turns are tagged "familiar small-talk" and dropped only a handful of
    turns ever get stored.
 4. **Arousal set is out of sync.** Salience's `_HIGH_AROUSAL` = `{excited, angry, anxious, sad,
    afraid, elated, furious}`, but `Affect` only ever emits `{excited, pleased, content, alert,
@@ -36,7 +36,7 @@ Five root causes in the memory path:
    overlaps, so strong feeling almost never gates encoding.
 5. **A recalled memory becomes a permanent hub.** `touch_observations`
    (`GraphMemory/storage.py:369`) boosts an observation's `strength` by `0.5` per recall up to a cap
-   of `3.0`. A greeting recalled every turn saturates to the cap and stays there — permanently high
+   of `3.0`. A greeting recalled every turn saturates to the cap and stays there permanently high
    `strength` → permanently high recency signal → recalled again on almost any query.
 
 ## 2. Goal
@@ -48,7 +48,7 @@ starving, and no single memory can bootstrap itself into an always-recalled hub.
 
 Success looks like:
 
-- Asked about cars, Alpha surfaces car-related memories (or none) — never the Samuel/gloomy episode.
+- Asked about cars, Alpha surfaces car-related memories (or none) never the Samuel/gloomy episode.
 - A recalled memory reads as *"Samuel introduced himself; you felt low,"* not as `[user]…|[alpha]…`,
   and Alpha does not parrot it.
 - After a multi-turn conversation, substantive new turns are actually encoded (not all dropped as
@@ -63,7 +63,7 @@ Success looks like:
 | Decision | Choice |
 | --- | --- |
 | Relevance boundary | **Semantic floor.** Drop any candidate whose semantic similarity to the turn is below `SEM_FLOOR`; rank the survivors by the fused score; return top-k. The cue embedding is the topic; related concepts sit close, unrelated ones are gated out. |
-| Nothing on-topic | **Recall returns `[]`.** When no candidate clears the floor, recall nothing — which is correct, and makes the salience novelty test (`recalled == []`) meaningful again. |
+| Nothing on-topic | **Recall returns `[]`.** When no candidate clears the floor, recall nothing which is correct, and makes the salience novelty test (`recalled == []`) meaningful again. |
 | Fusion tuning | **Apply the pre-authorized swap:** `W_ACT 0.30 → 0.20`, `W_REC 0.15 → 0.25` (`W_SEM`/`W_EMO` unchanged, still sums to 1.0). The smoke test's clinging to old context is exactly the trigger the Phase 6 spec named. |
 | Memory representation | **Gist at encode time.** In `_reflect` (post-reply), distill a one-line gist of the exchange via the LLM and store **that** as the episode's content (embedded and later recalled). The verbatim transcript is not stored as the observation content. |
 | Gist fallback | If the gist LLM call fails or returns empty, store a **stripped, non-dialogue summary** (the exchange with the `[user]`/`[alpha]`/`felt:` scaffolding removed), never the raw dialogue markers. |
@@ -72,7 +72,7 @@ Success looks like:
 | Threshold values | `SEM_FLOOR` starts at `0.30` (named constant, the phase's primary tuning knob). The boost cap `3.0` is unchanged; only the approach to it is damped. |
 
 **Out of scope:** any change to the LLM runner, the web layer, identity, or the affect vocabulary
-itself; a migration that re-gists the transcripts already stored (old raw episodes remain — the gate
+itself; a migration that re-gists the transcripts already stored (old raw episodes remain the gate
 and fusion tuning reduce their surfacing; re-gisting is a possible later pass); chain-of-thought and
 reinforcement learning (a later phase); Phase 7 plasticity.
 
@@ -133,7 +133,7 @@ W_EMO = 0.10
 
 The gate is deliberately semantic-only: activation, recency, and congruence still *rank* the
 survivors, but only semantic relevance decides membership. A maxed-strength off-topic hub (root #5)
-has high recency but low semantic similarity to an unrelated cue, so the gate excludes it — the gate
+has high recency but low semantic similarity to an unrelated cue, so the gate excludes it the gate
 is also the primary fix for the hub problem.
 
 ### Component: gist at encode time (`Cognition/episodic.py` + `Cognition/workspace.py`)
@@ -157,9 +157,9 @@ so the extra LLM call is off the reply's critical latency path), fail-soft:
 
 ```python
     def _gist(self, user_text, reply, feeling):
-        """One-line, third-person gist of the exchange — what it was ABOUT, not its words.
+        """One-line, third-person gist of the exchange what it was ABOUT, not its words.
         Fails soft to a stripped, non-dialogue summary (never the [user]/[alpha] markers)."""
-        prompt = ("Summarize this exchange in ONE short third-person sentence — what it was about, "
+        prompt = ("Summarize this exchange in ONE short third-person sentence what it was about, "
                   "not a quote. No dialogue markers.\n"
                   f"Person: {user_text}\nAlpha: {reply}")
         try:
@@ -170,19 +170,19 @@ so the extra LLM call is off the reply's critical latency path), fail-soft:
         except Exception as e:
             log.error("gist failed: %s", e)
         felt = f" (felt {feeling})" if feeling else ""
-        return f"{user_text} — {reply}{felt}"   # stripped, no [user]/[alpha]/| markers
+        return f"{user_text} {reply}{felt}"   # stripped, no [user]/[alpha]/| markers
 ```
 
 and passes it through: `self.episodic.encode(user_text, reply, feeling, mentions=cues,
 valence=val, arousal=aro, gist=self._gist(user_text, reply, feeling))`.
 
 `_respond`'s recall framing is reworded so surfaced gists read as context, not a script to continue:
-`"Things you recall (for context — don't quote or repeat them):"` in place of `"Relevant things you
+`"Things you recall (for context don't quote or repeat them):"` in place of `"Relevant things you
 remember:"` (`Cognition/workspace.py:178`).
 
 ### Component: encoding realism (`Cognition/salience.py`)
 
-Sync the activating set to the affect vocabulary — the only emotions `AffectiveState.emotion()` can
+Sync the activating set to the affect vocabulary the only emotions `AffectiveState.emotion()` can
 return that are genuinely high-arousal:
 
 ```python
@@ -214,7 +214,7 @@ approaches the cap asymptotically instead of saturating after a few recalls:
 
 `strength + boost*(cap-strength)/cap` is always < cap (headroom shrinks to 0), keeps strength a
 discriminative signal, and needs no `MIN`. `update_observation_content` (the reconsolidation path)
-keeps its existing `MIN`-capped `+0.5` — it fires far less often and isn't the runaway.
+keeps its existing `MIN`-capped `+0.5` it fires far less often and isn't the runaway.
 
 ## 5. Data flow
 
@@ -244,7 +244,7 @@ recall of that memory later --> touch_observations diminishing boost (no hub sat
 ## 7. Error handling / fail-soft
 
 - **Gate:** if `_semantic` returns all-zero (embedder missing/failed), every candidate is below the
-  floor and recall returns `[]` — Alpha simply recalls nothing that turn, which is safe.
+  floor and recall returns `[]` Alpha simply recalls nothing that turn, which is safe.
 - **Gist:** any exception or empty result falls back to the stripped non-dialogue summary; encoding
   never fails because gist generation did.
 - **Boost:** the diminishing-returns arithmetic is pure SQL over existing columns; a memory with no

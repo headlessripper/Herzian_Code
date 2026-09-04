@@ -1,4 +1,4 @@
-"""Plasticity — Alpha's first organ whose own weights change with experience.
+"""Plasticity Alpha's first organ whose own weights change with experience.
 
 `FastWeightMemory` is a Hebbian fast-weight associative memory (numpy/CPU): a
 single weight matrix maps a cue vector to a predicted next vector, learned

@@ -1,8 +1,8 @@
-# Phase 7.3 — Semantic Cognition Implementation Plan
+# Phase 7.3 Semantic Cognition Implementation Plan
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Replace Alpha's hardcoded judgment layer (word-lists + frozen thresholds) with a single model-driven appraisal per turn, a concept/association memory where recall traverses linked ideas, and adaptive thresholds that learn their trip points — while fixing the chat-prompt structure, decode crash, and repetition bugs.
+**Goal:** Replace Alpha's hardcoded judgment layer (word-lists + frozen thresholds) with a single model-driven appraisal per turn, a concept/association memory where recall traverses linked ideas, and adaptive thresholds that learn their trip points while fixing the chat-prompt structure, decode crash, and repetition bugs.
 
 **Architecture:** A new `Appraiser` produces one structured `Appraisal` per turn (one bounded 8B `json` call + the GPU MiniLM embedder, fail-soft). Every judgment gate reads that object instead of its own heuristic, behind an injectable seam that is byte-identical when no appraiser is wired. Appraised concepts fill GraphMemory's empty extractor seam so `recall()`'s existing spreading-activation becomes the single conversational retrieval path. Adaptive thresholds learn from a predictive-usefulness signal.
 
@@ -12,7 +12,7 @@
 
 - **Synthetic mind, not an assistant.** No "assistant"/"chatbot" branding in code, comments, docstrings, UI copy, or printed/generated output.
 - **All Python via `.venv/Scripts/python.exe`** (the cu121 torch env). Run one test: `.venv/Scripts/python.exe -m pytest <path>::<name> -v`.
-- **Never `git add -A`.** Stage explicit paths only. The working tree carries the user's unrelated uncommitted UI edits — never stage `UI_Assets/*`, `WebUI/static/*`, `WebUI/templates/*`, or `tensor.npy`.
+- **Never `git add -A`.** Stage explicit paths only. The working tree carries the user's unrelated uncommitted UI edits never stage `UI_Assets/*`, `WebUI/static/*`, `WebUI/templates/*`, or `tensor.npy`.
 - **Injectable seam is sacred.** With `appraiser=None` and `thresholds=None`, every gate falls back to today's heuristic **byte-identically**. This guards the ~346-test suite; a task that changes no-appraiser behavior has a bug.
 - **Fail-soft everywhere.** Any appraisal/LLM/embedder error degrades gracefully; a turn never crashes because comprehension failed. Lazy/optional imports.
 - **Keep, do not touch:** `intent.InhibitionControl._DENY` (safety veto), all physics/config constants (`COOLDOWN_*`, half-lives, TTLs, `_W_MAX`, `_Z_CLAMP`, server limits, identity genome tables), the PC-net/FastWeight predictor, `Affect._GRID` (label lookup), and `n_gpu_layers:0` (LLM stays CPU).
@@ -24,16 +24,16 @@
 ## File Structure
 
 **Create:**
-- `Cognition/appraisal.py` — `Appraisal` dataclass + `Appraiser` (hybrid engine, fail-soft).
-- `Cognition/adaptive.py` — `AdaptiveThreshold` primitive + `ThresholdStore` (persistence).
-- `tools/quarantine_state.py` — one-time corrupt-state cleanup (backup, detect, drop, keep).
+- `Cognition/appraisal.py` `Appraisal` dataclass + `Appraiser` (hybrid engine, fail-soft).
+- `Cognition/adaptive.py` `AdaptiveThreshold` primitive + `ThresholdStore` (persistence).
+- `tools/quarantine_state.py` one-time corrupt-state cleanup (backup, detect, drop, keep).
 
 **Modify:**
-- `LLMRunner/llm.py` — thread `repeat_penalty`/`top_p`/`top_k` (C7); add a `budget`/token-cap helper (D11).
-- `Cognition/workspace.py` — chat-native `_respond`/`self_initiate` (A1); run appraisal in `process`; gates read appraisal; concept-spread recall; feeling self-report (C10).
-- `Cognition/salience.py`, `user_model.py`, `reward.py`, `intent.py`, `drives.py` — read appraisal behind the seam; drives homeostasis + concept spark.
-- `Cognition/memory_engine.py` — retire `SEM_FLOOR` as the primary gate; expose recency + emotional-congruence re-rank as a reusable helper.
-- `Alpha.py` — build `Appraiser` + `ThresholdStore`, wire into `GlobalWorkspace`.
+- `LLMRunner/llm.py` thread `repeat_penalty`/`top_p`/`top_k` (C7); add a `budget`/token-cap helper (D11).
+- `Cognition/workspace.py` chat-native `_respond`/`self_initiate` (A1); run appraisal in `process`; gates read appraisal; concept-spread recall; feeling self-report (C10).
+- `Cognition/salience.py`, `user_model.py`, `reward.py`, `intent.py`, `drives.py` read appraisal behind the seam; drives homeostasis + concept spark.
+- `Cognition/memory_engine.py` retire `SEM_FLOOR` as the primary gate; expose recency + emotional-congruence re-rank as a reusable helper.
+- `Alpha.py` build `Appraiser` + `ThresholdStore`, wire into `GlobalWorkspace`.
 
 **Test:**
 - `Cognition/tests/test_appraisal.py`, `test_adaptive.py`, `test_semantic_recall.py` (new).
@@ -124,12 +124,12 @@ def test_concepts_capped_at_eight():
 - [ ] **Step 2: Run to verify it fails**
 
 Run: `.venv/Scripts/python.exe -m pytest Cognition/tests/test_appraisal.py -v`
-Expected: FAIL — `Cognition.appraisal` does not exist.
+Expected: FAIL `Cognition.appraisal` does not exist.
 
 - [ ] **Step 3: Implement `Cognition/appraisal.py`**
 
 ```python
-"""Appraisal — Alpha's one comprehension per turn.
+"""Appraisal Alpha's one comprehension per turn.
 
 A single model-driven read of the moment that every judgment gate consumes,
 replacing the scattered word-lists and frozen thresholds. Hybrid engine: one
@@ -264,7 +264,7 @@ Expected: PASS (5 tests).
 
 ```bash
 git add Cognition/appraisal.py Cognition/tests/test_appraisal.py
-git commit -m "feat(semcog): Appraiser — one model-driven comprehension per turn"
+git commit -m "feat(semcog): Appraiser one model-driven comprehension per turn"
 ```
 
 ---
@@ -330,7 +330,7 @@ def test_budget_trims_oldest_history_under_cap():
 - [ ] **Step 2: Run to verify they fail**
 
 Run: `.venv/Scripts/python.exe -m pytest Cognition/tests/test_prompt_discipline.py -v`
-Expected: FAIL — `_respond` still builds a single user blob ending `"Alpha:"`; `budget_messages` undefined.
+Expected: FAIL `_respond` still builds a single user blob ending `"Alpha:"`; `budget_messages` undefined.
 
 - [ ] **Step 3: Add sampling + budgeting to `LLMRunner/llm.py`**
 
@@ -387,7 +387,7 @@ def _respond(self, user_text, recalled, confidence=None):
         if you:
             context_bits.append(you)
     if recalled:
-        context_bits.append("Things you recall (context — don't quote them):\n"
+        context_bits.append("Things you recall (context don't quote them):\n"
                             + "\n".join(f"- {r}" for r in recalled[:5]))
 
     do_reason, _bucket = self._should_reason(user_text)
@@ -489,12 +489,12 @@ def test_store_roundtrip(tmp_path):
 - [ ] **Step 2: Run to verify it fails**
 
 Run: `.venv/Scripts/python.exe -m pytest Cognition/tests/test_adaptive.py -v`
-Expected: FAIL — module missing.
+Expected: FAIL module missing.
 
 - [ ] **Step 3: Implement `Cognition/adaptive.py`**
 
 ```python
-"""AdaptiveThreshold — a trip point that learns from experience.
+"""AdaptiveThreshold a trip point that learns from experience.
 
 The frozen constant becomes the initial value and prior; the threshold slides
 slowly toward the value that best separates useful samples from useless ones,
@@ -602,7 +602,7 @@ git commit -m "feat(semcog): AdaptiveThreshold + ThresholdStore (learned trip po
 - [ ] **Step 1: Write failing tests (one per gate)**
 
 ```python
-# test_salience.py (add) — appraisal drives encoding, adaptive threshold gates it
+# test_salience.py (add) appraisal drives encoding, adaptive threshold gates it
 from Cognition.salience import SalienceGate
 def test_salience_reads_worth_remembering_over_cues():
     g = SalienceGate()
@@ -611,7 +611,7 @@ def test_salience_reads_worth_remembering_over_cues():
     s2 = g.assess("i love pizza", recalled=[], worth_remembering=0.1, encode_threshold=0.5)
     assert s2.worth_encoding is False        # low judged pressure beats the old cue match
 
-# test_user_model.py (add) — salient_facts captured without cue strings
+# test_user_model.py (add) salient_facts captured without cue strings
 def test_user_model_notes_appraised_facts():
     from Cognition.user_model import UserModel
     um = UserModel()
@@ -619,13 +619,13 @@ def test_user_model_notes_appraised_facts():
     blob = um.summary().lower()
     assert "great" in blob and "lagos" in blob
 
-# test_reward.py (add) — appraised sentiment replaces the word bag
+# test_reward.py (add) appraised sentiment replaces the word bag
 def test_reward_uses_appraised_sentiment():
     from Cognition.reward import RewardSignal
     # profanity with no bag words still reads negative when sentiment is supplied
     assert RewardSignal().evaluate(outcome_valence=-0.8) < 0
 
-# test_drives.py (add) — homeostasis decays saturated levels
+# test_drives.py (add) homeostasis decays saturated levels
 def test_drives_decay_toward_baseline():
     from Cognition.drives import DriveSystem
     d = DriveSystem()
@@ -637,11 +637,11 @@ def test_drives_decay_toward_baseline():
 - [ ] **Step 2: Run to verify they fail**
 
 Run: `.venv/Scripts/python.exe -m pytest Cognition/tests/test_salience.py Cognition/tests/test_user_model.py Cognition/tests/test_reward.py Cognition/tests/test_drives.py -v`
-Expected: FAIL — new kwargs/methods absent.
+Expected: FAIL new kwargs/methods absent.
 
 - [ ] **Step 3: Implement the gate changes**
 
-`salience.py` — add appraisal path *above* the cue list; keep cues as fallback:
+`salience.py` add appraisal path *above* the cue list; keep cues as fallback:
 ```python
 def assess(self, user_text, recalled, feeling=None, surprise=None,
            worth_remembering=None, encode_threshold=None):
@@ -657,7 +657,7 @@ def assess(self, user_text, recalled, feeling=None, surprise=None,
     # ... existing cue/arousal/surprise/novelty fallback unchanged ...
 ```
 
-`user_model.py` — `note(text, facts=None)`; when `facts` is given, store each directly (bypass `_extract`); else keep today's cue extraction:
+`user_model.py` `note(text, facts=None)`; when `facts` is given, store each directly (bypass `_extract`); else keep today's cue extraction:
 ```python
 def note(self, text, facts=None):
     if facts is not None:
@@ -670,9 +670,9 @@ def note(self, text, facts=None):
 ```
 (If a bare `_add` helper doesn't exist, factor the record insert/reinforce out of the current `note` so both paths share it. Names captured as facts like "surname is Great" fix B4.)
 
-`reward.py` — no change to `evaluate` (it already takes an `outcome_valence`); the workspace now passes `appraisal.sentiment` there instead of `text_valence(user_text)`. Keep `text_valence` as the no-appraisal fallback.
+`reward.py` no change to `evaluate` (it already takes an `outcome_valence`); the workspace now passes `appraisal.sentiment` there instead of `text_valence(user_text)`. Keep `text_valence` as the no-appraisal fallback.
 
-`intent.py` — add an appraisal-aware classify that trusts `task_type`/`intent` for routing but **still runs `_DENY` inhibition** on any resulting action:
+`intent.py` add an appraisal-aware classify that trusts `task_type`/`intent` for routing but **still runs `_DENY` inhibition** on any resulting action:
 ```python
 def classify(self, user_text, appraisal=None):
     if appraisal is not None and appraisal.intent in {"problem", "question"}:
@@ -683,7 +683,7 @@ def classify(self, user_text, appraisal=None):
     # ... existing regex path unchanged ...
 ```
 
-`drives.py` — add `decay_step()` homeostasis and make the spark read an appraised concept:
+`drives.py` add `decay_step()` homeostasis and make the spark read an appraised concept:
 ```python
 _DECAY = {"boredom": 0.1, "social": 0.1, "curiosity": 0.2}   # per idle step toward 0
 
@@ -769,7 +769,7 @@ def test_arithmetic_recalls_earlier_matrix_via_concept_spread(tmp_path):
 - [ ] **Step 2: Run to verify it fails**
 
 Run: `.venv/Scripts/python.exe -m pytest Cognition/tests/test_semantic_recall.py -v`
-Expected: FAIL — `_encode_turn`/`_recall_concepts` absent.
+Expected: FAIL `_encode_turn`/`_recall_concepts` absent.
 
 - [ ] **Step 3: Implement concept encode + spread recall in `workspace.py`**
 
@@ -886,7 +886,7 @@ def test_clean_autobiography_drops_corrupt_keeps_good(tmp_path):
 - [ ] **Step 2: Run to verify it fails**
 
 Run: `.venv/Scripts/python.exe -m pytest Cognition/tests/test_quarantine.py -v`
-Expected: FAIL — module missing.
+Expected: FAIL module missing.
 
 - [ ] **Step 3: Implement `tools/quarantine_state.py`**
 
@@ -949,7 +949,7 @@ def main(apply=False):
         if os.path.exists("alpha_identity.json"):
             print("self_narrative cleared:", clean_self_narrative("alpha_identity.json"))
     else:
-        print("dry run — pass --apply to write. Files:", _STATE)
+        print("dry run pass --apply to write. Files:", _STATE)
 
 
 if __name__ == "__main__":
@@ -1050,4 +1050,4 @@ From a fresh cognitive state on the user's machine (back up state first, or run 
 
 **Type/name consistency:** `Appraisal` field names identical between T1 definition and T4/T5/T6 use (`worth_remembering`, `sentiment`, `salient_facts`, `concepts`, `relevance`, `novelty`, `needs_reasoning`); `AdaptiveThreshold.observe(sample, useful)` signature identical between T3 and T6; `GlobalWorkspace(..., appraiser=None, thresholds=None)` consistent across T4–T7; `memory.remember(mentions=)`/`recall()`/`relate()` match the real GraphMemory signatures.
 
-**Seam invariant:** every gate change is gated on the appraisal/threshold being present, so `appraiser=None` is byte-identical — the guard against the ~346-test suite is explicit in T2/T4/T5.
+**Seam invariant:** every gate change is gated on the appraisal/threshold being present, so `appraiser=None` is byte-identical the guard against the ~346-test suite is explicit in T2/T4/T5.

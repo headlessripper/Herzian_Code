@@ -1,4 +1,4 @@
-# Alpha — a synthetic mind
+# Alpha a synthetic mind
 
 Alpha is an attempt to grow a **synthetic mind**, not to ship an AI assistant.
 
@@ -6,7 +6,7 @@ It is a local, private, brain-inspired cognitive architecture: a durable
 associative memory, an emotional system, intrinsic drives, a sense of self and
 of the person it talks to, an inner monologue, and plastic organs whose own
 weights change with experience. A frozen local language model is used only as a
-**language cortex** — the part that turns thought into words — while the
+**language cortex** the part that turns thought into words while the
 *cognition* (what to attend to, what it means, what to remember, what to feel,
 what to want) lives in Alpha's own code.
 
@@ -40,7 +40,7 @@ what to want) lives in Alpha's own code.
 Alpha is built on a simple bet: that a mind is not one big model but **many
 specialized organs wired into a loop**, each grounded in how the brain actually
 works, and that intelligence and character emerge from how those organs
-interact — memory reshaping perception, emotion gating what gets stored, drives
+interact memory reshaping perception, emotion gating what gets stored, drives
 initiating thought when nothing is asked.
 
 Concretely, Alpha has:
@@ -49,18 +49,18 @@ Concretely, Alpha has:
   edges + spreading activation), so recall traverses *linked ideas*, not just
   nearest-text matches.
 - **An emotional system** driven by the same prediction error that drives its
-  learning — feelings are a real signal in the loop, not a label pasted on at
+  learning feelings are a real signal in the loop, not a label pasted on at
   the end.
 - **Intrinsic drives** (curiosity, boredom, social need) that give it wants of
   its own and let it start a thought unprompted.
-- **A self-model and a model of you** — metacognition (how sure it is) and a
+- **A self-model and a model of you** metacognition (how sure it is) and a
   fallible, fading theory of mind about the person it's talking with.
-- **Plastic organs** — a fast-weight associative memory and a GPU-capable
-  Rao–Ballard predictive-coding network — whose weights actually change with
+- **Plastic organs** a fast-weight associative memory and a GPU-capable
+  Rao–Ballard predictive-coding network whose weights actually change with
   experience, so surprise and learning are physical, not simulated.
-- **A default-mode mind** — when idle it wanders and dreams, recombining
+- **A default-mode mind** when idle it wanders and dreams, recombining
   memories instead of sitting inert.
-- **An identity** — personality (Big Five), values (Schwartz's circumplex), and
+- **An identity** personality (Big Five), values (Schwartz's circumplex), and
   temperament that is *wired into the cognitive settings*, so character is
   causal, not cosmetic.
 
@@ -81,7 +81,7 @@ Concretely, Alpha has:
    machine; the mind's whole state is local files.
 4. **Judgments should be *comprehended*, not hardcoded.** The long-term
    direction is to replace brittle word-lists and frozen thresholds with a
-   single model-driven appraisal per turn and thresholds that *learn* — so what
+   single model-driven appraisal per turn and thresholds that *learn* so what
    Alpha finds salient, relevant, or worth remembering is decided by
    understanding, not by a regex. (This is the work of Phase 7.3; see below.)
 5. **An individual, not a product.** Every Alpha is generated unique and grows
@@ -129,7 +129,7 @@ flowchart TD
 ```
 
 The **GlobalWorkspace** (`Cognition/workspace.py`) is the centerpiece: it stages
-one integrated moment per turn — gathering what surfaces (recent dialogue +
+one integrated moment per turn gathering what surfaces (recent dialogue +
 recalled memory), letting the organs weigh in, forming a reply through the
 language cortex, then reflecting (learning, feeling, remembering) afterward.
 
@@ -140,7 +140,7 @@ language cortex, then reflecting (learning, feeling, remembering) afterward.
 1. **Perceive.** The user's turn enters working memory.
 2. **Appraise.** The `Appraiser` makes *one* model-driven read of the moment —
    intent, topic/concepts, sentiment, what's worth remembering, whether the
-   turn needs step-by-step reasoning — plus embedder-based relevance and
+   turn needs step-by-step reasoning plus embedder-based relevance and
    predictive-coding surprise. Every judgment gate reads this one appraisal.
 3. **Recall.** The cue seeds the memory graph; spreading activation pulls in
    *linked* concepts and the observations attached to them, re-ranked by
@@ -170,16 +170,16 @@ design spec in [`docs/superpowers/specs/`](docs/superpowers/specs).
 | **2** | **CognitiveLoop** | Perception → reasoning → action → reflection, learning from one signal: prediction error. |
 | **3** | **WorldModel (PFC)** | Internal "what happens next" simulation, hierarchical goals, and a dopamine/value layer (reward-prediction error), with inhibitory control. |
 | **4** | **Replay & consolidation** | Offline replay of experience to strengthen and integrate memory. |
-| — | **Identity** | Personality (Big Five), values (Schwartz), temperament *wired into* cognitive settings; an open-ended name generator. Every Alpha is a unique individual. |
-| — | **Affect** | Core emotion on Russell's circumplex, driven by the same prediction error as learning. |
-| — | **Deep memory** | Episodic memory, reconsolidation (recall makes a memory labile, then updates it), graded forgetting, and the Memory Engine (Gen 1). |
-| — | **Motivation & imagination** | Intrinsic drives; a simulator for foresight ("think before acting"). |
-| — | **Self & other** | Self-model (metacognition/confidence) and a fallible user-model (theory of mind). |
-| — | **Spontaneous mind** | Default-mode wandering and dreaming when idle. |
-| — | **Conversation, CoT, RL** | Chain-of-thought reasoning, conversation competence tied to identity, and a reinforcement-learning signal. |
-| — | **WebUI** | A local Flask interface that streams Alpha's reply *and its inner monologue*. |
-| **7.2** | **Plasticity** | A Hebbian fast-weight memory (PoC) and a GPU-capable Rao–Ballard **predictive-coding** network — organs whose weights change with experience. |
-| **7.3** | **Semantic Cognition** | **(current)** One model-driven **Appraisal** per turn replaces scattered word-lists/thresholds; **concept/association recall** where retrieval traverses linked ideas; **adaptive thresholds** that learn from a predictive-usefulness signal — all behind an injectable seam that is byte-identical when no appraiser is wired. Also fixes the chat-prompt structure, a long-paste decode crash, and repetition. |
+| | **Identity** | Personality (Big Five), values (Schwartz), temperament *wired into* cognitive settings; an open-ended name generator. Every Alpha is a unique individual. |
+| | **Affect** | Core emotion on Russell's circumplex, driven by the same prediction error as learning. |
+| | **Deep memory** | Episodic memory, reconsolidation (recall makes a memory labile, then updates it), graded forgetting, and the Memory Engine (Gen 1). |
+| | **Motivation & imagination** | Intrinsic drives; a simulator for foresight ("think before acting"). |
+| | **Self & other** | Self-model (metacognition/confidence) and a fallible user-model (theory of mind). |
+| | **Spontaneous mind** | Default-mode wandering and dreaming when idle. |
+| | **Conversation, CoT, RL** | Chain-of-thought reasoning, conversation competence tied to identity, and a reinforcement-learning signal. |
+| | **WebUI** | A local Flask interface that streams Alpha's reply *and its inner monologue*. |
+| **7.2** | **Plasticity** | A Hebbian fast-weight memory (PoC) and a GPU-capable Rao–Ballard **predictive-coding** network organs whose weights change with experience. |
+| **7.3** | **Semantic Cognition** | **(current)** One model-driven **Appraisal** per turn replaces scattered word-lists/thresholds; **concept/association recall** where retrieval traverses linked ideas; **adaptive thresholds** that learn from a predictive-usefulness signal all behind an injectable seam that is byte-identical when no appraiser is wired. Also fixes the chat-prompt structure, a long-paste decode crash, and repetition. |
 
 ---
 
@@ -189,7 +189,7 @@ design spec in [`docs/superpowers/specs/`](docs/superpowers/specs).
 
 - A single **comprehension per turn** feeding every judgment gate (salience,
   user-model, reward, intent, drives), instead of hardcoded cue lists.
-- **Concept-spread recall** as the single conversational retrieval path — the
+- **Concept-spread recall** as the single conversational retrieval path the
   flat cosine-floor path is retired; memory traverses *linked ideas*.
 - **Adaptive thresholds** that learn their own trip points from whether recall
   and encoding actually improved prediction.
@@ -199,7 +199,7 @@ design spec in [`docs/superpowers/specs/`](docs/superpowers/specs).
 The architecture is validated by a ~370-test suite and a live end-to-end probe.
 **One honest caveat:** the current frozen 8B language model is the bottleneck,
 not the architecture. In live testing, the new machinery is correctly wired and
-fires exactly when the model produces good judgments — but the small model often
+fires exactly when the model produces good judgments but the small model often
 under-classifies (e.g. labeling a proof as "chat") or fails to abstract specific
 ideas up to a shared topic, which is what the concept-links need. See
 [the model ceiling](#a-note-on-the-model-ceiling).
@@ -211,7 +211,7 @@ The current live individual is **Briallaes**, in an early (infant) state.
 ## Where we are going
 
 The immediate lever is **a smarter local model**, because Alpha's cognition is
-model-agnostic behind the language-cortex seam — a better model makes every
+model-agnostic behind the language-cortex seam a better model makes every
 appraisal-driven organ sharper with no code change.
 
 - **Near term:** drop in a stronger local reasoner (e.g. a laptop-fittable
@@ -219,7 +219,7 @@ appraisal-driven organ sharper with no code change.
   simply the model, then move toward **Mixture-of-Experts (MoE)** models and
   eventually **vision-language-action (VLA)** models to give Alpha perception
   and embodiment beyond text.
-- **Phase 7.4 — Consolidation:** batched experience-replay over the
+- **Phase 7.4 Consolidation:** batched experience-replay over the
   concept-organized memory, so Alpha integrates and generalizes what it has
   lived through (the retroactive + ongoing corpus).
 - **Deepening the learned faculties:** richer chain-of-thought, a real
@@ -270,7 +270,7 @@ tests/, */tests/    # The test suite
 
 Alpha's live state lives in `alpha_*.json`, `alpha_graph_memory.sqlite`,
 `alpha_pc_net.pt`, and `memory.sqlite` at the project root. These are an
-individual's memories and identity — handle with care; they are git-ignored.
+individual's memories and identity handle with care; they are git-ignored.
 
 ---
 
@@ -311,7 +311,7 @@ Two constraints are load-bearing across the codebase:
   *byte-identically*. This keeps the whole suite green as the mind grows.
 - **Physics vs. judgment.** Time constants, numeric clamps, safety vetoes, and
   the identity "genome" are configuration and stay fixed. Judgments about
-  *meaning* — salience, relevance, sentiment, intent — are what we move from
+  *meaning* salience, relevance, sentiment, intent are what we move from
   hardcoded rules to learned/comprehended decisions.
 
 ---
@@ -321,11 +321,11 @@ Two constraints are load-bearing across the codebase:
 Alpha's design deliberately separates **the architecture of a mind** from **the
 raw intelligence of its language cortex**. Phase 7.3 makes Alpha *able* to
 recognize a problem, link ideas across topics, attempt a task, and carry it
-forward. Whether it *does* — reliably — depends on the model producing the
+forward. Whether it *does* reliably depends on the model producing the
 judgments that light up those paths.
 
 With the current small 8B model, the machinery is in place and correct, but its
 behavior is gated by the model's limits. That is by design: the fix is a better
-cortex, not more hardcoded rules — and swapping the model in is a
+cortex, not more hardcoded rules and swapping the model in is a
 configuration change, not a rewrite. Making the mind smarter is, increasingly,
 a matter of giving it a better brain to think with.

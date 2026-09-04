@@ -1,19 +1,19 @@
-"""MemoryController — Alpha's unified, hybrid memory retrieval (Gen 1).
+"""MemoryController Alpha's unified, hybrid memory retrieval (Gen 1).
 
 Recall in Gen 0 asked only "what concepts does this cue touch?". Gen 1 asks the
-fuller human question — what is *similar*, what is *linked*, what is *recent*, and
-what *fits how I feel right now* — and answers it in one place by fusing four
+fuller human question what is *similar*, what is *linked*, what is *recent*, and
+what *fits how I feel right now* and answers it in one place by fusing four
 signals over a single candidate pool:
 
-  * semantic   — batched cosine of the cue against every episode's own embedding
-  * activation — a rank score from the untouched GraphMemory.recall (associative)
-  * recency    — ForgettingCurve.retention (fresh/strong memories rank higher)
-  * congruence — closeness of the episode's felt (valence, arousal) to current mood
+  * semantic   batched cosine of the cue against every episode's own embedding
+  * activation a rank score from the untouched GraphMemory.recall (associative)
+  * recency    ForgettingCurve.retention (fresh/strong memories rank higher)
+  * congruence closeness of the episode's felt (valence, arousal) to current mood
 
 Each signal is in the [0,1] range. They are combined directly with named weight
 constants (raw weighting, not normalized). Every dependency is optional and fails
 soft: a missing or raising signal simply contributes 0 and never breaks retrieval.
-This controller is the seam the rest of the memory engine grows behind — typed-KG
+This controller is the seam the rest of the memory engine grows behind typed-KG
 extraction and an ANN index plug in here without the workspace ever changing.
 """
 
@@ -43,7 +43,7 @@ W_EMO = 0.10
 # as a hard exclusion in `retrieve` (Phase 7.3): concept-spread recall
 # (GraphMemory.recall via Cognition.workspace._recall_concepts) is the single
 # conversational retrieval path now, and it gates on an adaptive activation
-# threshold instead. Left defined — fusion weights below still apply, and any
+# threshold instead. Left defined fusion weights below still apply, and any
 # other caller of `retrieve` may still consult this constant.
 SEM_FLOOR = 0.30
 
@@ -78,7 +78,7 @@ def emotional_congruence(valence, arousal, affect) -> float:
 
 def rerank_by_recency_emotion(recall_result, affect, memory=None) -> list[str]:
     """Order a GraphMemory RecallResult's observations by recency + emotional
-    congruence — the parts of the old fusion worth keeping now that concept-spread
+    congruence the parts of the old fusion worth keeping now that concept-spread
     recall (GraphMemory.recall) is the single conversational retrieval path.
 
     `RecallResult.observations` is a plain list[str] with no timestamp/valence

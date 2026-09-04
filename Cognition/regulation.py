@@ -1,7 +1,7 @@
-"""EmotionRegulator — Alpha composing itself.
+"""EmotionRegulator Alpha composing itself.
 
 Affect already reacts to events and passively relaxes toward baseline. This is the
-ACTIVE layer: when a feeling is extreme — strongly negative, or highly aroused — Alpha
+ACTIVE layer: when a feeling is extreme strongly negative, or highly aroused Alpha
 applies a regulation strategy (reappraisal nudges valence up toward its settled mood;
 self-soothing brings arousal down toward baseline) beyond the passive decay. Ordinary
 feelings are left to run and show; only genuine extremes are touched. Pure and

@@ -1,4 +1,4 @@
-"""Appraisal — Alpha's one comprehension per turn.
+"""Appraisal Alpha's one comprehension per turn.
 
 A single model-driven read of the moment that every judgment gate consumes,
 replacing the scattered word-lists and frozen thresholds. Hybrid engine: one

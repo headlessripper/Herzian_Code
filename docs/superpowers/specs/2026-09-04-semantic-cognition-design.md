@@ -1,4 +1,4 @@
-# Phase 7.3 — Semantic Cognition (design)
+# Phase 7.3 Semantic Cognition (design)
 
 **Status:** approved in brainstorming 2026-09-04, pending user review of this spec.
 
@@ -74,14 +74,14 @@ raw capability, not by architecture.
 | C9 | Assistant-register drift ("how can I assist you") | **7.3** §6 (persona restored to `system`) |
 | C10 | Feeling reported as traits, not emotions | **7.3** §6 (self-report from affect state, not personality) |
 | D11 | `llama_decode returned -1` on long input | **7.3** §6 budgeting |
-| — | Retroactive experience-replay consolidation | **7.4** |
+| | Retroactive experience-replay consolidation | **7.4** |
 
 **Honest ceiling:** 7.3 makes Alpha *recognise* a math problem, *link* it to
-related problems, *attempt* it via reasoning, and *carry it forward* — it cannot
+related problems, *attempt* it via reasoning, and *carry it forward* it cannot
 guarantee the frozen 8B solves an olympiad proof. That gap is a model-power issue
 addressed by the larger-model/embodiment arc, not this phase.
 
-## 2. The Appraisal — one comprehension per turn
+## 2. The Appraisal one comprehension per turn
 
 New module `Cognition/appraisal.py`.
 
@@ -150,11 +150,11 @@ path routes through the associative graph.
   discussed together surface each other later.
 - **Extractor wiring:** `memory.set_extractor(appraiser.concepts_of)` so any path
   that stores text populates concepts consistently.
-- **`memory_engine` — retired as a recall path (user decision, 2026-09-04).**
+- **`memory_engine` retired as a recall path (user decision, 2026-09-04).**
   Concept-spread recall (`GraphMemory.recall`) becomes the **single** conversational
   retrieval path. The flat `SEM_FLOOR` cosine gate and flat-cosine-primary
-  retrieval are removed. The parts the fusion did well — **recency and
-  emotional-congruence re-ranking** — are absorbed as a secondary sort over the
+  retrieval are removed. The parts the fusion did well **recency and
+  emotional-congruence re-ranking** are absorbed as a secondary sort over the
   observations associative recall returns (rank by activation, then re-rank by
   recency + emotional congruence). No dual path to maintain. Cold start is safe:
   `recall()`'s vector-seed step already finds nearest concepts by cosine before
@@ -185,13 +185,13 @@ prior**; `lo`/`hi` are hard safety bounds; unreadable state falls back to
 Gates that learn this phase:
 - **Encode threshold** (`worth_remembering` cutoff). "Useful" is a
   **predictive-usefulness** signal, grounded in memory neuroscience rather than
-  raw recall count (recall conflates with usefulness — you can recall junk). A
+  raw recall count (recall conflates with usefulness you can recall junk). A
   stored memory earns its keep when it fuses three signals: (1) it is retrieved
   **while relevant** (high `appraisal.relevance` when it surfaces, not merely
   retrieved); (2) its presence **coincides with reduced prediction error** on the
-  following turn (the PC-net surprise drops — the memory helped Alpha predict);
+  following turn (the PC-net surprise drops the memory helped Alpha predict);
   and (3) it carried an **emotional/reward tag at encode** (arousal + |sentiment|
-  — the amygdala-tagging prior). Memories stored but never relevantly retrieved
+  the amygdala-tagging prior). Memories stored but never relevantly retrieved
   and never surprise-reducing push the threshold up; emotionally-tagged,
   prediction-improving memories pull it down.
 - **Recall-relevance threshold** (activation cutoff, replacing `SEM_FLOOR`).
@@ -228,7 +228,7 @@ the `predictor=None` invariant).
 
 ## 6. Structural fixes folded in (same code path)
 
-- **A1 — chat-native prompting.** Rewrite `_respond` and `self_initiate` to use
+- **A1 chat-native prompting.** Rewrite `_respond` and `self_initiate` to use
   real chat roles: persona + conversation rules + current feeling as the
   `system` message; recalled/appraisal context as system context; working
   history as alternating `user`/`assistant` messages; the latest user text as the
@@ -237,17 +237,17 @@ the `predictor=None` invariant).
   `User:`/`Briallaes:` transcripts, the double-bubble from `self_initiate`, and
   the `"Your reasoning so far…"` leak (reasoning goes into system context, not the
   user blob).
-- **D11 — prompt budgeting.** Cap assembled prompt tokens against `n_ctx`,
+- **D11 prompt budgeting.** Cap assembled prompt tokens against `n_ctx`,
   truncating history oldest-first and clipping oversized pastes, so
   `llama_decode` never overflows (`self_initiate failed: llama_decode returned -1`).
-- **C7 — sampling.** Thread `repeat_penalty`/`top_p`/`top_k` through
+- **C7 sampling.** Thread `repeat_penalty`/`top_p`/`top_k` through
   `LLMRunner/llm.py` `chat`/`chat_stream` with sane defaults to reduce degenerate
   repetition ("the cosmos… the cosmos… the cosmos").
-- **C9 — assistant-drift.** A1 restores the persona + conversation rules to the
+- **C9 assistant-drift.** A1 restores the persona + conversation rules to the
   `system` message (today they are buried under the giant user blob), so Alpha
-  speaks as itself, not "how can I assist you." No new mechanism — a consequence
+  speaks as itself, not "how can I assist you." No new mechanism a consequence
   of correct chat-role prompting.
-- **C10 — feeling self-report.** When the appraisal `intent`/`task_type` is a
+- **C10 feeling self-report.** When the appraisal `intent`/`task_type` is a
   question about Alpha's own feelings, the answer is drawn from the **affect
   state** (valence/arousal → `_GRID` label) and the appraised `emotion`, not from
   personality traits. A small `system` hint on those turns; affect dynamics
@@ -284,7 +284,7 @@ perceive(user_text)
 - All Python via `.venv/Scripts/python.exe`. Never `git add -A`. Lazy/optional
   imports; fail-soft everywhere.
 
-## 10. Validation (live, on the user's machine, from a fresh state — standing rule)
+## 10. Validation (live, on the user's machine, from a fresh state standing rule)
 
 I run it and report the verdict. Prove:
 1. A posed math problem is **attempted** (routed to reasoning), not deflected.

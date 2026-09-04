@@ -3,7 +3,7 @@
 **Date:** 2026-09-01
 **Status:** Approved (design), proceeding to implementation plan
 **Scope:** Unify Alpha's memory behind a single `MemoryController` that does *hybrid*
-retrieval — semantic vector similarity on the episodes themselves, graph spreading
+retrieval semantic vector similarity on the episodes themselves, graph spreading
 activation, recency (the forgetting curve), and emotional congruence to current mood —
 fixing the "Generation 0" flaws where recall was graph-only, unindexed, and blind to
 recency and feeling. Built on the Phase 1-5 architecture; no new heavy dependencies.
@@ -19,14 +19,14 @@ extraction and an ANN index are deliberately left as clean seams for later phase
 
 Alpha already has real semantic embeddings (`LocalTransformerEmbedder`, 384-d MiniLM,
 active) and four memory faculties (working, episodic, semantic graph, procedural). The
-flaw is not the vectors or the faculties — it is *retrieval*:
+flaw is not the vectors or the faculties it is *retrieval*:
 
 1. **Recall never vector-searches the episodes themselves.** `GraphMemory.recall()`
    embeds the cue, finds nearest *concept* nodes, spreads activation, then pulls
    observations only via concept -> mention graph joins. Every observation *has* an
    embedding, but direct semantic episodic retrieval is absent.
 2. **The one vector scan it does is O(n) in pure Python.** A per-node `for` loop computing
-   cosine one node at a time — not vectorized, not batched.
+   cosine one node at a time not vectorized, not batched.
 3. **Recency exists but never ranks recall.** `strength`, `last_accessed`, `recall_count`
    live on every observation and drive the `ForgettingCurve`, but recall ignores them:
    a stale memory and a fresh one rank identically.
@@ -41,7 +41,7 @@ flaw is not the vectors or the faculties — it is *retrieval*:
 ## 2. Goal
 
 One `MemoryController.retrieve(cue)` that returns memories ranked by a *fusion* of
-semantic similarity, associative activation, recency, and emotional congruence — the way
+semantic similarity, associative activation, recency, and emotional congruence the way
 human recall blends what-is-similar, what-is-linked, what-is-recent, and what-fits-how-
 I-feel.
 
@@ -51,7 +51,7 @@ Success looks like:
   concept mentions.
 - Two episodes of equal semantic similarity are ordered by recency (fresh/strong over
   stale/weak) and by emotional congruence (an episode felt the way Alpha feels now gets a
-  gentle boost — the mood-congruent memory effect).
+  gentle boost the mood-congruent memory effect).
 - The vector scan is a single batched numpy matrix product, not a Python loop.
 - The workspace makes exactly one retrieval call; the fused result feeds `_respond`
   exactly as the concatenated list does today.
@@ -107,7 +107,7 @@ class MemoryHit:
   `forgetting: ForgettingCurve`, and `affect: AffectiveState` (all optional; missing deps
   degrade that signal to 0, never raise).
 - `retrieve(cue: str, k: int = 5, now: float | None = None) -> list[MemoryHit]`:
-  1. **Single candidate source.** Pull `storage.observations_with_meta()` once — every
+  1. **Single candidate source.** Pull `storage.observations_with_meta()` once every
      observation with its `content`, `embedding`, `strength`, `last_accessed`,
      `recall_count`, `valence`, `arousal`. This one aligned row set is the candidate pool;
      there is no separate id/matrix query and no fragile id-union to maintain. (At Alpha's
@@ -122,7 +122,7 @@ class MemoryHit:
      - *activation* = a rank-based score from `memory.recall(cue, reinforce=False)`, whose
        `.observations` is an ordered `list[str]`. Build a map `content -> 1/(1+rank)`; a
        candidate whose `content` is in that map takes its rank score, else 0. (Content is the
-       stable join key since recall returns text, not ids — matching the existing store, no
+       stable join key since recall returns text, not ids matching the existing store, no
        change to `GraphMemory.recall`'s return type.)
      - *recency* = `forgetting.retention(strength, last_accessed, now)` (0 if no `forgetting`
        dep).
@@ -134,11 +134,11 @@ class MemoryHit:
   3. **Fuse.** Weight the four **raw** signals directly:
      `score = W_SEM*sem + W_ACT*act + W_REC*rec + W_EMO*cong` with named module constants.
      Every signal is already in a comparable [0,1] range by construction (clamped cosine,
-     `1/(1+rank)`, retention, congruence), so no per-query normalization is applied — and
+     `1/(1+rank)`, retention, congruence), so no per-query normalization is applied and
      the weights sum to 1.0, keeping `score` in [0,1]. (**Design note:** an earlier draft
      min-max normalized each signal across the candidate set; testing showed that flattens
-     magnitude on small candidate sets — a microsecond recency difference could outweigh a
-     large semantic match — so it was dropped in favor of raw weighting. Min-max is the one
+     magnitude on small candidate sets a microsecond recency difference could outweigh a
+     large semantic match so it was dropped in favor of raw weighting. Min-max is the one
      thing NOT to reintroduce here.)
      **Starting weights:** `W_SEM=0.45, W_ACT=0.30, W_REC=0.15, W_EMO=0.10`.
      **Conditional tuning:** if testing shows Alpha clinging to past conversational context
@@ -153,7 +153,7 @@ class MemoryHit:
   for all rows and ranking falls back to the remaining signals (activation/recency); an
   empty pool returns `[]`.
 
-**`GraphMemory/storage.py`** (additive, idempotent — the established `_migrate` pattern).
+**`GraphMemory/storage.py`** (additive, idempotent the established `_migrate` pattern).
 - `_migrate`: `ALTER TABLE observations ADD COLUMN valence REAL` and `... arousal REAL`
   if absent (nullable; NULL = no felt state recorded). Fails soft like the existing
   strength/recall_count migration.
@@ -162,10 +162,10 @@ class MemoryHit:
 - `observations_with_meta()`: extend the returned `Observation` to carry `valence`/`arousal`
   (add nullable fields to the `Observation` dataclass, defaulting to `None`) and to include
   the `embedding` (already loaded). This one method is the controller's single candidate
-  source — id, content, embedding, strength, last_accessed, recall_count, valence, arousal —
+  source id, content, embedding, strength, last_accessed, recall_count, valence, arousal —
   so no separate matrix/id query is needed; the controller stacks the embeddings itself.
 
-**`Cognition/episodic.py`** — `encode(user_text, reply, feeling=None, mentions=None,
+**`Cognition/episodic.py`** `encode(user_text, reply, feeling=None, mentions=None,
 valence=None, arousal=None)`: unchanged text format (still appends `"| felt: label"`), but
 threads `valence`/`arousal` through to `memory.remember`/the reconsolidator so the felt
 numbers persist. Backward compatible: omitting them stores NULL.
@@ -286,7 +286,7 @@ _reflect(...):
 
 Gen 0 stored memories well and linked them associatively, but recalled them as if the only
 question were "what concepts does this cue touch?" Gen 1 asks the fuller human question —
-"what is similar, what is linked, what is recent, and what fits how I feel right now?" — and
+"what is similar, what is linked, what is recent, and what fits how I feel right now?" and
 answers it through one controller. That controller is the seam the rest of the memory
 engine grows from: typed-KG extraction, an ANN index, and eventually a plastic fast-weight
 layer all plug in behind `retrieve()` without the workspace ever changing again.

@@ -1,8 +1,8 @@
-# Phase 6.7: Cognitive-Level Reinforcement Learning — Implementation Plan
+# Phase 6.7: Cognitive-Level Reinforcement Learning Implementation Plan
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Give Alpha an internal reward-prediction-error and let it learn from experience — action habits reinforced by real outcomes instead of a fake execution-success signal, and the chain-of-thought reasoning gate turned into a learned two-arm policy on top of its heuristic prior.
+**Goal:** Give Alpha an internal reward-prediction-error and let it learn from experience action habits reinforced by real outcomes instead of a fake execution-success signal, and the chain-of-thought reasoning gate turned into a learned two-arm policy on top of its heuristic prior.
 
 **Architecture:** A new `Cognition/reward.py` (sentiment helper + `RewardSignal`), a continuous `ProceduralMemory.reinforce`, a learned reasoning gate in `workspace`, and wiring in `Brain`. Learning rides the existing situation→action synapse substrate; no model weights. Fully fail-soft: absent reward machinery → today's behavior exactly.
 
@@ -10,16 +10,16 @@
 
 ## Global Constraints
 
-- **Branding:** Alpha is a **synthetic mind**, never an "AI assistant"/"chatbot" — no such wording in code, comments, or tests.
+- **Branding:** Alpha is a **synthetic mind**, never an "AI assistant"/"chatbot" no such wording in code, comments, or tests.
 - **No new dependencies**; fully local/offline.
-- **No model-weight training** — learning is only the cognitive/policy (procedural-synapse) layer.
-- **Affect emotion dynamics stay unchanged** — `AffectiveState.update` and its `rpe` input are not modified; the sentiment helper is *relocated*, not changed in value.
+- **No model-weight training** learning is only the cognitive/policy (procedural-synapse) layer.
+- **Affect emotion dynamics stay unchanged** `AffectiveState.update` and its `rpe` input are not modified; the sentiment helper is *relocated*, not changed in value.
 - **Fail-soft everywhere:** bad input → reward `0.0` / no-op; no `reasoning_policy` → pure heuristic (today's behavior); learning is tanh-saturating and slow.
 - **Reward = outcome − expectation**, both in `[-1, 1]`; expectation from self-model confidence (`high +0.3 / medium 0 / low -0.3`); reasoning arms are `"reason"` / `"answer_directly"`; `_LEARN_MIN = 0.1`.
 
 ---
 
-### Task 1: `Cognition/reward.py` — sentiment helper + `RewardSignal`
+### Task 1: `Cognition/reward.py` sentiment helper + `RewardSignal`
 
 **Files:**
 - Create: `Cognition/reward.py`
@@ -70,18 +70,18 @@ def test_reward_failsoft_on_garbage():
 - [ ] **Step 2: Run to verify it fails**
 
 Run: `python -m pytest Cognition/tests/test_reward.py -v`
-Expected: FAIL — `Cognition/reward.py` does not exist (ImportError).
+Expected: FAIL `Cognition/reward.py` does not exist (ImportError).
 
 - [ ] **Step 3: Create `Cognition/reward.py`**
 
 ```python
-"""Reward — Alpha's internal reward-prediction-error.
+"""Reward Alpha's internal reward-prediction-error.
 
 Reward = outcome - expectation, both in [-1, 1]. The outcome proxy is the coarse
 sentiment of the turn (text_valence); the expectation is set by the self-model's
 confidence. A better-than-expected turn is rewarding; a confident turn that lands
 flat is mildly disappointing. This is a read-only consumer of signals Alpha already
-has — it does not change affect. Fail-soft: bad input yields 0.0 (no learning)."""
+has it does not change affect. Fail-soft: bad input yields 0.0 (no learning)."""
 
 from __future__ import annotations
 
@@ -135,19 +135,19 @@ Expected: PASS (the relocated `_valence` returns identical values, so the affect
 
 ```bash
 git add Cognition/reward.py Cognition/workspace.py Cognition/tests/test_reward.py
-git commit -m "feat(rl): reward.py — text_valence + RewardSignal (internal RPE); relocate sentiment helper"
+git commit -m "feat(rl): reward.py text_valence + RewardSignal (internal RPE); relocate sentiment helper"
 ```
 
 ---
 
-### Task 2: `ProceduralMemory.reinforce` — continuous reward
+### Task 2: `ProceduralMemory.reinforce` continuous reward
 
 **Files:**
 - Modify: `Cognition/procedural.py`
 - Test: `Cognition/tests/test_procedural.py` (extend)
 
 **Interfaces:**
-- Produces: `ProceduralMemory.reinforce(situation: str, action: str, reward: float) -> None` — signed continuous delta (clamped `[-1,1]`); `reward == 0` is a no-op; fail-soft. `record`/`bias`/`strongest` unchanged.
+- Produces: `ProceduralMemory.reinforce(situation: str, action: str, reward: float) -> None` signed continuous delta (clamped `[-1,1]`); `reward == 0` is a no-op; fail-soft. `record`/`bias`/`strongest` unchanged.
 
 - [ ] **Step 1: Write the failing tests (append to `test_procedural.py`)**
 
@@ -184,7 +184,7 @@ def test_reinforce_zero_is_noop(tmp_path):
 - [ ] **Step 2: Run to verify it fails**
 
 Run: `python -m pytest Cognition/tests/test_procedural.py -k reinforce -v`
-Expected: FAIL — `reinforce` does not exist.
+Expected: FAIL `reinforce` does not exist.
 
 - [ ] **Step 3: Add `reinforce`**
 
@@ -212,7 +212,7 @@ Expected: PASS (existing + new).
 
 ```bash
 git add Cognition/procedural.py Cognition/tests/test_procedural.py
-git commit -m "feat(rl): ProceduralMemory.reinforce — continuous signed reward on habit synapses"
+git commit -m "feat(rl): ProceduralMemory.reinforce continuous signed reward on habit synapses"
 ```
 
 ---
@@ -288,7 +288,7 @@ def test_reflect_reinforces_the_chosen_arm(tmp_path):
 - [ ] **Step 2: Run to verify it fails**
 
 Run: `python -m pytest Cognition/tests/test_rl_reasoning.py -v`
-Expected: FAIL — `reasoning_policy` param / `_situation_bucket` / `_should_reason` don't exist.
+Expected: FAIL `reasoning_policy` param / `_situation_bucket` / `_should_reason` don't exist.
 
 - [ ] **Step 3: Implement the learned gate**
 
@@ -403,7 +403,7 @@ git commit -m "feat(rl): reasoning gate learns per-situation which arm pays off 
 
 **Files:**
 - Modify: `Alpha.py` (`Brain`: build `RewardSignal` + a `reasoning` `ProceduralMemory`, pass the policy to the workspace; action path reinforces with the real reward)
-- Test: `Cognition/tests/test_rl_wiring.py` (new — source/AST-level assertions, no model load)
+- Test: `Cognition/tests/test_rl_wiring.py` (new source/AST-level assertions, no model load)
 
 **Interfaces:**
 - Consumes: `RewardSignal`/`text_valence` (Task 1), `ProceduralMemory.reinforce` (Task 2), `GlobalWorkspace(reasoning_policy=…)` (Task 3).
@@ -449,7 +449,7 @@ def test_reward_symbols_imported():
 - [ ] **Step 2: Run to verify it fails**
 
 Run: `python -m pytest Cognition/tests/test_rl_wiring.py -v`
-Expected: FAIL — the action path still uses `record(..., success=True)`; no reasoning policy wired; reward symbols not imported.
+Expected: FAIL the action path still uses `record(..., success=True)`; no reasoning policy wired; reward symbols not imported.
 
 - [ ] **Step 3: Wire the Brain**
 
@@ -497,7 +497,7 @@ In `Brain.think`'s action branch, replace the success-record (the line at `Alpha
 Run: `python -m pytest Cognition/tests/test_rl_wiring.py -v`
 Expected: PASS.
 Run: `python -m pytest Cognition/tests/test_processing_guard.py Cognition/tests/test_brain_wiring.py Cognition/tests/test_brain_agency.py -q`
-Expected: PASS (the action path still records a habit — now via `reinforce` — and the intent/agency behavior is unchanged).
+Expected: PASS (the action path still records a habit now via `reinforce` and the intent/agency behavior is unchanged).
 
 - [ ] **Step 5: Commit**
 

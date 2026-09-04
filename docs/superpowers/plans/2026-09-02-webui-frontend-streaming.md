@@ -1,17 +1,17 @@
-# Phase 6.5-UI-b: Token Streaming + Swiss Web Frontend — Implementation Plan
+# Phase 6.5-UI-b: Token Streaming + Swiss Web Frontend Implementation Plan
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Stream Alpha's reply into the browser token by token, and replace the bare dev page with the real Swiss/International-Typographic-Style interface (centered conversation, marginal thoughts, a level-bars presence mark that moves with state and shifts color with mood).
 
-**Architecture:** Add streaming primitives to `LocalLLM`; have `workspace._respond` narrate each token as a `reply_delta` (feature-detected, so fake-LLM tests keep using the blocking `ask`); switch `say()` on a browser turn to emit an authoritative `reply_done`; stop the server double-publishing `said` and add a heartbeat + a one-turn busy-guard; build the frontend as vanilla JS/CSS served by Flask. No cognition behavior changes — only how the already-computed reply is emitted.
+**Architecture:** Add streaming primitives to `LocalLLM`; have `workspace._respond` narrate each token as a `reply_delta` (feature-detected, so fake-LLM tests keep using the blocking `ask`); switch `say()` on a browser turn to emit an authoritative `reply_done`; stop the server double-publishing `said` and add a heartbeat + a one-turn busy-guard; build the frontend as vanilla JS/CSS served by Flask. No cognition behavior changes only how the already-computed reply is emitted.
 
 **Tech Stack:** Python 3, llama-cpp-python (`create_chat_completion(stream=True)`), Flask + Server-Sent Events, vanilla JS/CSS (no build step), pytest.
 
 ## Global Constraints
 
 - **Branding:** Alpha is a **synthetic mind**, never an "AI assistant" or "chatbot". No assistant/chatbot wording in code, comments, page copy, titles, or tests.
-- **No new heavy dependencies.** Vanilla JS/CSS on the frontend — no npm, no bundler, no framework. Backend stays Flask + stdlib.
+- **No new heavy dependencies.** Vanilla JS/CSS on the frontend no npm, no bundler, no framework. Backend stays Flask + stdlib.
 - **No cognition behavior changes.** Recall, salience, affect, drives, identity, GraphMemory are untouched. Only the emission of the reply changes.
 - **Feature-detect streaming.** `_respond` must fall back to `self.llm.ask(...)` when the llm has no `ask_stream`, so every existing fake-LLM test stays green.
 - **Fully local / offline.** No network calls introduced anywhere.
@@ -29,8 +29,8 @@
 **Interfaces:**
 - Consumes: nothing from other tasks.
 - Produces:
-  - `LocalLLM.chat_stream(messages, max_tokens=256, temperature=0.2, stop=None, on_token=None) -> str` — calls `on_token(delta_str)` for each non-empty content chunk, returns the full assembled reply, stripped.
-  - `LocalLLM.ask_stream(prompt, system=None, on_token=None, **kw) -> str` — builds `[{system?}, {user}]` and delegates to `chat_stream`.
+  - `LocalLLM.chat_stream(messages, max_tokens=256, temperature=0.2, stop=None, on_token=None) -> str` calls `on_token(delta_str)` for each non-empty content chunk, returns the full assembled reply, stripped.
+  - `LocalLLM.ask_stream(prompt, system=None, on_token=None, **kw) -> str` builds `[{system?}, {user}]` and delegates to `chat_stream`.
 
 - [ ] **Step 1: Write the failing test**
 
@@ -101,7 +101,7 @@ def test_ask_stream_without_system_sends_only_user():
 - [ ] **Step 2: Run the tests to verify they fail**
 
 Run: `python -m pytest LLMRunner/tests/test_llm_stream.py -v`
-Expected: FAIL — `AttributeError: 'LocalLLM' object has no attribute 'chat_stream'`.
+Expected: FAIL `AttributeError: 'LocalLLM' object has no attribute 'chat_stream'`.
 
 - [ ] **Step 3: Implement `chat_stream` and `ask_stream`**
 
@@ -152,7 +152,7 @@ Expected: PASS (5 passed).
 
 ```bash
 git add LLMRunner/llm.py LLMRunner/tests/test_llm_stream.py
-git commit -m "feat(llm): chat_stream/ask_stream — token streaming that returns the full reply"
+git commit -m "feat(llm): chat_stream/ask_stream token streaming that returns the full reply"
 ```
 
 ---
@@ -184,7 +184,7 @@ from Cognition.workspace import GlobalWorkspace
 
 
 class StreamingLLM:
-    """A fake llm that streams — exposes ask_stream like the real LocalLLM."""
+    """A fake llm that streams exposes ask_stream like the real LocalLLM."""
     def ask_stream(self, prompt, system=None, on_token=None, max_tokens=200, temperature=0.7):
         for tok in ["I ", "hear ", "you."]:
             if on_token:
@@ -193,7 +193,7 @@ class StreamingLLM:
 
 
 class BlockingLLM:
-    """A fake llm with no streaming — only the blocking ask (like older fakes)."""
+    """A fake llm with no streaming only the blocking ask (like older fakes)."""
     def ask(self, prompt, system=None, max_tokens=200, temperature=0.7):
         return "blocking reply"
 
@@ -221,12 +221,12 @@ def test_respond_falls_back_to_blocking_ask_without_streaming(tmp_path):
     assert "blocking reply" in reply
 ```
 
-> Note: if `GlobalWorkspace` requires more constructor args in this codebase than shown, copy the construction from `Cognition/tests/test_workspace_controller.py` — do not invent parameters.
+> Note: if `GlobalWorkspace` requires more constructor args in this codebase than shown, copy the construction from `Cognition/tests/test_workspace_controller.py` do not invent parameters.
 
 - [ ] **Step 2: Run to verify it fails**
 
 Run: `python -m pytest Cognition/tests/test_workspace_streaming.py -v`
-Expected: FAIL — `test_respond_narrates_a_reply_delta_per_token_when_streaming` fails because `_respond` calls `ask`, not `ask_stream` (no `reply_delta` events).
+Expected: FAIL `test_respond_narrates_a_reply_delta_per_token_when_streaming` fails because `_respond` calls `ask`, not `ask_stream` (no `reply_delta` events).
 
 - [ ] **Step 3: Implement streaming in `_respond`**
 
@@ -312,7 +312,7 @@ def test_say_ignores_empty_text():
 - [ ] **Step 6: Run to verify it fails**
 
 Run: `python -m pytest tests/test_say_contract.py -v`
-Expected: FAIL — `test_say_on_a_browser_turn_emits_reply_done_not_said` fails because today's `say()` only appends to the buffer on a browser turn and never emits `reply_done`.
+Expected: FAIL `test_say_on_a_browser_turn_emits_reply_done_not_said` fails because today's `say()` only appends to the buffer on a browser turn and never emits `reply_done`.
 
 - [ ] **Step 7: Update `say()`**
 
@@ -322,8 +322,8 @@ In `Alpha.py`, change the `say()` body (currently `Alpha.py:289-305`) so the bro
     def say(self, text):
         """Everything Alpha says goes through here. On a browser turn it captures the
         reply for think_and_reply's return value and narrates the authoritative final
-        line as 'reply_done' (closing the token-streamed line). Off-turn — a background
-        musing — it narrates the whole line as 'said'."""
+        line as 'reply_done' (closing the token-streamed line). Off-turn a background
+        musing it narrates the whole line as 'said'."""
         if not text:
             return
         gui_turn = self._reply_buffer is not None
@@ -343,7 +343,7 @@ In `Alpha.py`, change the `say()` body (currently `Alpha.py:289-305`) so the bro
 Run: `python -m pytest tests/test_say_contract.py Cognition/tests/test_workspace_streaming.py -v`
 Expected: PASS.
 Run: `python -m pytest Cognition/tests -q`
-Expected: PASS (no regression in the cognition suite — the fallback path keeps every existing fake-LLM test green).
+Expected: PASS (no regression in the cognition suite the fallback path keeps every existing fake-LLM test green).
 
 - [ ] **Step 9: Commit**
 
@@ -354,7 +354,7 @@ git commit -m "feat(cognition): stream the reply as reply_delta; say() emits rep
 
 ---
 
-### Task 3: Server — stop double-`said`, add heartbeat + busy-guard
+### Task 3: Server stop double-`said`, add heartbeat + busy-guard
 
 **Files:**
 - Modify: `WebUI/server.py` (`/send` worker no longer publishes `said`; `/stream` heartbeat; one-turn busy-guard)
@@ -363,8 +363,8 @@ git commit -m "feat(cognition): stream the reply as reply_delta; say() emits rep
 **Interfaces:**
 - Consumes: the `reply_delta`/`reply_done` contract from Task 2 (a real Brain narrates these itself during `think_and_reply`; the server no longer synthesizes `said`).
 - Produces:
-  - Module constant `_HEARTBEAT_S: float` (default `15.0`) — the `/stream` idle ping interval.
-  - Module `threading.Lock` `_turn_lock` — held for the duration of one `/send` turn; a second `/send` while held returns `409`.
+  - Module constant `_HEARTBEAT_S: float` (default `15.0`) the `/stream` idle ping interval.
+  - Module `threading.Lock` `_turn_lock` held for the duration of one `/send` turn; a second `/send` while held returns `409`.
 
 - [ ] **Step 1: Update the reply test and add the new failing tests**
 
@@ -372,7 +372,7 @@ Replace `test_send_runs_a_turn_and_publishes_reply` (it currently asserts the wo
 
 ```python
 def test_send_runs_a_turn_and_does_not_publish_said(monkeypatch):
-    # The worker must NOT synthesize a 'said' — a real Brain narrates reply_delta/
+    # The worker must NOT synthesize a 'said' a real Brain narrates reply_delta/
     # reply_done itself. Here the fake narrates nothing, so no 'said' should appear.
     fake = FakeBrain()
     server._brain = fake
@@ -428,7 +428,7 @@ Also update the autouse `_reset` fixture to release a possibly-held lock between
 - [ ] **Step 2: Run to verify the new tests fail**
 
 Run: `python -m pytest WebUI/tests/test_server.py -v`
-Expected: FAIL — `_turn_lock`/`_HEARTBEAT_S` don't exist yet; the heartbeat test hangs-then-errors or errors on the missing attr; busy-guard errors on missing `_turn_lock`.
+Expected: FAIL `_turn_lock`/`_HEARTBEAT_S` don't exist yet; the heartbeat test hangs-then-errors or errors on the missing attr; busy-guard errors on missing `_turn_lock`.
 
 - [ ] **Step 3: Implement the server changes**
 
@@ -512,16 +512,16 @@ git commit -m "feat(webui): drop double-said; add /stream heartbeat and one-turn
 ### Task 4: The Swiss web frontend
 
 **Files:**
-- Create: `WebUI/templates/index.html` (the interface — served at `GET /`)
+- Create: `WebUI/templates/index.html` (the interface served at `GET /`)
 - Create: `WebUI/static/app.css`
 - Create: `WebUI/static/app.js`
 - Create: `WebUI/static/mood.js` (the 9-mood → accent map; single source of truth)
 - Create: `WebUI/static/state.js` (state → presence-mark animation class)
 - Modify: `WebUI/server.py` (`GET /` serves `index.html`; keep the bare page at `GET /dev`)
-- Test: `WebUI/tests/test_frontend.py` (new — palette-vs-`_GRID` drift guard + structural wiring checks; optional Node-run assembler test)
+- Test: `WebUI/tests/test_frontend.py` (new palette-vs-`_GRID` drift guard + structural wiring checks; optional Node-run assembler test)
 
 **Interfaces:**
-- Consumes: the SSE event contract — `reply_delta`, `reply_done`, `said`, `thought`, `feeling`, `state` — from Tasks 2–3.
+- Consumes: the SSE event contract `reply_delta`, `reply_done`, `said`, `thought`, `feeling`, `state` from Tasks 2–3.
 - Produces: `WebUI/static/mood.js` exposing a global `ALPHA_MOODS` object (word→hex) and `accentFor(word)`; the routes `GET /` (interface) and `GET /dev` (raw events).
 
 - [ ] **Step 1: Write the failing frontend tests**
@@ -593,7 +593,7 @@ def test_delta_assembler_builds_the_line():
 - [ ] **Step 2: Run to verify it fails**
 
 Run: `python -m pytest WebUI/tests/test_frontend.py -v`
-Expected: FAIL — `mood.js`/`index.html` don't exist yet; `/dev` and `/` assertions fail.
+Expected: FAIL `mood.js`/`index.html` don't exist yet; `/dev` and `/` assertions fail.
 
 - [ ] **Step 3: Create `WebUI/static/mood.js`**
 
@@ -795,7 +795,7 @@ function assembleReply(deltas, done) {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ message: msg })
     });
-    if (resp.status === 409) {   // busy — restore the text, mark the composer
+    if (resp.status === 409) {   // busy restore the text, mark the composer
       input.value = msg; form.classList.add("busy");
       setTimeout(() => form.classList.remove("busy"), 800);
     }
@@ -866,7 +866,7 @@ Expected: the Swiss page loads; typing a message shows a `You` line, then Alpha'
 
 ```bash
 git add WebUI/templates/index.html WebUI/static/app.css WebUI/static/app.js WebUI/static/mood.js WebUI/static/state.js WebUI/server.py WebUI/tests/test_frontend.py
-git commit -m "feat(webui): Swiss frontend — streamed replies, level-bars presence mark, mood-accent palette"
+git commit -m "feat(webui): Swiss frontend streamed replies, level-bars presence mark, mood-accent palette"
 ```
 
 ---

@@ -1,8 +1,8 @@
-"""DriveSystem — Alpha's intrinsic motivation.
+"""DriveSystem Alpha's intrinsic motivation.
 
 Three homeostatic drives (curiosity, boredom, social need) rise with time and are
 sated by events. They shade replies (`wants()`), and when one crosses threshold past
-its cooldown they produce an `Impulse` — a seed for a self-initiated line. This is
+its cooldown they produce an `Impulse` a seed for a self-initiated line. This is
 what gives Alpha wants of its own and an inner life between turns.
 """
 
@@ -17,7 +17,7 @@ from dataclasses import dataclass
 
 log = logging.getLogger("alpha.cognition")
 
-# Boredom and social need are homeostatic — they rise with time. Curiosity is NOT
+# Boredom and social need are homeostatic they rise with time. Curiosity is NOT
 # time-driven: it is a reflex, sparked by content (a novel thing Alpha can't recall).
 _RISE = {"boredom": 1.0 / 1800.0, "social": 1.0 / 900.0}
 _THRESHOLD = 0.85
@@ -27,7 +27,7 @@ _THRESHOLD = 0.85
 _DECAY = {"boredom": 0.1, "social": 0.1, "curiosity": 0.2}
 _SPARK_NOVELTY = 0.7   # novelty at/above this (an information gap) sparks curiosity
 # The cooldown after any self-initiation is RANDOMIZED in this range (seconds), never
-# fixed — so Alpha's spontaneity has a human, unpredictable rhythm, not a metronome.
+# fixed so Alpha's spontaneity has a human, unpredictable rhythm, not a metronome.
 COOLDOWN_MIN = 120.0
 COOLDOWN_MAX = 600.0
 # Seeds for the homeostatic (background-loop) drives; curiosity's seed is built live
@@ -37,7 +37,7 @@ _SEEDS = {
     "social": "Warmly re-engage the user after the silence, in your own voice.",
 }
 
-# Words that pass the keyword filter but are not real topics — a greeting/filler
+# Words that pass the keyword filter but are not real topics a greeting/filler
 # subject must NOT spark curiosity (it makes the model invent a topic).
 _TRIVIAL = {
     "name", "nice", "meet", "meeting", "feeling", "feelings", "today", "hello",
@@ -136,7 +136,7 @@ class DriveSystem:
     def impulse(self, now: float | None = None) -> "Impulse | None":
         """Homeostatic self-initiation for the background loop: boredom and social need
         rise with time and fire when they cross threshold (past a randomized cooldown).
-        Curiosity is not here — it is a same-turn reflex (see reflex())."""
+        Curiosity is not here it is a same-turn reflex (see reflex())."""
         now = time.time() if now is None else now
         for name in ("social", "boredom"):
             if self._levels[name] >= _THRESHOLD and now >= self._cooldown_until[name]:

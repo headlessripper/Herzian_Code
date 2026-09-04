@@ -4,7 +4,7 @@ from Cognition.workspace import GlobalWorkspace
 
 
 class StreamingLLM:
-    """A fake llm that streams — exposes ask_stream like the real LocalLLM."""
+    """A fake llm that streams exposes ask_stream like the real LocalLLM."""
     def ask_stream(self, prompt, system=None, on_token=None, max_tokens=200, temperature=0.7):
         for tok in ["I ", "hear ", "you."]:
             if on_token:
@@ -13,7 +13,7 @@ class StreamingLLM:
 
 
 class BlockingLLM:
-    """A fake llm with no streaming — only the blocking ask (like older fakes)."""
+    """A fake llm with no streaming only the blocking ask (like older fakes)."""
     def ask(self, prompt, system=None, max_tokens=200, temperature=0.7):
         return "blocking reply"
 

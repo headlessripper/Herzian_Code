@@ -1,4 +1,4 @@
-"""Reconsolidator — recalling a memory makes it labile; re-storing updates it.
+"""Reconsolidator recalling a memory makes it labile; re-storing updates it.
 
 On encode, if a highly-similar observation already exists, UPDATE that one (refresh
 its access/strength, and keep the longer/more-detailed text) instead of appending a

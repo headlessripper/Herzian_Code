@@ -1,10 +1,10 @@
-# Phase 7.2 — Predictive-Coding World-Model on the GPU: Implementation Plan
+# Phase 7.2 Predictive-Coding World-Model on the GPU: Implementation Plan
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Replace Alpha's Phase 7.1 linear fast-weight organ with a hierarchical Rao–Ballard predictive-coding network on the GPU, behind the same `PredictiveMemory` seam, and route its learned surprise into the salience/encoding gate.
 
-**Architecture:** A new torch module `Cognition/predictive_coding.py` implements `PredictiveCodingMemory` — a generative column (default `384→256→128→384`) with top-down predictions, iterative inference (E-step), and **local error-driven weight updates (M-step), no cross-layer backprop**. It honours the existing `predict`/`learn`/`save` contract (numpy in/out, surprise ∈ [0,1]), so `workspace.py`'s coupling is reused. `Alpha.py` prefers it over `FastWeightMemory` with a fail-soft chain. The learned surprise additionally gates `SalienceGate.assess`.
+**Architecture:** A new torch module `Cognition/predictive_coding.py` implements `PredictiveCodingMemory` a generative column (default `384→256→128→384`) with top-down predictions, iterative inference (E-step), and **local error-driven weight updates (M-step), no cross-layer backprop**. It honours the existing `predict`/`learn`/`save` contract (numpy in/out, surprise ∈ [0,1]), so `workspace.py`'s coupling is reused. `Alpha.py` prefers it over `FastWeightMemory` with a fail-soft chain. The learned surprise additionally gates `SalienceGate.assess`.
 
 **Tech Stack:** Python 3.11, PyTorch (CUDA cu121), numpy. The existing MiniLM embedder supplies the 384-d vectors. The LLM stays on CPU.
 
@@ -16,7 +16,7 @@
 - **`torch` is imported lazily** (inside `PredictiveCodingMemory.__init__`), like `LLMRunner/llm.py` imports `llama_cpp`. Importing the module must not require torch.
 - **Fail-soft everywhere:** bad input never raises; `predict` returns zeros, `learn` returns `0.0`.
 - **The predictor-None invariant is sacred:** with no predictor wired, `workspace._reflect` and `SalienceGate.assess` must be byte-identical to today. `assess`'s new `surprise` parameter defaults to `None`.
-- **`FastWeightMemory` is retained** as the CPU fallback — do not delete or modify it.
+- **`FastWeightMemory` is retained** as the CPU fallback do not delete or modify it.
 - Surprise contract matches 7.1 exactly: `clamp(‖target − pred‖/‖target‖, 0, 1)`, `‖target‖==0 → 1.0`, untrained → high.
 
 ---
@@ -28,7 +28,7 @@
 - Test: `Cognition/tests/test_predictive_coding.py`
 
 **Interfaces:**
-- Consumes: `Cognition.plasticity.PredictiveMemory` (the `@runtime_checkable` Protocol — `predict(cue)->np.ndarray`, `learn(cue,target)->float`, `save()->None`).
+- Consumes: `Cognition.plasticity.PredictiveMemory` (the `@runtime_checkable` Protocol `predict(cue)->np.ndarray`, `learn(cue,target)->float`, `save()->None`).
 - Produces: `class PredictiveCodingMemory` with `__init__(self, path=None, sizes=None, eta=0.2, gamma=0.2, infer_steps=20, device=None)`, plus `predict`/`learn`/`save`, and public attributes `.device` (str), `.sizes` (list[int]), `.W` (list; `W[1..L]` are torch tensors), `.b` (list; `b[1..L]` torch tensors). Later tasks rely on `PredictiveCodingMemory(path="alpha_pc_net.pt")` and `.device`.
 
 This task is self-contained: it touches no other module and imports only the Protocol from `plasticity.py`. Tests run on CPU torch (already in the venv), so they pass before the cu121 upgrade in Task 3.
@@ -160,14 +160,14 @@ def test_device_reported():
 - [ ] **Step 2: Run the tests to verify they fail**
 
 Run: `.venv/Scripts/python.exe -m pytest Cognition/tests/test_predictive_coding.py -q`
-Expected: FAIL / collection error — `Cognition.predictive_coding` does not exist yet.
+Expected: FAIL / collection error `Cognition.predictive_coding` does not exist yet.
 
 - [ ] **Step 3: Implement `PredictiveCodingMemory`**
 
 Create `Cognition/predictive_coding.py`:
 
 ```python
-"""Predictive Coding — Alpha's Phase 7.2 plastic organ (torch, GPU-capable).
+"""Predictive Coding Alpha's Phase 7.2 plastic organ (torch, GPU-capable).
 
 A hierarchical Rao-Ballard predictive-coding network that predicts the next
 turn's representation from the current turn's, learning online with LOCAL
@@ -353,7 +353,7 @@ class PredictiveCodingMemory:
 - [ ] **Step 4: Run the tests to verify they pass**
 
 Run: `.venv/Scripts/python.exe -m pytest Cognition/tests/test_predictive_coding.py -q`
-Expected: PASS (all tests). If `test_repeated_pair_surprise_drops_substantially` is marginal, that is a genuine failure to investigate — do not weaken the assertion; verify the inference/update math against §2.4 of the spec.
+Expected: PASS (all tests). If `test_repeated_pair_surprise_drops_substantially` is marginal, that is a genuine failure to investigate do not weaken the assertion; verify the inference/update math against §2.4 of the spec.
 
 - [ ] **Step 5: Confirm the module imports without torch loaded eagerly**
 
@@ -364,7 +364,7 @@ Expected: prints OK and `True` (import must not fail even though torch isn't tou
 
 ```bash
 git add Cognition/predictive_coding.py Cognition/tests/test_predictive_coding.py
-git commit -m "feat(plasticity): PredictiveCodingMemory — hierarchical Rao-Ballard PC organ (torch)"
+git commit -m "feat(plasticity): PredictiveCodingMemory hierarchical Rao-Ballard PC organ (torch)"
 ```
 
 ---
@@ -546,11 +546,11 @@ def test_no_predictor_passes_none_surprise():
 - [ ] **Step 6: Run to verify it fails**
 
 Run: `.venv/Scripts/python.exe -m pytest Cognition/tests/test_workspace_plasticity_coupling.py -q`
-Expected: FAIL — `_reflect` currently calls `salience.assess` without `surprise=` and computes the predictor block *after* salience.
+Expected: FAIL `_reflect` currently calls `salience.assess` without `surprise=` and computes the predictor block *after* salience.
 
 - [ ] **Step 7: Reorder `_reflect` and pass surprise into salience**
 
-In `Cognition/workspace.py`, `_reflect` (currently lines 344–411). Replace the block from `feeling = self._feeling()` down through the end of the `drives` block with the version below — the **only** logical changes are: (1) the predictor block moves to the top, (2) `assess(...)` gains `surprise=learned_surprise`. The affect/drives blocks are unchanged in content and still reference `learned_surprise`.
+In `Cognition/workspace.py`, `_reflect` (currently lines 344–411). Replace the block from `feeling = self._feeling()` down through the end of the `drives` block with the version below the **only** logical changes are: (1) the predictor block moves to the top, (2) `assess(...)` gains `surprise=learned_surprise`. The affect/drives blocks are unchanged in content and still reference `learned_surprise`.
 
 ```python
         feeling = self._feeling()
@@ -623,7 +623,7 @@ In `Cognition/workspace.py`, `_reflect` (currently lines 344–411). Replace the
                 log.error("drives observe failed: %s", e)
 ```
 
-Leave the `reasoning_policy` block that follows (currently line 412+) exactly as-is. Confirm the old predictor block (old lines 376–391) is now gone from its former position (it moved up) — it must appear only once.
+Leave the `reasoning_policy` block that follows (currently line 412+) exactly as-is. Confirm the old predictor block (old lines 376–391) is now gone from its former position (it moved up) it must appear only once.
 
 - [ ] **Step 8: Run the coupling test + the existing workspace suite**
 
@@ -664,10 +664,10 @@ In `.gitignore`, add a line `*.pt` next to the existing `*.npz` line (the PC wei
 - [ ] **Step 11: Verify the Brain boots with the PC organ and full suite is green**
 
 Run: `.venv/Scripts/python.exe -c "import Alpha; b = Alpha.Brain(); ws = b.workspace; print('predictor:', type(ws.predictor).__name__, '| device:', getattr(ws.predictor, 'device', 'n/a'))"`
-Expected: prints `predictor: PredictiveCodingMemory | device: cpu` (or `cuda` after Task 3). If it prints `FastWeightMemory`, the fallback fired — read the logged reason and fix before continuing.
+Expected: prints `predictor: PredictiveCodingMemory | device: cpu` (or `cuda` after Task 3). If it prints `FastWeightMemory`, the fallback fired read the logged reason and fix before continuing.
 
 Run: `.venv/Scripts/python.exe -m pytest -q`
-Expected: the full suite passes at the same level as before (~328 passed; the pre-existing `LLMRunner/tests/test_llm_live.py` live-LLM item may be deselected/skipped as it is today — that is not a regression).
+Expected: the full suite passes at the same level as before (~328 passed; the pre-existing `LLMRunner/tests/test_llm_live.py` live-LLM item may be deselected/skipped as it is today that is not a regression).
 
 - [ ] **Step 12: Commit**
 
@@ -691,12 +691,12 @@ git commit -m "feat(plasticity): prefer PC organ + gate salience/encoding on lea
 - [ ] **Step 1: Install the CUDA build of torch into the venv**
 
 Run: `.venv/Scripts/python.exe -m pip install --upgrade torch --index-url https://download.pytorch.org/whl/cu121`
-(Only `torch` — not torchvision/torchaudio.) If the resolver cannot find a cu121 wheel for the current torch version, pin to the newest cu121 version that still imports alongside the installed `transformers` (e.g. `torch==2.5.1`), and record the exact version used.
+(Only `torch` not torchvision/torchaudio.) If the resolver cannot find a cu121 wheel for the current torch version, pin to the newest cu121 version that still imports alongside the installed `transformers` (e.g. `torch==2.5.1`), and record the exact version used.
 
 - [ ] **Step 2: Verify CUDA is live**
 
 Run: `.venv/Scripts/python.exe -c "import torch; print(torch.__version__, torch.cuda.is_available(), torch.cuda.get_device_name(0) if torch.cuda.is_available() else 'no-cuda')"`
-Expected: prints a `+cu121` version, `True`, and `NVIDIA GeForce RTX 4060 ...`. If `False`, stop and report — do not proceed to validation on CPU silently.
+Expected: prints a `+cu121` version, `True`, and `NVIDIA GeForce RTX 4060 ...`. If `False`, stop and report do not proceed to validation on CPU silently.
 
 - [ ] **Step 3: Confirm the organ lands on the GPU and Task 1 tests still pass on CUDA torch**
 
@@ -710,7 +710,7 @@ Expected: PASS (now exercises the CUDA path, including `test_device_reported`).
 Run: `.venv/Scripts/python.exe -m pip freeze > requirements.txt`
 Then confirm the torch line shows the cu121 build.
 
-- [ ] **Step 5: Update the `eval` harness — device assertion + head-to-head**
+- [ ] **Step 5: Update the `eval` harness device assertion + head-to-head**
 
 In `tools/plasticity_probe.py`: update the module docstring's "Phase 7.1" to "Phase 7.2" and its wording to mention the predictive-coding organ. Replace `run_eval` with:
 
@@ -780,7 +780,7 @@ Leave `run_chat` and `main` as they are (chat already boots `Alpha.Brain()`, whi
 - [ ] **Step 6: Run the eval harness (redirect the embedder's progress bar)**
 
 Run: `.venv/Scripts/python.exe tools/plasticity_probe.py eval 2>/dev/null`
-Expected: the CUDA assertion prints PASS; the PC column decays as the pattern repeats and spikes on the NOVEL row; final `VERDICT: PASS`. If the PC `learning` criterion is marginal (slow convergence), raising the organ's default `eta` (e.g. 0.2 → 0.3) in `Cognition/predictive_coding.py` is the sanctioned tuning knob — re-run Task 1 tests after any such change.
+Expected: the CUDA assertion prints PASS; the PC column decays as the pattern repeats and spikes on the NOVEL row; final `VERDICT: PASS`. If the PC `learning` criterion is marginal (slow convergence), raising the organ's default `eta` (e.g. 0.2 → 0.3) in `Cognition/predictive_coding.py` is the sanctioned tuning knob re-run Task 1 tests after any such change.
 
 - [ ] **Step 7: Commit**
 
@@ -792,15 +792,15 @@ git commit -m "feat(plasticity): GPU env (cu121 torch) + eval harness device ass
 - [ ] **Step 8: Controller-run live validation from a fresh cognitive state**
 
 This step is performed by the controller (me), not a subagent. Per the standing requirement:
-1. Back up the generated cognitive-state files to a timestamped folder in the session scratchpad (reversible — never hard-deleted): `alpha_autobiography.json`, `alpha_drives.json`, `alpha_identity.json`, `alpha_user_model.json`, `memory.sqlite`, `alpha_fastweights.npz`, `alpha_pc_net.pt`, `alpha_graph_memory.sqlite` (+ `-wal`, `-shm`). Preserve `stt_settings.json` / `tts_settings.json`.
+1. Back up the generated cognitive-state files to a timestamped folder in the session scratchpad (reversible never hard-deleted): `alpha_autobiography.json`, `alpha_drives.json`, `alpha_identity.json`, `alpha_user_model.json`, `memory.sqlite`, `alpha_fastweights.npz`, `alpha_pc_net.pt`, `alpha_graph_memory.sqlite` (+ `-wal`, `-shm`). Preserve `stt_settings.json` / `tts_settings.json`.
 2. Run `eval` from the fresh state and capture the trajectory + verdict.
-3. Run a short `chat` — repeat a theme to watch PC surprise settle, then pivot topics to watch it spike — capturing reply + `{surprise, feeling}` per turn.
+3. Run a short `chat` repeat a theme to watch PC surprise settle, then pivot topics to watch it spike capturing reply + `{surprise, feeling}` per turn.
 4. Report the head-to-head, the trajectories, and the PASS/FAIL verdict to the user.
 
 ---
 
 ## Notes for the executor
 
-- Model selection: Task 1 is transcription-plus-testing of provided code with subtle numerics — a standard/mid model. Task 2 is multi-file integration touching `_reflect` ordering — standard model. Task 3 is env + harness — standard model; the live validation (Step 8) is the controller's.
+- Model selection: Task 1 is transcription-plus-testing of provided code with subtle numerics a standard/mid model. Task 2 is multi-file integration touching `_reflect` ordering standard model. Task 3 is env + harness standard model; the live validation (Step 8) is the controller's.
 - The pre-existing `LLMRunner/tests/test_llm_live.py::test_extractor_populates_graph` live-LLM test is a known unrelated item; its status is unchanged by this work and is not a regression.
 - Every commit stages only its named files. Confirm `git status --short` still shows the user's `UI_Assets/*` and `WebUI/*` changes untouched after each commit.

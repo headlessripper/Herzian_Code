@@ -73,7 +73,7 @@ def test_stale_single_mention_name_from_disk_never_reaches_the_prompt(tmp_path):
 
 def test_confirmed_name_from_disk_is_read_back_softly(tmp_path):
     """A name the user has confirmed (count>=2) is legitimately theirs, so it IS available
-    to the mind — but only ever inside the soft, don't-recite framing."""
+    to the mind but only ever inside the soft, don't-recite framing."""
     import json
     path = str(tmp_path / "alpha_user_model.json")
     with open(path, "w", encoding="utf-8") as f:

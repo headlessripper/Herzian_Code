@@ -1,4 +1,4 @@
-# Phase 6.5b: Topic-Based Relevance Recall + Encoding Realism — Implementation Plan
+# Phase 6.5b: Topic-Based Relevance Recall + Encoding Realism Implementation Plan
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
@@ -10,12 +10,12 @@
 
 ## Global Constraints
 
-- **Branding:** Alpha is a **synthetic mind**, never an "AI assistant"/"chatbot" — no such wording in code, comments, or tests.
+- **Branding:** Alpha is a **synthetic mind**, never an "AI assistant"/"chatbot" no such wording in code, comments, or tests.
 - **No new dependencies**; fully local/offline; no network calls.
 - **Only the memory path changes.** No changes to the LLM runner, the web layer, identity, or the affect vocabulary (`Affect/affect.py` `_GRID`) itself.
 - **Fail-soft everywhere.** A missing embedder, a raising gist call, or an absent affect degrades that one turn to prior behavior and never breaks the loop.
 - **`SEM_FLOOR = 0.30`** is the relevance floor and the phase's primary tuning knob. Fusion weights become `W_SEM 0.45 / W_ACT 0.20 / W_REC 0.25 / W_EMO 0.10` (sum 1.0).
-- **Salience `_HIGH_AROUSAL` = `{excited, alert, distressed}`** — only the affect words that are genuinely activating.
+- **Salience `_HIGH_AROUSAL` = `{excited, alert, distressed}`** only the affect words that are genuinely activating.
 - Adding the gate and syncing the arousal set **changes some existing test expectations**; update those existing tests to preserve their intent (each task says which).
 
 ---
@@ -37,8 +37,8 @@ Reuse the fakes already in `test_memory_engine.py` (`FakeMemory`, `FakeEmbedder`
 ```python
 def test_gate_drops_offtopic_below_floor():
     cue = [1.0, 0.0]
-    rows = [_row(1, "on-topic", [1.0, 0.0]),      # cosine 1.0 — passes
-            _row(2, "off-topic", [0.0, 1.0])]     # cosine 0.0 — gated
+    rows = [_row(1, "on-topic", [1.0, 0.0]),      # cosine 1.0 passes
+            _row(2, "off-topic", [0.0, 1.0])]     # cosine 0.0 gated
     mc = MemoryController(memory=FakeMemory(rows, cue, recall_obs=[]),
                           forgetting=FakeForget(), affect=None)
     hits = mc.retrieve("q", k=5)
@@ -61,7 +61,7 @@ def test_fusion_weights_are_tuned():
 - [ ] **Step 2: Run to verify they fail**
 
 Run: `python -m pytest Cognition/tests/test_memory_engine.py::test_gate_drops_offtopic_below_floor Cognition/tests/test_memory_engine.py::test_gate_returns_empty_when_nothing_ontopic Cognition/tests/test_memory_engine.py::test_fusion_weights_are_tuned -v`
-Expected: FAIL — `test_gate_returns_empty...` returns 2 hits (no gate); `test_fusion_weights_are_tuned` fails on the old `W_ACT=0.30`/`W_REC=0.15`.
+Expected: FAIL `test_gate_returns_empty...` returns 2 hits (no gate); `test_fusion_weights_are_tuned` fails on the old `W_ACT=0.30`/`W_REC=0.15`.
 
 - [ ] **Step 3: Add the floor, gate the pool, retune the weights**
 
@@ -105,16 +105,16 @@ Expected: PASS.
 - [ ] **Step 5: Fix the existing tests the gate changed**
 
 Run the whole file: `python -m pytest Cognition/tests/test_memory_engine.py -v`
-`test_semantic_dominates_when_other_signals_equal` now fails: its row 2 is orthogonal (cosine 0) and the gate drops it, but the test asserts `[1, 2]`. Its intent is "semantic ranks first when other signals are equal" — keep two rows that BOTH clear the floor but differ in semantic. Change row 2's embedding from `[0.0, 1.0]` to a partial-similarity vector above the floor, e.g. `[0.6, 0.8]` (cosine 0.6):
+`test_semantic_dominates_when_other_signals_equal` now fails: its row 2 is orthogonal (cosine 0) and the gate drops it, but the test asserts `[1, 2]`. Its intent is "semantic ranks first when other signals are equal" keep two rows that BOTH clear the floor but differ in semantic. Change row 2's embedding from `[0.0, 1.0]` to a partial-similarity vector above the floor, e.g. `[0.6, 0.8]` (cosine 0.6):
 
 ```python
     rows = [
         _row(1, "aligned", [1.0, 0.0]),      # cosine 1.0
-        _row(2, "partial",  [0.6, 0.8]),     # cosine 0.6 — clears the floor, ranks below row 1
+        _row(2, "partial",  [0.6, 0.8]),     # cosine 0.6 clears the floor, ranks below row 1
     ]
 ```
 
-Then inspect every other test in the file: any that includes an orthogonal / cosine-below-`0.30` row AND expects it in the results must be updated the same way (bump it above the floor if the test is about ranking, or assert it is now gated if the test is about the gate). Do not weaken assertions to nothing — preserve each test's original intent. Re-run the file until green.
+Then inspect every other test in the file: any that includes an orthogonal / cosine-below-`0.30` row AND expects it in the results must be updated the same way (bump it above the floor if the test is about ranking, or assert it is now gated if the test is about the gate). Do not weaken assertions to nothing preserve each test's original intent. Re-run the file until green.
 
 Run: `python -m pytest Cognition/tests/test_memory_engine.py -v`
 Expected: PASS (all, including the integration-style tests in the file).
@@ -143,7 +143,7 @@ git commit -m "feat(memory): semantic-floor relevance gate + REC/ACT fusion tuni
 
 **Interfaces:**
 - Consumes: nothing from Task 1.
-- Produces: `EpisodicMemory.encode(user_text, reply, feeling=None, mentions=None, valence=None, arousal=None, gist=None) -> int` — when `gist` is truthy it is stored as the observation content; otherwise the legacy `[user]…|[alpha]…` transcript is stored. `GlobalWorkspace._gist(user_text, reply, feeling) -> str`.
+- Produces: `EpisodicMemory.encode(user_text, reply, feeling=None, mentions=None, valence=None, arousal=None, gist=None) -> int` when `gist` is truthy it is stored as the observation content; otherwise the legacy `[user]…|[alpha]…` transcript is stored. `GlobalWorkspace._gist(user_text, reply, feeling) -> str`.
 
 - [ ] **Step 1: Write the failing episodic-gist test**
 
@@ -179,7 +179,7 @@ def test_encode_without_gist_keeps_legacy_transcript(tmp_path):
 - [ ] **Step 2: Run to verify it fails**
 
 Run: `python -m pytest Cognition/tests/test_episodic_gist.py -v`
-Expected: FAIL — `encode()` has no `gist` parameter (`TypeError`).
+Expected: FAIL `encode()` has no `gist` parameter (`TypeError`).
 
 - [ ] **Step 3: Add the `gist` parameter to `encode`**
 
@@ -256,7 +256,7 @@ def test_reflect_falls_back_to_stripped_summary_when_gist_fails(tmp_path):
 - [ ] **Step 6: Run to verify it fails**
 
 Run: `python -m pytest Cognition/tests/test_workspace_gist.py -v`
-Expected: FAIL — `_reflect` encodes the legacy transcript (contains `[user]`), and `_gist` does not exist.
+Expected: FAIL `_reflect` encodes the legacy transcript (contains `[user]`), and `_gist` does not exist.
 
 - [ ] **Step 7: Add `_gist` and thread it through `_reflect`; reframe recall in `_respond`**
 
@@ -264,9 +264,9 @@ In `Cognition/workspace.py`, add the `_gist` helper (near `_respond`):
 
 ```python
     def _gist(self, user_text, reply, feeling):
-        """One short third-person gist of the exchange — what it was ABOUT, not its words.
+        """One short third-person gist of the exchange what it was ABOUT, not its words.
         Fails soft to a stripped, non-dialogue summary (never the [user]/[alpha] markers)."""
-        prompt = ("Summarize this exchange in ONE short third-person sentence — what it was about, "
+        prompt = ("Summarize this exchange in ONE short third-person sentence what it was about, "
                   "not a quote. No dialogue markers.\n"
                   f"Person: {user_text}\nAlpha: {reply}")
         try:
@@ -277,7 +277,7 @@ In `Cognition/workspace.py`, add the `_gist` helper (near `_respond`):
         except Exception as e:
             log.error("gist failed: %s", e)
         felt = f" (felt {feeling})" if feeling else ""
-        return f"{user_text} — {reply}{felt}"
+        return f"{user_text} {reply}{felt}"
 ```
 
 In `_reflect`, change the encode call (currently `self.episodic.encode(user_text, reply, feeling, mentions=cues, valence=val, arousal=aro)`) to pass a gist:
@@ -291,7 +291,7 @@ In `_reflect`, change the encode call (currently `self.episodic.encode(user_text
 In `_respond`, reword the recall framing (currently `parts.append("Relevant things you remember:\n" + …)`):
 
 ```python
-            parts.append("Things you recall (for context — don't quote or repeat them):\n"
+            parts.append("Things you recall (for context don't quote or repeat them):\n"
                          + "\n".join(f"- {r}" for r in recalled[:5]))
 ```
 
@@ -323,7 +323,7 @@ git commit -m "feat(memory): store gist at encode time; frame recall as context,
 
 - [ ] **Step 1: Update and extend the tests (write them failing)**
 
-The existing `test_high_arousal_encodes` uses `feeling="angry"` — a word `Affect` never emits. Replace it and add coverage in `Cognition/tests/test_salience.py`:
+The existing `test_high_arousal_encodes` uses `feeling="angry"` a word `Affect` never emits. Replace it and add coverage in `Cognition/tests/test_salience.py`:
 
 ```python
 def test_high_arousal_encodes():
@@ -350,7 +350,7 @@ def test_non_affect_words_do_not_trigger_high_arousal():
 - [ ] **Step 2: Run to verify they fail**
 
 Run: `python -m pytest Cognition/tests/test_salience.py -v`
-Expected: FAIL — `test_non_affect_words_do_not_trigger_high_arousal` fails (today "angry" is in `_HIGH_AROUSAL`, so it encodes), and `test_affect_activating_words_encode` fails on "alert"/"distressed" (not in the current set).
+Expected: FAIL `test_non_affect_words_do_not_trigger_high_arousal` fails (today "angry" is in `_HIGH_AROUSAL`, so it encodes), and `test_affect_activating_words_encode` fails on "alert"/"distressed" (not in the current set).
 
 - [ ] **Step 3: Sync the set**
 
@@ -423,7 +423,7 @@ def test_repeated_recall_approaches_cap_with_shrinking_steps(tmp_path):
 - [ ] **Step 2: Run to verify it fails**
 
 Run: `python -m pytest GraphMemory/tests/test_boost_damping.py -v`
-Expected: FAIL — the current linear `MIN(cap, strength + 0.5)` gives equal steps (0.5 each) until it clamps at the cap, so the "strictly shrink" and "below cap" assertions fail.
+Expected: FAIL the current linear `MIN(cap, strength + 0.5)` gives equal steps (0.5 each) until it clamps at the cap, so the "strictly shrink" and "below cap" assertions fail.
 
 - [ ] **Step 3: Make the boost diminish**
 
@@ -443,7 +443,7 @@ In `GraphMemory/storage.py`, change `touch_observations` (currently `strength=MI
         self.conn.commit()
 ```
 
-`strength + boost*(cap-strength)/cap` always stays below `cap` (the headroom term shrinks to 0) and needs no `MIN`. Leave `update_observation_content` (the reconsolidation path, `MIN`-capped `+0.5`) unchanged — it fires rarely and is not the runaway.
+`strength + boost*(cap-strength)/cap` always stays below `cap` (the headroom term shrinks to 0) and needs no `MIN`. Leave `update_observation_content` (the reconsolidation path, `MIN`-capped `+0.5`) unchanged it fires rarely and is not the runaway.
 
 - [ ] **Step 4: Run to verify it passes, then no-regression**
 

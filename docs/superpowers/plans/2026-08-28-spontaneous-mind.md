@@ -4,7 +4,7 @@
 
 **Goal:** Give Alpha a default-mode mind that wanders and dreams (recombining distant memories into novel thoughts during idle sleep, forging new edges, occasionally sharing a musing), active emotion regulation (dampening extremes toward baseline), and activation of Phase 4's recorded procedural habits (read + surface the habit confidence). This is the final phase.
 
-**Architecture:** Two new Cognition units — `wandering.py` (Wanderer: recombine two unlinked graph concepts into a dream via the LLM; forge a new edge) and `regulation.py` (EmotionRegulator: nudge extreme valence/arousal toward baseline, pure). Brain wiring in `Alpha.py`: dream in the idle `consolidation_loop`, regulate after each conversational turn, and read+narrate the procedural habit bias in the act branch. All additive and fail-soft; absent → Phase 4.
+**Architecture:** Two new Cognition units `wandering.py` (Wanderer: recombine two unlinked graph concepts into a dream via the LLM; forge a new edge) and `regulation.py` (EmotionRegulator: nudge extreme valence/arousal toward baseline, pure). Brain wiring in `Alpha.py`: dream in the idle `consolidation_loop`, regulate after each conversational turn, and read+narrate the procedural habit bias in the act branch. All additive and fail-soft; absent → Phase 4.
 
 **Tech Stack:** Python 3.11 stdlib + existing packages (`GraphMemory`, `Affect`, `Cognition`, `LLMRunner`), PySide6 (GUI unchanged), pytest.
 
@@ -13,16 +13,16 @@
 - Fully offline; **no new third-party dependencies** (stdlib + existing packages only).
 - Platform Windows; run Python via `.venv/Scripts/python.exe` (pytest, py_compile).
 - Unit tests must pass with **no model, no GUI, no audio device** (fakes + temp DBs). Heavy end-to-end checks go behind `@pytest.mark.integration` (deselected by the existing `pytest.ini`).
-- Every stage fails soft — a raising wander/integrate/regulate/bias call is logged and skipped; a turn or the consolidation loop always completes.
+- Every stage fails soft a raising wander/integrate/regulate/bias call is logged and skipped; a turn or the consolidation loop always completes.
 - **No Phase 4 regression:** with the new units absent (None / not built), `Brain.think` and `consolidation_loop` behave exactly as Phase 4.
-- **Habits bias only:** procedural activation must NOT change which action runs or bypass the Phase 3 intent gate / inhibition — it only reads and surfaces the habit strength.
+- **Habits bias only:** procedural activation must NOT change which action runs or bypass the Phase 3 intent gate / inhibition it only reads and surfaces the habit strength.
 - `Alpha.py` and `test.py` kept **byte-identical**: after any edit to `Alpha.py`, run `cp Alpha.py test.py`; verify `cmp Alpha.py test.py`.
 - Existing API facts: `GraphMemory.storage.all_entities() -> list[Node]` (`.id/.name`); `storage.all_edges() -> list[Edge]` (`.src/.dst`); `GraphMemory.relate(src_name, relation, dst_name, weight_delta=1.0)`; `GraphMemory.remember(text, mentions=None) -> int`; `AffectiveState` has mutable `valence`, `arousal`, `mood`, `arousal_baseline` floats and `emotion() -> str`; `GlobalWorkspace.self_initiate(seed) -> str`; `DriveSystem.impulse(now=None)`; `ProceduralMemory.bias(situation, action) -> float`; the injected `llm` exposes `ask(prompt, system=None, **kw) -> str`.
 - Run a single test: `.venv/Scripts/python.exe -m pytest <path>::<name> -v`.
 
 ---
 
-### Task 1: Wanderer — mind-wandering / dreaming
+### Task 1: Wanderer mind-wandering / dreaming
 
 **Files:**
 - Create: `Cognition/wandering.py`
@@ -109,17 +109,17 @@ def test_integrate_forges_edge_and_stores_dream(tmp_path):
 - [ ] **Step 2: Run test to verify it fails**
 
 Run: `.venv/Scripts/python.exe -m pytest Cognition/tests/test_wandering.py -v`
-Expected: FAIL — `ModuleNotFoundError: No module named 'Cognition.wandering'`.
+Expected: FAIL `ModuleNotFoundError: No module named 'Cognition.wandering'`.
 
 - [ ] **Step 3: Write the implementation**
 
 Create `Cognition/wandering.py`:
 
 ```python
-"""Wanderer — Alpha's default-mode mind: it wanders and dreams.
+"""Wanderer Alpha's default-mode mind: it wanders and dreams.
 
 When idle, instead of only replaying known memories (Phase 4), Alpha recombines two
-DISTANT concepts — two entities the graph has never directly linked — and lets the
+DISTANT concepts two entities the graph has never directly linked and lets the
 model find a novel connection. The resulting dream forges a new weak associative edge
 (so the creative link persists and can be recalled) and is stored as a memory. This
 is where genuinely new thought, not just recall, comes from. Fails soft.
@@ -214,7 +214,7 @@ git commit -m "feat: Wanderer mind-wandering and dreaming"
 
 ---
 
-### Task 2: EmotionRegulator — dampen emotional extremes
+### Task 2: EmotionRegulator dampen emotional extremes
 
 **Files:**
 - Create: `Cognition/regulation.py`
@@ -267,17 +267,17 @@ def test_none_affect_is_safe():
 - [ ] **Step 2: Run test to verify it fails**
 
 Run: `.venv/Scripts/python.exe -m pytest Cognition/tests/test_regulation.py -v`
-Expected: FAIL — `ModuleNotFoundError: No module named 'Cognition.regulation'`.
+Expected: FAIL `ModuleNotFoundError: No module named 'Cognition.regulation'`.
 
 - [ ] **Step 3: Write the implementation**
 
 Create `Cognition/regulation.py`:
 
 ```python
-"""EmotionRegulator — Alpha composing itself.
+"""EmotionRegulator Alpha composing itself.
 
 Affect already reacts to events and passively relaxes toward baseline. This is the
-ACTIVE layer: when a feeling is extreme — strongly negative, or highly aroused — Alpha
+ACTIVE layer: when a feeling is extreme strongly negative, or highly aroused Alpha
 applies a regulation strategy (reappraisal nudges valence up toward its settled mood;
 self-soothing brings arousal down toward baseline) beyond the passive decay. Ordinary
 feelings are left to run and show; only genuine extremes are touched. Pure and
@@ -396,7 +396,7 @@ def test_regulator_calms_extreme_but_not_ordinary():
 - [ ] **Step 2: Run it (passes on the units; Brain edits verified by import smoke in Step 6)**
 
 Run: `.venv/Scripts/python.exe -m pytest Cognition/tests/test_spontaneous_wiring.py -v`
-Expected: PASS (2 tests) — locks the composition contract Brain relies on.
+Expected: PASS (2 tests) locks the composition contract Brain relies on.
 
 - [ ] **Step 3: Build the Phase 5 faculties in `Brain.__init__`**
 
@@ -413,7 +413,7 @@ Insert the Phase 5 faculties BEFORE `_init_workspace()`:
 ```python
         self.reconsolidator = Reconsolidator(self.mind.memory) if self.mind is not None else None
         self.procedural = ProceduralMemory(self.mind.memory) if self.mind is not None else None
-        # Phase 5 — Spontaneous Mind: dreaming and emotion regulation.
+        # Phase 5 Spontaneous Mind: dreaming and emotion regulation.
         from Cognition import Wanderer, EmotionRegulator
         self.wanderer = Wanderer(self.mind.memory) if self.mind is not None else None
         self.regulator = EmotionRegulator()
@@ -432,7 +432,7 @@ In `Alpha.py` `Brain.think`, find the act branch's Phase 4 habit record:
                             logging.error(f"Procedural record failed: {e}")
 ```
 
-Immediately BEFORE `self.mind.think(text)` in that same act branch (find the line `self.mind.think(text)  # deterministic router runs the handler + learns`), add a fail-soft habit-confidence narration (read + surface only — it does NOT change the action):
+Immediately BEFORE `self.mind.think(text)` in that same act branch (find the line `self.mind.think(text)  # deterministic router runs the handler + learns`), add a fail-soft habit-confidence narration (read + surface only it does NOT change the action):
 
 ```python
                     if self.procedural is not None and intent.action:
@@ -462,7 +462,7 @@ Change it to regulate the feeling right after the turn (affect was updated insid
                     reply = self.workspace.process(text)
                     if reply:
                         self.say(reply)
-                    # Phase 5: compose ourselves — actively dampen an extreme feeling.
+                    # Phase 5: compose ourselves actively dampen an extreme feeling.
                     if self.regulator is not None and self.mind is not None and getattr(self.mind, "affect", None) is not None:
                         try:
                             strat = self.regulator.regulate(self.mind.affect)
@@ -479,7 +479,7 @@ Change it to regulate the feeling right after the turn (affect was updated insid
 In `Alpha.py` `consolidation_loop`, after the Phase 4 deep-memory block (inside the same outer `try`, after the `self.mind.memory.checkpoint()` that follows the prune), add a dreaming step:
 
 ```python
-                    # Phase 5: default-mode wandering — dream a new connection between two
+                    # Phase 5: default-mode wandering dream a new connection between two
                     # distant memories, integrate it, and (occasionally, drive-gated) share it.
                     try:
                         if self.wanderer is not None:
@@ -566,7 +566,7 @@ def test_real_dream(tmp_path):
 - [ ] **Step 2: Confirm it is deselected by default**
 
 Run: `.venv/Scripts/python.exe -m pytest Cognition/tests/test_spontaneous_integration.py -v`
-Expected: `1 deselected` — the model is NOT loaded.
+Expected: `1 deselected` the model is NOT loaded.
 
 - [ ] **Step 3: Commit**
 
@@ -579,9 +579,9 @@ git commit -m "test: opt-in end-to-end dream"
 
 ## Notes for the implementer
 
-- `pytest.ini` already exists — do NOT create a second.
+- `pytest.ini` already exists do NOT create a second.
 - Keep `import llama_cpp` before torch-bearing imports in integration tests.
 - Do not modify the Phase 1-4 fallback paths; the habit read is read-ONLY (surfaces confidence, never changes the action or touches inhibition).
-- Preserve em-dashes / special characters in surrounding lines when editing `Alpha.py` — verify the final diff has no stray character changes.
+- Preserve em-dashes / special characters in surrounding lines when editing `Alpha.py` verify the final diff has no stray character changes.
 - After each task, run the named tests before committing; keep the branch green.
 ```
