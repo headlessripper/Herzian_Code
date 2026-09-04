@@ -89,6 +89,21 @@ def _too_similar(a: str, b: str, thresh: float = 0.6) -> bool:
         return False
 
 
+def _flatten_messages(messages: list[dict]) -> tuple[str | None, str]:
+    """Flatten chat-role messages into (system_text, prompt_text) for legacy
+    ask/ask_stream LLMs that only understand a single prompt + system string.
+    No dialogue labels or "Alpha:"/"User:" cues are added here — that completion-
+    style scaffolding is exactly what A1 removes, and reintroducing it in the
+    fallback would just relocate the bug. Real LocalLLM always exposes chat/
+    chat_stream, so production never takes this path; it exists only so older
+    ask-only fakes in tests keep working."""
+    sys_parts = [m.get("content", "") for m in messages if m.get("role") == "system"]
+    other_parts = [m.get("content", "") for m in messages if m.get("role") != "system"]
+    system = "\n\n".join(p for p in sys_parts if p) or None
+    prompt = "\n\n".join(p for p in other_parts if p)
+    return system, prompt
+
+
 def _echoes_persona(text: str, identity) -> bool:
     """True if `text` shares a run of >= 6 consecutive words with the identity's
     self_narrative (i.e. it is reciting the persona)."""
@@ -243,50 +258,76 @@ class GlobalWorkspace:
         return steps
 
     # ---- integrate / respond ---------------------------------------------
+    def _chat(self, messages, stop=None, stream=False, max_tokens=200, temperature=0.7):
+        """Send chat-role messages to the model. Prefers real per-turn chat/chat_stream
+        (the actual bugfix — no more feeding a chat model one giant completion-style
+        blob); falls back to legacy ask/ask_stream, flattening messages into a system
+        string + a plain prompt, so pre-chat FakeLLMs in older tests keep working.
+        Real LocalLLM always exposes chat/chat_stream, so production never takes the
+        fallback path."""
+        on_token = (lambda t: self.narrate("reply_delta", t)) if stream else None
+        if stream and hasattr(self.llm, "chat_stream"):
+            return self.llm.chat_stream(messages, max_tokens=max_tokens,
+                                        temperature=temperature, stop=stop,
+                                        on_token=on_token)
+        if hasattr(self.llm, "chat"):
+            return self.llm.chat(messages, max_tokens=max_tokens,
+                                 temperature=temperature, stop=stop)
+        system, prompt = _flatten_messages(messages)
+        if stream and hasattr(self.llm, "ask_stream"):
+            return self.llm.ask_stream(prompt, system=system, on_token=on_token,
+                                       max_tokens=max_tokens, temperature=temperature)
+        return self.llm.ask(prompt, system=system, max_tokens=max_tokens,
+                            temperature=temperature)
+
     def _respond(self, user_text: str, recalled: list[str], confidence=None) -> str:
-        history = self.working.as_context()
-        parts: list[str] = []
-        if self.user_model is not None:
-            you = self.user_model.summary()
-            if you:
-                # summary() carries its own soft, don't-recite framing; passed through
-                # as-is so the model treats it as a loose impression, not a dossier.
-                parts.append(you)
-        if recalled:
-            parts.append("Things you recall (for context — don't quote or repeat them):\n"
-                         + "\n".join(f"- {r}" for r in recalled[:5]))
-        if history:
-            parts.append(history)
-        parts.append("The user's latest message - answer it directly and follow any "
-                     "instruction in it above all else:\n" + user_text)
-        parts.append("Alpha:")
-
-        do_reason, _bucket = self._should_reason(user_text)
-        self._reasoning_choice = (_bucket, "reason" if do_reason else "answer_directly")
-        if do_reason:
-            reasoning = self._reason(user_text, recalled, history)
-            for step in reasoning:
-                self._say_thought(step)          # visible in the thought-stream
-            if reasoning:
-                parts.insert(len(parts) - 1,      # before the trailing "Alpha:" line
-                    "Your reasoning so far (use it, don't repeat it):\n"
-                    + "\n".join(f"- {s}" for s in reasoning))
-
-        prompt = "\n\n".join(parts)
-
         system = self._persona()
         if confidence is not None and self.self_model is not None:
             hint = self.self_model.hedging_hint(confidence)
             if hint:
                 system = (system + "\n\n" + hint) if system else hint
+
+        context_bits = []
+        if self.user_model is not None:
+            you = self.user_model.summary()
+            if you:
+                # summary() carries its own soft, don't-recite framing; passed through
+                # as-is so the model treats it as a loose impression, not a dossier.
+                context_bits.append(you)
+        if recalled:
+            context_bits.append("Things you recall (context — don't quote them):\n"
+                                + "\n".join(f"- {r}" for r in recalled[:5]))
+
+        do_reason, _bucket = self._should_reason(user_text)
+        self._reasoning_choice = (_bucket, "reason" if do_reason else "answer_directly")
+        if do_reason:
+            reasoning = self._reason(user_text, recalled, self.working.as_context())
+            for step in reasoning:
+                self._say_thought(step)          # visible in the thought-stream
+            if reasoning:
+                context_bits.append("Your reasoning so far (use it, don't recite it):\n"
+                                    + "\n".join(f"- {s}" for s in reasoning))
+
+        # Real chat turns, not one completion-style blob: persona/rules as system,
+        # recalled/reasoning as a second system context note, working history as
+        # alternating user/assistant turns, and the current message as the final
+        # user turn — no "Alpha:" cue anywhere for the model to script off of.
+        messages = [{"role": "system", "content": system or "You are Alpha."}]
+        if context_bits:
+            messages.append({"role": "system", "content": "\n\n".join(context_bits)})
+        messages.extend(self.working.as_messages())
+        messages.append({"role": "user", "content": user_text})
+
+        name = getattr(self.identity, "name", "Alpha") if self.identity else "Alpha"
+        stop = ["\nUser:", "\nAlpha:", f"\n{name}:"]
         try:
-            if hasattr(self.llm, "ask_stream"):
-                reply = self.llm.ask_stream(
-                    prompt, system=system, max_tokens=200, temperature=0.7,
-                    on_token=lambda t: self.narrate("reply_delta", t),
-                )
-            else:
-                reply = self.llm.ask(prompt, system=system, max_tokens=200, temperature=0.7)
+            from LLMRunner.llm import budget_messages
+            messages = budget_messages(messages, max_tokens=1600)
+        except Exception:
+            pass
+
+        try:
+            reply = self._chat(messages, stop, stream=True)
             reply = (reply or "").strip()
         except Exception as e:
             log.error("LLM response failed: %s", e)
@@ -466,15 +507,21 @@ class GlobalWorkspace:
         """Compose a self-initiated line from an impulse seed, in persona and aware of
         recent dialogue, without treating the seed as a user utterance. Adds only
         Alpha's line to working memory. Fails soft to ''."""
-        parts = []
-        history = self.working.as_context()
-        if history:
-            parts.append(history)
-        parts.append(seed)
-        parts.append("Alpha:")
+        system = self._persona()
+        messages = [{"role": "system", "content": system or "You are Alpha."}]
+        messages.extend(self.working.as_messages())
+        messages.append({"role": "user", "content": seed})
+
+        name = getattr(self.identity, "name", "Alpha") if self.identity else "Alpha"
+        stop = ["\nUser:", "\nAlpha:", f"\n{name}:"]
         try:
-            line = self.llm.ask("\n\n".join(parts), system=self._persona(),
-                                 max_tokens=120, temperature=0.85)
+            from LLMRunner.llm import budget_messages
+            messages = budget_messages(messages, max_tokens=1600)
+        except Exception:
+            pass
+
+        try:
+            line = self._chat(messages, stop, stream=False, max_tokens=120, temperature=0.85)
             line = (line or "").strip()
         except Exception as e:
             log.error("self_initiate failed: %s", e)

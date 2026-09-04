@@ -7,8 +7,10 @@ from Cognition.episodic import EpisodicMemory
 class FakeLLM:
     def __init__(self):
         self.last_prompt = None
+        self.last_system = None
     def ask(self, prompt, system=None, max_tokens=200, temperature=0.7):
         self.last_prompt = prompt
+        self.last_system = system
         return "ok"
 
 
@@ -48,7 +50,8 @@ def test_process_uses_controller_when_present(tmp_path):
     ws = GlobalWorkspace(llm=llm, memory=mem, controller=ctrl)
     ws.process("hello there")
     assert ctrl.called_with == "hello there"
-    assert "MEM-FROM-CONTROLLER" in (llm.last_prompt or "")
+    # A1: recalled memory now rides in a system-side context note, not the user body.
+    assert "MEM-FROM-CONTROLLER" in (llm.last_system or "")
     mem.close()
 
 
@@ -58,8 +61,8 @@ def test_process_falls_back_to_old_path_when_controller_none(tmp_path):
     llm = FakeLLM()
     ws = GlobalWorkspace(llm=llm, memory=mem, controller=None)
     ws.process("tell me about the sky")
-    # old two-path recall surfaced the stored memory into the prompt
-    assert "sky is blue" in (llm.last_prompt or "")
+    # old two-path recall surfaced the stored memory into the prompt (now a system note)
+    assert "sky is blue" in (llm.last_system or "")
     mem.close()
 
 

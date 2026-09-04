@@ -1,7 +1,46 @@
+from GraphMemory import GraphMemory
+
 from Cognition.workspace import (
     GlobalWorkspace, _CONVERSATION_RULES, _too_similar, _echoes_persona,
 )
 from Cognition.self_model import SelfModel
+
+
+class RoleCapturingLLM:
+    """Captures the chat messages so we can assert role structure."""
+    def __init__(self, reply="ok"):
+        self.reply = reply; self.last_messages = None; self.last_stop = None
+    def chat(self, messages, stop=None, **kw):
+        self.last_messages = messages; self.last_stop = stop; return self.reply
+    def chat_stream(self, messages, stop=None, on_token=None, **kw):
+        self.last_messages = messages; self.last_stop = stop
+        if on_token: on_token(self.reply)
+        return self.reply
+
+
+def test_respond_uses_chat_roles_not_alpha_suffix(tmp_path):
+    llm = RoleCapturingLLM("A black hole is a region of spacetime.")
+    ws = GlobalWorkspace(llm=llm, memory=GraphMemory(str(tmp_path / "m.sqlite")))
+    ws._respond("what is a black hole", recalled=[], confidence=None)
+    msgs = llm.last_messages
+    assert msgs[0]["role"] == "system"                       # persona is system
+    assert msgs[-1]["role"] == "user"                        # last turn is the user
+    # No completion-style scaffolding anywhere in the content:
+    blob = "\n".join(m["content"] for m in msgs)
+    assert "Alpha:" not in blob and "\nUser:" not in blob
+    # A stop guard is set so the model can't script extra turns:
+    assert llm.last_stop and any("Alpha" in s or "User" in s for s in llm.last_stop)
+
+
+def test_budget_trims_oldest_history_under_cap():
+    from LLMRunner.llm import budget_messages
+    big = [{"role": "system", "content": "S"}]
+    big += [{"role": "user", "content": "x" * 4000} for _ in range(20)]
+    big += [{"role": "user", "content": "final question"}]
+    out = budget_messages(big, max_tokens=1000)
+    assert out[0]["role"] == "system"                        # system kept
+    assert out[-1]["content"] == "final question"            # latest kept
+    assert len(out) < len(big)                               # middle trimmed
 
 
 class FakeLLM:
@@ -55,28 +94,33 @@ class FakeDrives:
 
 
 def test_respond_elevates_current_turn_and_drops_self_talk():
+    # A1: with a chat-role rewrite, recalled/user-context lives in a system note and
+    # the final user turn carries no completion-style framing or "Alpha:" cue — this
+    # test was written for the old single-user-blob prompt and is updated accordingly
+    # (see task-2-brief.md Step 5: update assertions that looked for the old blob shape).
     llm = FakeLLM()
     ws = _ws(llm, user_model=FakeUserModel(), self_model=SelfModel(),
              affect=FakeAffect(), drives=FakeDrives())
     ws.working.add("user", "do you believe in God?")
     ws._respond("do you believe in God?", recalled=["a past memory"])
     body, system = llm.last_prompt, llm.last_system
-    # current turn elevated near the end with the follow-the-instruction frame
-    assert "follow any instruction in it above all else" in body
-    assert body.rstrip().endswith("Alpha:")
+    # no completion-style scaffolding anywhere
+    assert "Alpha:" not in body and "\nUser:" not in body
     assert "do you believe in God?" in body
-    # self-talk removed from the body (self_model/affect/drives are wired up and
-    # WOULD have produced this text if the old introspect/wants calls remained)
-    assert "You currently feel" not in body           # introspect gone from body
-    assert "You feel restless" not in body            # wants gone from body
-    # the self_narrative appears at most once across system+body (in the system only)
+    # self-talk removed (self_model/affect/drives are wired up and WOULD have produced
+    # this text if the old introspect/wants calls remained)
+    assert "You currently feel" not in body           # introspect gone
+    assert "You feel restless" not in body            # wants gone
+    assert "You currently feel" not in system
+    assert "You feel restless" not in system
+    # the self_narrative appears exactly once, in the system persona (never in the body)
     nar = FakeIdentity.self_narrative
     assert body.count(nar) == 0
     assert system.count(nar) == 1
     # rules present in system
     assert _CONVERSATION_RULES in system
-    # useful context kept
-    assert "Samuel" in body and "a past memory" in body
+    # useful context kept — now carried as system-side context, not stuffed into the body
+    assert "Samuel" in system and "a past memory" in system
 
 
 def test_too_similar_and_echoes_persona_helpers():

@@ -86,7 +86,8 @@ def test_confirmed_name_from_disk_is_read_back_softly(tmp_path):
 
     ws._respond("what's my name?", recalled=[])
 
-    prompt = next((c[0] for c in llm.calls if "Nate" in c[0]), None)
-    assert prompt is not None, "confirmed name never reached the prompt"
-    assert "their name is Nate" in prompt
-    assert "never recite" in prompt
+    # A1: the user-model summary now rides in a system-side context note, not the body.
+    call = next((c for c in llm.calls if "Nate" in (c[1] or "")), None)
+    assert call is not None, "confirmed name never reached the prompt"
+    assert "their name is Nate" in call[1]
+    assert "never recite" in call[1]

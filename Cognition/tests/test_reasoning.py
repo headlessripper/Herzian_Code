@@ -10,12 +10,13 @@ def _mem(tmp_path):
 class ReasonLLM:
     def __init__(self, steps="1. Light hits the air.\n2. Blue scatters most.", answer="ok"):
         self.steps, self.answer = steps, answer
-        self.ask_prompts, self.stream_prompts = [], []
+        self.ask_prompts, self.stream_prompts, self.stream_systems = [], [], []
     def ask(self, prompt, system=None, **kw):
         self.ask_prompts.append(prompt)
         return self.steps
     def ask_stream(self, prompt, system=None, on_token=None, **kw):
         self.stream_prompts.append(prompt)
+        self.stream_systems.append(system)
         if on_token:
             on_token(self.answer)
         return self.answer
@@ -60,8 +61,9 @@ def test_respond_reasons_then_answers_on_a_gated_turn(tmp_path):
     assert ("thought", "Light hits the air.") in thoughts
     assert ("thought", "Blue scatters most.") in thoughts
     assert reply == "Because blue scatters."
-    # the answer prompt was conditioned on the reasoning, but the reply isn't required to quote it
-    assert "reasoning so far" in llm.stream_prompts[-1].lower()
+    # A1: reasoning now travels as a system-side context note, not stuffed into the
+    # user body — so it shows up in the system string passed alongside the answer call.
+    assert "reasoning so far" in (llm.stream_systems[-1] or "").lower()
     assert len(llm.ask_prompts) == 1          # exactly one reasoning pass
 
 

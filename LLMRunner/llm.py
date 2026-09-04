@@ -43,15 +43,22 @@ class LocalLLM:
         max_tokens: int = 256,
         temperature: float = 0.2,
         stop: list[str] | None = None,
+        repeat_penalty: float = 1.15,
+        top_p: float = 0.9,
+        top_k: int = 40,
     ) -> str:
         """Chat completion. `messages` is [{'role','content'}, ...].
         Returns the assistant text (the same field Alpha read from OpenRouter:
-        choices[0].message.content)."""
+        choices[0].message.content). The sampling defaults (repeat_penalty/top_p/top_k)
+        curb the verbatim repetition observed from the small local chat model."""
         out = self._llm.create_chat_completion(
             messages=messages,
             max_tokens=max_tokens,
             temperature=temperature,
             stop=stop or [],
+            repeat_penalty=repeat_penalty,
+            top_p=top_p,
+            top_k=top_k,
         )
         return out["choices"][0]["message"]["content"].strip()
 
@@ -61,6 +68,9 @@ class LocalLLM:
         max_tokens: int = 256,
         temperature: float = 0.2,
         stop: list[str] | None = None,
+        repeat_penalty: float = 1.15,
+        top_p: float = 0.9,
+        top_k: int = 40,
         on_token: Callable[[str], None] | None = None,
     ) -> str:
         """Streaming chat completion. Calls on_token(delta) for each content chunk
@@ -72,6 +82,9 @@ class LocalLLM:
             max_tokens=max_tokens,
             temperature=temperature,
             stop=stop or [],
+            repeat_penalty=repeat_penalty,
+            top_p=top_p,
+            top_k=top_k,
             stream=True,
         ):
             delta = (chunk.get("choices") or [{}])[0].get("delta", {}).get("content")
@@ -112,6 +125,34 @@ class LocalLLM:
         kw.setdefault("temperature", 0.0)
         text = self.ask(prompt, system=sys.strip(), **kw)
         return _extract_json(text)
+
+
+def budget_messages(messages, max_tokens, chars_per_token=4):
+    """Trim a chat-role message list to roughly fit a token budget (approx.
+    chars_per_token chars/token). Keeps the (single) system message and the newest
+    turns, dropping oldest middle history first; a single oversized message is
+    hard-clipped rather than dropped outright, so one long paste can't blow the
+    context window and trigger a decode failure (D11: llama_decode returned -1).
+    Pure function — importable without loading llama-cpp."""
+    if not messages:
+        return messages
+    budget = max_tokens * chars_per_token
+    # Keep every system message (a workspace may build persona + a separate
+    # recalled/reasoning context note as two system turns) — only history/user/
+    # assistant turns are ever trimmed.
+    system = [m for m in messages if m.get("role") == "system"]
+    rest = [m for m in messages if m.get("role") != "system"]
+    kept, used = [], sum(len(m["content"]) for m in system)
+    for m in reversed(rest):                       # keep newest first
+        c = len(m["content"])
+        if used + c > budget and kept:
+            break
+        # hard-clip a single oversized message so one paste can't blow the cap
+        if c > budget:
+            m = {**m, "content": m["content"][: budget - used]}
+            c = len(m["content"])
+        kept.append(m); used += c
+    return system + list(reversed(kept))
 
 
 def _extract_json(text: str) -> Any:

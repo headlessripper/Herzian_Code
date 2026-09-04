@@ -42,5 +42,13 @@ class WorkingMemory:
         label = {"user": "User", "alpha": "Alpha"}
         return "\n".join(f"{label.get(t.role, t.role)}: {t.text}" for t in self._turns)
 
+    def as_messages(self) -> list[dict[str, str]]:
+        """Recent dialogue as real chat-role turns: [{'role': 'user'|'assistant', ...}].
+        Unlike as_context() (a flattened block for legacy completion-style prompts),
+        this keeps each turn separate so a chat model sees genuine conversational
+        structure instead of a transcript it might start scripting extra lines onto."""
+        role = {"user": "user", "alpha": "assistant"}
+        return [{"role": role.get(t.role, t.role), "content": t.text} for t in self._turns]
+
     def clear(self) -> None:
         self._turns.clear()
