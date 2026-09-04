@@ -1,0 +1,124 @@
+"""Appraisal — Alpha's one comprehension per turn.
+
+A single model-driven read of the moment that every judgment gate consumes,
+replacing the scattered word-lists and frozen thresholds. Hybrid engine: one
+bounded LLM json call for the language fields, the embedder for relevance, the
+PC-net surprise for novelty. Fail-soft: any error yields a degraded appraisal
+from the cheap signals so a turn never breaks."""
+
+from __future__ import annotations
+
+import logging
+from dataclasses import dataclass, field
+
+log = logging.getLogger("alpha.appraisal")
+
+_MAX_CONCEPTS = 8
+_VALID_INTENTS = {"chat", "question", "problem", "request", "self_disclosure"}
+
+_SYS = (
+    "You read one turn of a conversation and report a compact JSON judgment of it. "
+    "Fields: intent (one of chat/question/problem/request/self_disclosure), "
+    "task_type (short label like math/definition/planning, or null), "
+    "concepts (2-8 short noun phrases naming the ideas in the turn), "
+    "sentiment (number -1..1, the speaker's tone), "
+    "emotion (one word for the felt tone, or null), "
+    "salient_facts (list of durable facts the speaker disclosed about themselves, "
+    "phrased plainly, e.g. 'surname is Great'; [] if none), "
+    "needs_reasoning (true if answering well requires step-by-step thought)."
+)
+
+
+def _clamp(x, lo, hi):
+    try:
+        return max(lo, min(hi, float(x)))
+    except (TypeError, ValueError):
+        return lo
+
+
+def _str_list(v, cap):
+    if not isinstance(v, list):
+        return []
+    out = [s.strip() for s in v if isinstance(s, str) and s.strip()]
+    return out[:cap]
+
+
+@dataclass
+class Appraisal:
+    intent: str = "chat"
+    task_type: str | None = None
+    concepts: list[str] = field(default_factory=list)
+    sentiment: float = 0.0
+    emotion: str | None = None
+    salient_facts: list[str] = field(default_factory=list)
+    worth_remembering: float = 0.0
+    novelty: float = 0.0
+    needs_reasoning: bool = False
+    relevance: float = 0.0
+    degraded: bool = False
+
+
+class Appraiser:
+    def __init__(self, llm, embedder, *, max_tokens: int = 200):
+        self.llm = llm
+        self.embedder = embedder
+        self.max_tokens = max_tokens
+
+    def appraise(self, user_text, recalled, history, surprise=None) -> Appraisal:
+        novelty = _clamp(surprise, 0.0, 1.0) if surprise is not None else 0.0
+        relevance = self._relevance(user_text, recalled)
+        try:
+            data = self.llm.json(
+                f"Turn: {user_text}", system=_SYS,
+                max_tokens=self.max_tokens, temperature=0.0,
+            )
+            if not isinstance(data, dict):
+                raise ValueError("appraisal not a dict")
+        except Exception as e:
+            log.error("appraisal failed, degrading: %s", e)
+            return Appraisal(novelty=novelty, relevance=relevance,
+                             worth_remembering=novelty, degraded=True)
+
+        intent = data.get("intent")
+        intent = intent if intent in _VALID_INTENTS else "chat"
+        task_type = data.get("task_type")
+        task_type = task_type if isinstance(task_type, str) and task_type else None
+        emotion = data.get("emotion")
+        emotion = emotion if isinstance(emotion, str) and emotion else None
+        concepts = _str_list(data.get("concepts"), _MAX_CONCEPTS)
+        sentiment = _clamp(data.get("sentiment", 0.0), -1.0, 1.0)
+        salient = _str_list(data.get("salient_facts"), 6)
+        needs_reasoning = bool(data.get("needs_reasoning", False))
+
+        # Encode pressure fuses the model's judgment with novelty and relevance.
+        base = 0.6 if intent in {"problem", "self_disclosure", "request"} else 0.3
+        worth = _clamp(max(base, novelty, abs(sentiment)), 0.0, 1.0)
+
+        return Appraisal(
+            intent=intent, task_type=task_type, concepts=concepts,
+            sentiment=sentiment, emotion=emotion, salient_facts=salient,
+            worth_remembering=worth, novelty=novelty,
+            needs_reasoning=needs_reasoning, relevance=relevance, degraded=False,
+        )
+
+    def concepts_of(self, text) -> list[str]:
+        return self.appraise(text, [], "").concepts
+
+    def _relevance(self, user_text, recalled) -> float:
+        if not recalled:
+            return 0.0
+        try:
+            import numpy as np
+            q = self.embedder.embed(user_text)
+            qn = np.linalg.norm(q)
+            if qn == 0:
+                return 0.0
+            best = 0.0
+            for r in recalled[:5]:
+                v = self.embedder.embed(r)
+                vn = np.linalg.norm(v)
+                if vn:
+                    best = max(best, float(np.dot(q, v) / (qn * vn)))
+            return max(0.0, min(1.0, best))
+        except Exception:
+            return 0.0
