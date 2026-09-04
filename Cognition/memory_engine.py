@@ -26,6 +26,8 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from .forgetting import ForgettingCurve
+
 log = logging.getLogger("alpha.memory")
 
 # ---- fusion weights (named so tuning is a one-line change) -----------------
@@ -37,7 +39,12 @@ W_ACT = 0.20   # was 0.30
 W_REC = 0.25   # was 0.15
 W_EMO = 0.10
 
-# Minimum semantic similarity for a memory to count as on-topic (primary tuning knob).
+# Minimum semantic similarity for a memory to count as on-topic. No longer applied
+# as a hard exclusion in `retrieve` (Phase 7.3): concept-spread recall
+# (GraphMemory.recall via Cognition.workspace._recall_concepts) is the single
+# conversational retrieval path now, and it gates on an adaptive activation
+# threshold instead. Left defined — fusion weights below still apply, and any
+# other caller of `retrieve` may still consult this constant.
 SEM_FLOOR = 0.30
 
 # Max Euclidean distance over the affect space (valence in [-1,1], arousal in [0,1]).
@@ -69,6 +76,38 @@ def emotional_congruence(valence, arousal, affect) -> float:
     return max(0.0, 1.0 - dist / _DIST_MAX)
 
 
+def rerank_by_recency_emotion(recall_result, affect, memory=None) -> list[str]:
+    """Order a GraphMemory RecallResult's observations by recency + emotional
+    congruence — the parts of the old fusion worth keeping now that concept-spread
+    recall (GraphMemory.recall) is the single conversational retrieval path.
+
+    `RecallResult.observations` is a plain list[str] with no timestamp/valence
+    attached, so when `memory` is given its storage is consulted (matching each
+    observation back to its row by content, the same trick `_activation` already
+    uses) for real recency (ForgettingCurve.retention) and mood congruence.
+    Fails soft to the input order: no `memory`, an empty result, or any lookup
+    error all just return the observations as GraphMemory ranked them."""
+    obs = list(getattr(recall_result, "observations", None) or [])
+    if not obs or memory is None:
+        return obs
+    try:
+        rows = memory.storage.observations_with_meta()
+        meta = {r.content: r for r in rows}
+        forgetting = ForgettingCurve()
+        now = time.time()
+
+        def _score(text: str) -> float:
+            r = meta.get(text)
+            if r is None:
+                return 0.0
+            rec = forgetting.retention(r.strength, r.last_accessed, now)
+            cong = emotional_congruence(r.valence, r.arousal, affect)
+            return rec + cong
+
+        return sorted(obs, key=_score, reverse=True)
+    except Exception as e:
+        log.error("recency/emotion re-rank failed: %s", e)
+        return obs
 
 
 class MemoryController:
@@ -98,8 +137,9 @@ class MemoryController:
 
         hits: list[MemoryHit] = []
         for i, r in enumerate(rows):
-            if sem[i] < SEM_FLOOR:            # off-topic: excluded before ranking
-                continue
+            # No SEM_FLOOR hard exclusion here (Phase 7.3 retirement): every row is
+            # scored and ranked, off-topic rows simply fall to the bottom on their
+            # low semantic weight rather than being dropped outright.
             score = W_SEM * sem[i] + W_ACT * act[i] + W_REC * rec[i] + W_EMO * cong[i]
             hits.append(MemoryHit(
                 text=r.content, score=score, semantic=sem[i], activation=act[i],

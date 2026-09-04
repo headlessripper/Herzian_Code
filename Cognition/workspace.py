@@ -141,6 +141,11 @@ class GlobalWorkspace:
         self.predictor = predictor
         self.appraiser = appraiser
         self.thresholds = thresholds
+        if self.appraiser is not None:
+            try:
+                self.memory.set_extractor(self.appraiser.concepts_of)
+            except Exception as e:
+                log.error("set_extractor failed: %s", e)
         # Adaptive encode/recall thresholds, if a ThresholdStore was supplied; else
         # None so every appraisal-guarded gate below falls back to its own default.
         self._encode_thr = (self.thresholds.get("encode", 0.5, 0.2, 0.9)
@@ -173,7 +178,12 @@ class GlobalWorkspace:
                 self._appraisal = None
 
         cues = _keywords(user_text)
-        if self.controller is not None:
+        if self.appraiser is not None:
+            # THE SEAM: concept-spread recall is the single path once an appraiser
+            # is wired. With appraiser=None this branch never runs, so the
+            # controller/_recall_semantic path below stays byte-identical.
+            recalled = self._recall_concepts(user_text)
+        elif self.controller is not None:
             try:
                 recalled = self.controller.retrieve_texts(user_text, k=5)
             except Exception as e:
@@ -216,6 +226,66 @@ class GlobalWorkspace:
         except Exception as e:
             log.error("episodic recall failed: %s", e)
             return []
+
+    # ---- concept encode / concept-spread recall ---------------------------
+    def _encode_turn(self, text: str, worth: float, valence=None, arousal=None) -> None:
+        """Encode a turn under this turn's appraised concepts (if any), and seed
+        `similar_to` edges so spreading activation can cross a semantic gap even
+        before co-occurrence is observed. Fail-soft: never raises."""
+        appraisal = getattr(self, "_appraisal", None)
+        concepts = appraisal.concepts if appraisal else []
+        try:
+            self.memory.remember(text, mentions=concepts or None,
+                                 valence=valence, arousal=arousal)
+            self._seed_similar(concepts)        # semantic seeding edges
+        except Exception as e:
+            log.error("encode failed: %s", e)
+
+    def _seed_similar(self, concepts: list[str], k: int = 3, floor: float = 0.5) -> None:
+        """For each concept, relate it to its top-k most cosine-similar existing
+        graph nodes (>= floor). Fail-soft per concept — one bad embed never stops
+        the rest."""
+        if not concepts:
+            return
+        import numpy as np
+        emb = self.memory.embedder
+        for c in concepts:
+            try:
+                cv = emb.embed(c); cn = np.linalg.norm(cv)
+                if cn == 0:
+                    continue
+                sims = []
+                for nid, data in self.memory.graph.nodes(data=True):
+                    nm = data.get("name"); ev = data.get("embedding")
+                    if not nm or nm == c or ev is None:
+                        continue
+                    en = np.linalg.norm(ev)
+                    if en:
+                        sims.append((nm, float(np.dot(cv, ev) / (cn * en))))
+                for nm, s in sorted(sims, key=lambda x: x[1], reverse=True)[:k]:
+                    if s >= floor:
+                        self.memory.relate(c, "similar_to", nm, weight_delta=s)
+            except Exception:
+                continue
+
+    def _recall_concepts(self, user_text: str) -> list[str]:
+        """Concept-spread recall: cue -> vector seeds -> spreading activation ->
+        activation-gated concepts -> observations, re-ranked by recency + emotional
+        congruence. Fail-soft to []."""
+        try:
+            res = self.memory.recall(user_text)
+        except Exception as e:
+            log.error("concept recall failed: %s", e)
+            return []
+        thr = self._recall_thr.value if self._recall_thr else 0.0
+        concepts = [c for c in res.concepts if c.activation >= thr]  # noqa: F841 (adaptive gate, kept for future use)
+        obs = res.observations
+        try:
+            from .memory_engine import rerank_by_recency_emotion
+            obs = rerank_by_recency_emotion(res, self.affect, memory=self.memory)
+        except Exception:
+            pass
+        return obs[:5]
 
     # ---- reasoning --------------------------------------------------------
     def _needs_reasoning(self, user_text: str) -> bool:

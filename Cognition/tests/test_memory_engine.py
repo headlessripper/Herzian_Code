@@ -123,10 +123,14 @@ def test_raising_embedder_is_failsoft():
     rows = [_row(1, "a", [1.0, 0.0]), _row(2, "b", [1.0, 0.0])]
     mem = FakeMemory(rows, cue, recall_obs=["b"])
     def boom(text): raise RuntimeError("embed failed")
-    mem.embedder.embed = boom  # semantic collapses to 0 for every row -> all below the floor
+    mem.embedder.embed = boom  # semantic collapses to 0 for every row (did not raise)
     mc = MemoryController(memory=mem, forgetting=FakeForget(), affect=None)
     hits = mc.retrieve("q", k=2)
-    assert hits == []  # fail-soft: no semantic signal means nothing clears the gate (did not raise)
+    # No SEM_FLOOR hard gate (Phase 7.3): a dead semantic signal no longer drops
+    # every row — the other signals (here, activation from recall) still rank them.
+    assert [h.obs_id for h in hits] == [2, 1]
+    assert hits[0].semantic == 0.0 and hits[1].semantic == 0.0
+    assert hits[0].activation > hits[1].activation
 
 
 def test_congruence_helper_bounds_and_nulls():
@@ -157,31 +161,73 @@ def test_mixed_dimension_embeddings_is_failsoft():
         _row(1, "twodim", [1.0, 0.0]),
         _row(2, "threedim", [1.0, 0.0, 0.0]),  # ragged -> vstack raises -> semantic falls back to 0
     ]
-    # recall-activation edge is irrelevant now: semantic collapse gates both rows out
+    # No SEM_FLOOR hard gate (Phase 7.3): semantic collapse no longer drops both
+    # rows outright — the recall-activation signal still ranks "threedim" first.
     mc = MemoryController(memory=FakeMemory(rows, cue, recall_obs=["threedim"]),
                           forgetting=FakeForget(), affect=None)
     hits = mc.retrieve("q", k=2)
-    assert hits == []  # fail-soft: semantic collapsed to 0 for every row -> all below the floor (did not raise)
+    assert [h.obs_id for h in hits] == [2, 1]
+    assert hits[0].semantic == 0.0 and hits[1].semantic == 0.0
 
 
-def test_gate_drops_offtopic_below_floor():
+def test_offtopic_ranks_below_ontopic_without_hard_gate():
     cue = [1.0, 0.0]
-    rows = [_row(1, "on-topic", [1.0, 0.0]),      # cosine 1.0 — passes
-            _row(2, "off-topic", [0.0, 1.0])]     # cosine 0.0 — gated
+    rows = [_row(1, "on-topic", [1.0, 0.0]),      # cosine 1.0
+            _row(2, "off-topic", [0.0, 1.0])]     # cosine 0.0 — no longer excluded
     mc = MemoryController(memory=FakeMemory(rows, cue, recall_obs=[]),
                           forgetting=FakeForget(), affect=None)
     hits = mc.retrieve("q", k=5)
-    assert [h.obs_id for h in hits] == [1]        # only the on-topic memory survives
+    # Phase 7.3: SEM_FLOOR is retired as a hard exclusion — both rows survive,
+    # ordering (not exclusion) is what carries the "off-topic" signal now.
+    assert [h.obs_id for h in hits] == [1, 2]
+    assert hits[0].semantic > hits[1].semantic
 
 
-def test_gate_returns_empty_when_nothing_ontopic():
+def test_all_offtopic_still_ranks_by_other_signals():
     cue = [1.0, 0.0]
     rows = [_row(1, "a", [0.0, 1.0]), _row(2, "b", [0.0, 1.0])]   # all orthogonal
     mc = MemoryController(memory=FakeMemory(rows, cue, recall_obs=[]),
                           forgetting=FakeForget(), affect=None)
-    assert mc.retrieve("q", k=5) == []            # nothing relevant -> recall nothing
+    hits = mc.retrieve("q", k=5)
+    # No hard gate left to return [] here: equal (zero) semantic on both rows
+    # still ranks via recency/activation instead of being dropped.
+    assert {h.obs_id for h in hits} == {1, 2}
+    assert all(h.semantic == 0.0 for h in hits)
 
 
 def test_fusion_weights_are_tuned():
     from Cognition.memory_engine import W_ACT, W_REC
     assert W_ACT == 0.20 and W_REC == 0.25
+
+
+# ---- rerank_by_recency_emotion ---------------------------------------------
+
+class _FakeRecallResult:
+    def __init__(self, observations):
+        self.observations = observations
+
+
+def test_rerank_orders_by_recency_and_congruence():
+    from Cognition.memory_engine import rerank_by_recency_emotion
+    import time
+    now = time.time()
+    rows = [
+        _row(1, "stale", [1.0, 0.0], strength=1.0, last_accessed=now - 30 * 24 * 3600),
+        _row(2, "fresh", [1.0, 0.0], strength=1.0, last_accessed=now),
+    ]
+    mem = FakeMemory(rows, [1.0, 0.0], recall_obs=[])
+    res = _FakeRecallResult(["stale", "fresh"])
+    ordered = rerank_by_recency_emotion(res, affect=None, memory=mem)
+    assert ordered == ["fresh", "stale"]
+
+
+def test_rerank_fails_soft_without_memory():
+    from Cognition.memory_engine import rerank_by_recency_emotion
+    res = _FakeRecallResult(["a", "b"])
+    assert rerank_by_recency_emotion(res, affect=None) == ["a", "b"]
+
+
+def test_rerank_fails_soft_on_empty_observations():
+    from Cognition.memory_engine import rerank_by_recency_emotion
+    res = _FakeRecallResult([])
+    assert rerank_by_recency_emotion(res, affect=None, memory=object()) == []
