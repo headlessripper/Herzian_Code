@@ -129,20 +129,49 @@ class LocalLLM:
 
 def budget_messages(messages, max_tokens, chars_per_token=4):
     """Trim a chat-role message list to roughly fit a token budget (approx.
-    chars_per_token chars/token). Keeps the (single) system message and the newest
-    turns, dropping oldest middle history first; a single oversized message is
-    hard-clipped rather than dropped outright, so one long paste can't blow the
-    context window and trigger a decode failure (D11: llama_decode returned -1).
-    Pure function — importable without loading llama-cpp."""
+    chars_per_token chars/token). Keeps all system messages and the newest
+    history turns, dropping oldest middle history first; a single oversized
+    non-system message is hard-clipped rather than dropped outright. System
+    content is hard-capped too — if the summed system length alone exceeds the
+    budget, the LAST system message (the growable recalled/reasoning context
+    note) is clipped so total system length can never exceed the budget on its
+    own, preserving the first (persona) system message whole wherever there's
+    room for it. Without this, an oversized system prompt sails through
+    unclipped — the exact unguarded path that triggers a decode failure
+    (D11: llama_decode returned -1). Pure function — importable without
+    loading llama-cpp."""
     if not messages:
         return messages
     budget = max_tokens * chars_per_token
     # Keep every system message (a workspace may build persona + a separate
     # recalled/reasoning context note as two system turns) — only history/user/
-    # assistant turns are ever trimmed.
+    # assistant turns are ever trimmed below. But the system portion itself
+    # must never be allowed to exceed the budget unclipped.
     system = [m for m in messages if m.get("role") == "system"]
     rest = [m for m in messages if m.get("role") != "system"]
-    kept, used = [], sum(len(m["content"]) for m in system)
+
+    total_system = sum(len(m.get("content", "")) for m in system)
+    if system and total_system > budget:
+        *head, last = system
+        head_len = sum(len(m.get("content", "")) for m in head)
+        if head_len < budget:
+            room = budget - head_len
+            system = head + [{**last, "content": last.get("content", "")[:room]}]
+        else:
+            # Even the earlier system messages alone meet/exceed the budget:
+            # clip them in order, keeping the first (persona) message as
+            # intact as possible, and drop the last entirely (no room left).
+            clipped, used_head = [], 0
+            for m in head:
+                room = budget - used_head
+                if room <= 0:
+                    break
+                c = m.get("content", "")
+                clipped.append({**m, "content": c[:room]} if len(c) > room else m)
+                used_head += min(len(c), room)
+            system = clipped
+
+    kept, used = [], sum(len(m.get("content", "")) for m in system)
     for m in reversed(rest):                       # keep newest first
         c = len(m["content"])
         if used + c > budget and kept:

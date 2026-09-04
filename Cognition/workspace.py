@@ -316,7 +316,14 @@ class GlobalWorkspace:
         if context_bits:
             messages.append({"role": "system", "content": "\n\n".join(context_bits)})
         messages.extend(self.working.as_messages())
-        messages.append({"role": "user", "content": user_text})
+        # process() already adds this turn to working memory before calling
+        # _respond, so as_messages() above may already end with this exact
+        # user turn — only append it if it isn't already the trailing message,
+        # otherwise the model sees the same turn twice, back to back, on every
+        # real production turn (task 2 review, Finding 2).
+        if not (messages and messages[-1]["role"] == "user"
+                and messages[-1]["content"] == user_text):
+            messages.append({"role": "user", "content": user_text})
 
         name = getattr(self.identity, "name", "Alpha") if self.identity else "Alpha"
         stop = ["\nUser:", "\nAlpha:", f"\n{name}:"]
