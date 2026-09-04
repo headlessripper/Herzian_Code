@@ -124,3 +124,12 @@ def test_fail_soft_on_corrupt_record():
     um.note("my name is Nate")
     um.note("my name is Nate")          # confirm so it surfaces past the name gate
     assert "Nate" in um.summary()
+
+
+# ---- appraisal path (Task 4) -------------------------------------------------
+
+def test_user_model_notes_appraised_facts():
+    um = UserModel()
+    um.note("whatever phrasing", facts=["surname is Great", "lives in Lagos"])
+    blob = um.summary().lower()
+    assert "great" in blob and "lagos" in blob

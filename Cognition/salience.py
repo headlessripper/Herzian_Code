@@ -35,10 +35,18 @@ class SalienceGate:
         self.min_words = min_words
 
     def assess(self, user_text: str, recalled, feeling: str | None = None,
-               surprise: float | None = None) -> Salience:
+               surprise: float | None = None, worth_remembering: float | None = None,
+               encode_threshold: float | None = None) -> Salience:
         text = (user_text or "").strip().lower()
         if len(text.split()) < self.min_words:
             return Salience(False, "too short", 0.0)
+
+        if worth_remembering is not None:                     # appraisal path
+            thr = encode_threshold if encode_threshold is not None else _SURPRISE_ENCODE
+            if worth_remembering >= thr:
+                return Salience(True, f"worth remembering ({worth_remembering:.2f})",
+                                min(max(worth_remembering, 0.0), 1.0))
+            return Salience(False, f"not worth remembering ({worth_remembering:.2f})", 0.1)
 
         for cue in _MEMORY_CUES:
             if cue in text:

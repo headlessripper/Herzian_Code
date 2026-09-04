@@ -114,14 +114,11 @@ class UserModel:
         text = UserModel._rec_text(rec).lower()
         return "name" if any(c in text for c in _NAME_CUES) else "fact"
 
-    def note(self, user_text: str, now: float | None = None) -> None:
-        text = (user_text or "").strip()
-        if not text:
+    def _add(self, kind: str, value: str, now: float | None = None) -> None:
+        """Insert-or-reinforce one record (the shared core of both note() paths)."""
+        value = (value or "").strip()
+        if not value:
             return
-        parsed = _extract(text)
-        if parsed is None:
-            return
-        kind, value = parsed
         ts = time.time() if now is None else now
 
         if kind == "name":
@@ -148,6 +145,25 @@ class UserModel:
 
         if len(self._facts) > self.max_facts:
             self._facts = self._facts[-self.max_facts:]
+
+    def note(self, user_text: str, now: float | None = None, facts: list | None = None) -> None:
+        if facts is not None:
+            # Appraisal path: facts already judged salient by the appraiser — store
+            # each directly, bypassing the cue-based _extract() heuristic entirely.
+            for f in facts:
+                if isinstance(f, str) and f.strip():
+                    self._add("fact", f.strip(), now)
+            self.save()
+            return
+
+        text = (user_text or "").strip()
+        if not text:
+            return
+        parsed = _extract(text)
+        if parsed is None:
+            return
+        kind, value = parsed
+        self._add(kind, value, now)
         self.save()
 
     def _live_facts(self, now: float) -> list[dict]:

@@ -85,3 +85,18 @@ def test_save_and_load_round_trip(tmp_path):
 def test_load_missing_file_neutral(tmp_path):
     d = DriveSystem.load(str(tmp_path / "nope.json"))
     assert set(d._levels) == {"curiosity", "boredom", "social"}
+
+
+# ---- appraisal path (Task 4) -------------------------------------------------
+
+def test_drives_decay_toward_baseline():
+    d = DriveSystem()
+    for k in d._levels: d._levels[k] = 1.0
+    d.decay_step()                            # new: pull toward baseline
+    assert all(v < 1.0 for v in d._levels.values())
+
+
+def test_observe_prefers_appraised_concept_over_subject():
+    d = DriveSystem()
+    d.observe(novelty=1.0, interacted=True, subject="weather", concept="combustion")
+    assert d._spark_subject == "combustion"

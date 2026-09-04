@@ -21,6 +21,10 @@ log = logging.getLogger("alpha.cognition")
 # time-driven: it is a reflex, sparked by content (a novel thing Alpha can't recall).
 _RISE = {"boredom": 1.0 / 1800.0, "social": 1.0 / 900.0}
 _THRESHOLD = 0.85
+# Homeostatic pull toward baseline (0) per idle step, once an appraiser-driven
+# workspace calls decay_step() explicitly (e.g. between turns). Independent of
+# the time-based _RISE above; existing tick()/observe() callers are unaffected.
+_DECAY = {"boredom": 0.1, "social": 0.1, "curiosity": 0.2}
 _SPARK_NOVELTY = 0.7   # novelty at/above this (an information gap) sparks curiosity
 # The cooldown after any self-initiation is RANDOMIZED in this range (seconds), never
 # fixed — so Alpha's spontaneity has a human, unpredictable rhythm, not a metronome.
@@ -73,13 +77,22 @@ class DriveSystem:
         for name, rate in _RISE.items():
             self._levels[name] = self._clamp(self._levels[name] + rate * max(0.0, dt))
 
-    def observe(self, novelty: float, interacted: bool, subject: str = "") -> None:
+    def decay_step(self) -> None:
+        """Pull every drive toward its 0 baseline by a fixed step. An explicit
+        homeostasis call (distinct from tick()'s time-based rise) for callers that
+        want saturated levels to relax, e.g. an appraisal-aware workspace."""
+        for name, rate in _DECAY.items():
+            self._levels[name] = self._clamp(self._levels[name] - rate)
+
+    def observe(self, novelty: float, interacted: bool, subject: str = "",
+                concept: str | None = None) -> None:
         novelty = max(0.0, min(1.0, novelty))
+        subj = concept or subject          # prefer an appraised concept over a raw token
         # Curiosity is a REFLEX to content: a novel thing Alpha has no memory of,
         # about a SUBSTANTIVE subject. A trivial/greeting subject never sparks it
         # (that is what made Alpha invent an off-topic question).
-        if novelty >= _SPARK_NOVELTY and _is_substantive(subject):
-            self._spark_subject = subject.strip()
+        if novelty >= _SPARK_NOVELTY and _is_substantive(subj):
+            self._spark_subject = subj.strip()
             self._levels["curiosity"] = 1.0
         else:
             # No spark: the wonder fades over a few dull turns.

@@ -79,3 +79,13 @@ def test_high_arousal_wins_over_low_surprise():
     s = g.assess("the launch window slipped once more", recalled=["launch"],
                  feeling="distressed", surprise=0.05)
     assert s.worth_encoding and s.reason.startswith("high arousal")
+
+
+# ---- appraisal path (Task 4) -------------------------------------------------
+
+def test_salience_reads_worth_remembering_over_cues():
+    g = SalienceGate()
+    s = g.assess("totally uneventful line", recalled=[], worth_remembering=0.9, encode_threshold=0.5)
+    assert s.worth_encoding is True and "0.9" in s.reason
+    s2 = g.assess("i love pizza", recalled=[], worth_remembering=0.1, encode_threshold=0.5)
+    assert s2.worth_encoding is False        # low judged pressure beats the old cue match

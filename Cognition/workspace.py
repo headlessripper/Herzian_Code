@@ -122,7 +122,8 @@ class GlobalWorkspace:
     def __init__(self, llm, memory, affect=None, identity=None, narrate=None,
                  working=None, episodic=None, salience=None,
                  self_model=None, user_model=None, drives=None, simulator=None,
-                 controller=None, reasoning_policy=None, predictor=None):
+                 controller=None, reasoning_policy=None, predictor=None,
+                 appraiser=None, thresholds=None):
         self.llm = llm
         self.memory = memory
         self.affect = affect
@@ -138,9 +139,18 @@ class GlobalWorkspace:
         self.controller = controller
         self.reasoning_policy = reasoning_policy
         self.predictor = predictor
+        self.appraiser = appraiser
+        self.thresholds = thresholds
+        # Adaptive encode/recall thresholds, if a ThresholdStore was supplied; else
+        # None so every appraisal-guarded gate below falls back to its own default.
+        self._encode_thr = (self.thresholds.get("encode", 0.5, 0.2, 0.9)
+                            if self.thresholds is not None else None)
+        self._recall_thr = (self.thresholds.get("recall", 0.5, 0.2, 0.9)
+                            if self.thresholds is not None else None)
         self._reward = RewardSignal()
         self._reasoning_choice = None   # (bucket, arm) chosen this turn, or None
         self._last_cue = None           # previous turn's embedding, for the predictor
+        self._appraisal = None          # this turn's Appraisal, or None (computed in process())
 
     # ---- the turn ---------------------------------------------------------
     def process(self, user_text: str) -> str:
@@ -151,6 +161,16 @@ class GlobalWorkspace:
         self._reasoning_choice = None
         self.working.add("user", user_text)
         self._say_thought(f'perceiving "{user_text}"')
+
+        self._appraisal = None
+        if self.appraiser is not None:
+            try:
+                self._appraisal = self.appraiser.appraise(
+                    user_text, recalled=[], history=self.working.as_context(),
+                    surprise=None)          # surprise is filled in _reflect; novelty here is 0
+            except Exception as e:
+                log.error("appraisal failed: %s", e)
+                self._appraisal = None
 
         cues = _keywords(user_text)
         if self.controller is not None:
@@ -219,7 +239,9 @@ class GlobalWorkspace:
         """(decision, bucket). Heuristic is the prior; a learned arm overrides once a bucket
         has signal >= _LEARN_MIN."""
         bucket = self._situation_bucket(user_text)
-        prior = self._needs_reasoning(user_text)
+        appraisal = getattr(self, "_appraisal", None)
+        prior = (bool(appraisal.needs_reasoning) if appraisal is not None
+                else self._needs_reasoning(user_text))
         if self.reasoning_policy is None:
             return prior, bucket
         try:
@@ -393,6 +415,10 @@ class GlobalWorkspace:
     def _reflect(self, user_text: str, reply: str, recalled: list[str],
                  cues: list[str]) -> None:
         feeling = self._feeling()
+        # getattr guard: some tests construct a GlobalWorkspace via __new__(),
+        # bypassing __init__ and never setting _appraisal — fail soft to None
+        # rather than crash, exactly like every other optional collaborator here.
+        appraisal = getattr(self, "_appraisal", None)
 
         # Plastic organ first: predict prev->now, learn, surface the surprise.
         # Runs before salience so the learned signal can gate encoding.
@@ -414,8 +440,16 @@ class GlobalWorkspace:
                 learned_surprise = None
 
         try:
-            sal = self.salience.assess(user_text, recalled, feeling,
-                                       surprise=learned_surprise)
+            if appraisal is not None:
+                encode_thr = getattr(self, "_encode_thr", None)
+                sal = self.salience.assess(user_text, recalled, feeling,
+                                           surprise=learned_surprise,
+                                           worth_remembering=appraisal.worth_remembering,
+                                           encode_threshold=(encode_thr.value
+                                                             if encode_thr is not None else None))
+            else:
+                sal = self.salience.assess(user_text, recalled, feeling,
+                                           surprise=learned_surprise)
         except Exception as e:
             log.error("salience failed: %s", e)
             sal = None
@@ -433,7 +467,10 @@ class GlobalWorkspace:
 
         if self.user_model is not None:
             try:
-                self.user_model.note(user_text)
+                if appraisal is not None:
+                    self.user_model.note(user_text, facts=appraisal.salient_facts)
+                else:
+                    self.user_model.note(user_text)
             except Exception as e:
                 log.error("user model note failed: %s", e)
         if self.self_model is not None:
@@ -464,8 +501,10 @@ class GlobalWorkspace:
         if self.reasoning_policy is not None and self._reasoning_choice is not None:
             try:
                 bucket, arm = self._reasoning_choice
+                outcome_valence = (appraisal.sentiment if appraisal is not None
+                                   else _valence(user_text))
                 reward = self._reward.evaluate(
-                    _valence(user_text),
+                    outcome_valence,
                     confidence=(self.self_model.assess(recalled, feeling)
                                 if self.self_model is not None else None))
                 self.reasoning_policy.reinforce(bucket, arm, reward)

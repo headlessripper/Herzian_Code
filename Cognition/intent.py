@@ -64,9 +64,16 @@ _DENY = (
 
 
 class IntentGate:
-    def classify(self, user_text: str) -> Intent:
+    def classify(self, user_text: str, appraisal=None) -> Intent:
         text = (user_text or "").strip()
         if not text:
+            return Intent(False, None, "", 0.0)
+        if appraisal is not None and getattr(appraisal, "intent", None) in {"problem", "question"}:
+            # A recognised problem/question is conversation that must be ATTEMPTED,
+            # not matched to an app-launch regex. Return non-action; routing to the
+            # reasoning path happens in the workspace via needs_reasoning. The
+            # InhibitionControl veto still runs downstream on whatever route() does
+            # with this Intent — it is never bypassed.
             return Intent(False, None, "", 0.0)
         for action, pat in _PATTERNS:
             m = pat.match(text)
