@@ -156,6 +156,8 @@ class GlobalWorkspace:
         self._reasoning_choice = None   # (bucket, arm) chosen this turn, or None
         self._last_cue = None           # previous turn's embedding, for the predictor
         self._appraisal = None          # this turn's Appraisal, or None (computed in process())
+        self._prev_surprise = 1.0       # last turn's learned_surprise, for predictive-usefulness
+        self._last_recall_acts = []     # activations of concepts recalled last turn
 
     # ---- the turn ---------------------------------------------------------
     def process(self, user_text: str) -> str:
@@ -265,7 +267,11 @@ class GlobalWorkspace:
             log.error("concept recall failed: %s", e)
             return []
         thr = self._recall_thr.value if self._recall_thr else 0.0
-        concepts = [c for c in res.concepts if c.activation >= thr]  # noqa: F841 (adaptive gate, kept for future use)
+        concepts = [c for c in res.concepts if c.activation >= thr]
+        # Remembered for predictive-usefulness learning in _reflect: the recall
+        # threshold is credited/debited based on whether this turn's surfaced
+        # activations actually paid off (see _reflect).
+        self._last_recall_acts = [c.activation for c in concepts]
         obs = res.observations
         try:
             from .memory_engine import rerank_by_recency_emotion
@@ -577,6 +583,43 @@ class GlobalWorkspace:
                 self.reasoning_policy.reinforce(bucket, arm, reward)
             except Exception as e:
                 log.error("reasoning reinforce failed: %s", e)
+
+        # ---- predictive-usefulness threshold learning -----------------------
+        # THE SEAM: every line below is guarded on the relevant threshold AND
+        # appraisal being present, so with appraiser=None/thresholds=None this
+        # whole block is a no-op and _reflect stays byte-identical to before.
+        # getattr guards (as above) protect the __new__-bypass test instances.
+        prev_surprise = getattr(self, "_prev_surprise", 1.0)
+        recall_thr = getattr(self, "_recall_thr", None)
+        encode_thr = getattr(self, "_encode_thr", None)
+        if (recall_thr is not None and appraisal is not None
+                and learned_surprise is not None):
+            # Recall was useful if what surfaced was relevant AND surprise
+            # dropped vs last turn. learned_surprise is only compared once we
+            # know it isn't None -- never compare a float threshold to None.
+            useful = (appraisal.relevance >= 0.4) and (learned_surprise < prev_surprise)
+            for c in getattr(self, "_last_recall_acts", []):
+                try:
+                    recall_thr.observe(sample=c, useful=useful)
+                except Exception as e:
+                    log.error("recall threshold observe failed: %s", e)
+        if encode_thr is not None and appraisal is not None:
+            try:
+                high_arousal = feeling in _HIGH_AROUSAL
+                encode_thr.observe(
+                    sample=appraisal.worth_remembering,
+                    useful=(appraisal.relevance >= 0.4
+                            or abs(appraisal.sentiment) >= 0.5
+                            or high_arousal))
+            except Exception as e:
+                log.error("encode threshold observe failed: %s", e)
+        if learned_surprise is not None:
+            self._prev_surprise = learned_surprise
+        if getattr(self, "thresholds", None) is not None:
+            try:
+                self.thresholds.save()
+            except Exception:
+                pass
 
     def _embed_turn(self, text: str):
         """Embed a turn into the organ's cue space; None on any failure."""
