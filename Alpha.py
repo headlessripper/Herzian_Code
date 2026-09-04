@@ -420,6 +420,18 @@ class Brain:
                 except Exception as e2:
                     logging.error("Failed to build predictor: %s", e2)
                     predictor = None
+            appraiser = None
+            try:
+                from Cognition.appraisal import Appraiser
+                appraiser = Appraiser(LazyLLM(), self.mind.memory.embedder)
+            except Exception as e:
+                logging.error("appraiser init failed, running heuristic gates: %s", e)
+            thresholds = None
+            try:
+                from Cognition.adaptive import ThresholdStore
+                thresholds = ThresholdStore("alpha_thresholds.json")
+            except Exception as e:
+                logging.error("threshold store init failed: %s", e)
             self.workspace = GlobalWorkspace(
                 llm=LazyLLM(),
                 memory=self.mind.memory,
@@ -434,6 +446,8 @@ class Brain:
                 controller=controller,
                 reasoning_policy=reasoning_policy,
                 predictor=predictor,
+                appraiser=appraiser,
+                thresholds=thresholds,
             )
             logging.info("GlobalWorkspace online (MemoryController Gen 1).")
         except Exception as e:

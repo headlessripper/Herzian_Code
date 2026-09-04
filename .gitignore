@@ -21,6 +21,7 @@ venv/
 *.log
 *.npz
 *.pt
+alpha_thresholds.json
 
 # Backups / scratch
 *.bak
