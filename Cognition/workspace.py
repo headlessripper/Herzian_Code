@@ -265,6 +265,7 @@ class GlobalWorkspace:
             res = self.memory.recall(user_text)
         except Exception as e:
             log.error("concept recall failed: %s", e)
+            self._last_recall_acts = []     # no stale activations for _reflect to train on
             return []
         thr = self._recall_thr.value if self._recall_thr else 0.0
         concepts = [c for c in res.concepts if c.activation >= thr]

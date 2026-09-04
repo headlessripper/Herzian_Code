@@ -9,15 +9,30 @@ import json, os, re, shutil, time
 _STATE = ["alpha_autobiography.json", "alpha_identity.json"]
 
 
+_ALPHA_RUN = re.compile(r"[A-Za-z]{2,}")
+
+
 def is_corrupt(text) -> bool:
+    """Word-shape heuristic. Real prose survives punctuation, digits and
+    symbols attached to words (dates, units, equations like "E=mc^2.");
+    garbage text is dominated by tokens with no real alphabetic run in them
+    (stray punctuation, single letters, fragment noise).
+
+    Tokenize on whitespace. A token is "word-shaped" if it contains a run of
+    at least 2 consecutive alphabetic characters anywhere in it (so "On",
+    "learned", "relativity:", and "E=mc^2." all count; "=2", ".", "-", "a"
+    do not). Too few word-shaped tokens, or too low a fraction of them among
+    all tokens, means the text is corrupt. Fail-soft: non-str/empty -> True."""
     if not isinstance(text, str) or not text.strip():
         return True
-    words = re.findall(r"[A-Za-z]{2,}", text)
-    if len(words) < 3:
+    tokens = text.split()
+    if not tokens:
         return True
-    letters = sum(c.isalpha() for c in text)
-    ratio = letters / max(1, len(text))
-    return ratio < 0.6                     # too much punctuation/whitespace/garbage
+    word_shaped = [t for t in tokens if _ALPHA_RUN.search(t)]
+    if len(word_shaped) < 3:
+        return True
+    fraction = len(word_shaped) / len(tokens)
+    return fraction < 0.55                 # too much punctuation/symbol/fragment noise
 
 
 def clean_autobiography(path) -> int:
