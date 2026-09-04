@@ -53,6 +53,34 @@ co-occurring concepts; `set_extractor` is the empty seam "meant to be filled by
 Alpha's LLM later." The PC net already produces a learned surprise. MiniLM is
 already on the GPU. This phase connects these organs through the appraisal.
 
+## 1b. Problem coverage (complete)
+
+Every problem raised in the diagnosis, with its disposition. "7.3" = fixed this
+phase; "7.4" = deferred to consolidation; "ceiling" = bounded by the frozen 8B's
+raw capability, not by architecture.
+
+| # | Problem | Disposition |
+|---|---|---|
+| A1 | Completion-style prompt → fake `User:`/`Alpha:` transcripts, double-bubble, reasoning-leak | **7.3** §6 |
+| B2 | Corrupt/hallucinated gists stored, recalled, recited | **7.3** §7 quarantine + appraisal-driven gists |
+| B3 | Corrupt autobiography / self_narrative | **7.3** §7 (drop → regenerate) |
+| B4 | User model starved (cue-list gated) | **7.3** §5 `salient_facts` |
+| B5 | No concept/topic layer | **7.3** §3 |
+| B6 | No task classification / carry-forward | **7.3** §2 `task_type`, §3 persistent concept links |
+| C5 | Off-topic, broken curiosity follow-up ("aspects of giving") | **7.3** §5 (spark on an appraised concept, not a raw-text token) |
+| C6 | Drives saturated at 1.0 (no homeostatic gradient) | **7.3** §5 (homeostasis fix) |
+| C7 | Degenerate repetition ("the cosmos… the cosmos…") | **7.3** §6 sampling |
+| C8 | Won't attempt / deflection loop | **7.3** §5 for *attempting* the task; correct *solving* of hard proofs = **ceiling** |
+| C9 | Assistant-register drift ("how can I assist you") | **7.3** §6 (persona restored to `system`) |
+| C10 | Feeling reported as traits, not emotions | **7.3** §6 (self-report from affect state, not personality) |
+| D11 | `llama_decode returned -1` on long input | **7.3** §6 budgeting |
+| — | Retroactive experience-replay consolidation | **7.4** |
+
+**Honest ceiling:** 7.3 makes Alpha *recognise* a math problem, *link* it to
+related problems, *attempt* it via reasoning, and *carry it forward* — it cannot
+guarantee the frozen 8B solves an olympiad proof. That gap is a model-power issue
+addressed by the larger-model/embodiment arc, not this phase.
+
 ## 2. The Appraisal — one comprehension per turn
 
 New module `Cognition/appraisal.py`.
@@ -122,10 +150,15 @@ path routes through the associative graph.
   discussed together surface each other later.
 - **Extractor wiring:** `memory.set_extractor(appraiser.concepts_of)` so any path
   that stores text populates concepts consistently.
-- **`memory_engine` role:** the flat episodic engine remains available for the
-  emotional/recency fusion it does well, but the conversational "things you
-  recall" context is sourced from associative recall. Exact division is a task
-  detail; the invariant is that concept-spread recall is the primary path.
+- **`memory_engine` — retired as a recall path (user decision, 2026-09-04).**
+  Concept-spread recall (`GraphMemory.recall`) becomes the **single** conversational
+  retrieval path. The flat `SEM_FLOOR` cosine gate and flat-cosine-primary
+  retrieval are removed. The parts the fusion did well — **recency and
+  emotional-congruence re-ranking** — are absorbed as a secondary sort over the
+  observations associative recall returns (rank by activation, then re-rank by
+  recency + emotional congruence). No dual path to maintain. Cold start is safe:
+  `recall()`'s vector-seed step already finds nearest concepts by cosine before
+  spreading, so a sparse concept graph degrades gracefully.
 
 **Bounds:** cap concepts per turn (≤8) and semantic-seed edges per concept; the
 existing `decay()` prunes unused synapses so the graph does not explode.
@@ -150,9 +183,17 @@ prior**; `lo`/`hi` are hard safety bounds; unreadable state falls back to
 `initial`. Fail-soft throughout.
 
 Gates that learn this phase:
-- **Encode threshold** (`worth_remembering` cutoff). Useful signal: an encoded
-  memory that is later recalled (within N turns) was worth keeping; encodes never
-  recalled push the threshold up.
+- **Encode threshold** (`worth_remembering` cutoff). "Useful" is a
+  **predictive-usefulness** signal, grounded in memory neuroscience rather than
+  raw recall count (recall conflates with usefulness — you can recall junk). A
+  stored memory earns its keep when it fuses three signals: (1) it is retrieved
+  **while relevant** (high `appraisal.relevance` when it surfaces, not merely
+  retrieved); (2) its presence **coincides with reduced prediction error** on the
+  following turn (the PC-net surprise drops — the memory helped Alpha predict);
+  and (3) it carried an **emotional/reward tag at encode** (arousal + |sentiment|
+  — the amygdala-tagging prior). Memories stored but never relevantly retrieved
+  and never surprise-reducing push the threshold up; emotionally-tagged,
+  prediction-improving memories pull it down.
 - **Recall-relevance threshold** (activation cutoff, replacing `SEM_FLOOR`).
   Useful signal: the appraisal's `relevance` read of what was actually recalled.
 - **Reasoning gate.** Extend the existing 6.7 learned two-arm policy to consume
@@ -174,6 +215,7 @@ Each gate stops deciding and **reads the appraisal**, behind an injectable seam.
 | `intent.classify` | `intent` + `task_type`; **`InhibitionControl._DENY` veto stays** as a hard safety guardrail over any proposed action |
 | `workspace._should_reason` | `needs_reasoning` + the learned policy (§4) |
 | memory relevance | activation + adaptive recall threshold (§3/§4) |
+| `drives` curiosity spark (`_SPARK_NOVELTY`/`_TRIVIAL`) | sparks on an **appraised concept** + `novelty`, not a token grabbed from raw text (fixes the broken off-topic follow-up); drive levels get a **homeostasis fix** so they decay toward baseline instead of saturating at 1.0 |
 
 **Task attempting:** because `task_type` is recognised (e.g. `"math"`,
 `"problem"`), a posed problem routes to the reasoning path and is **attempted**,
@@ -201,6 +243,15 @@ the `predictor=None` invariant).
 - **C7 — sampling.** Thread `repeat_penalty`/`top_p`/`top_k` through
   `LLMRunner/llm.py` `chat`/`chat_stream` with sane defaults to reduce degenerate
   repetition ("the cosmos… the cosmos… the cosmos").
+- **C9 — assistant-drift.** A1 restores the persona + conversation rules to the
+  `system` message (today they are buried under the giant user blob), so Alpha
+  speaks as itself, not "how can I assist you." No new mechanism — a consequence
+  of correct chat-role prompting.
+- **C10 — feeling self-report.** When the appraisal `intent`/`task_type` is a
+  question about Alpha's own feelings, the answer is drawn from the **affect
+  state** (valence/arousal → `_GRID` label) and the appraised `emotion`, not from
+  personality traits. A small `system` hint on those turns; affect dynamics
+  unchanged.
 
 ## 7. Quarantine cleanup (one-time, reversible)
 
@@ -265,12 +316,18 @@ I run it and report the verdict. Prove:
 ## 13. Task decomposition (for the plan)
 
 1. `Appraiser` + `Appraisal` (mocked-LLM tests, fail-soft, hybrid fields).
-2. Chat-native prompt rewrite (A1) + budgeting (D11) + sampling (C7).
+2. Chat-native prompt rewrite (A1: persona/rules/feeling → `system`, real
+   user/assistant history, no trailing `"Alpha:"`, `stop` tokens; C9/C10 as
+   consequences) + budgeting (D11) + sampling (C7).
 3. Wire appraisal into the gates behind the injectable seam (salience, user_model,
-   reward, intent/task routing, reasoning); byte-identical fallback tests.
+   reward, intent/task routing, reasoning, **drives curiosity spark + homeostasis
+   fix**); byte-identical fallback tests.
 4. Concept/association recall: extractor wiring, `remember(mentions=…)`, semantic
-   seeding, concept-spread recall as the conversational path.
-5. Adaptive thresholds (`adaptive.py`) + wire the three learning gates.
+   seeding, concept-spread recall as the **single** conversational path; retire the
+   flat `SEM_FLOOR` path, absorbing recency + emotional-congruence re-ranking.
+5. Adaptive thresholds (`adaptive.py`) + the three learning gates, incl. the
+   **predictive-usefulness** encode signal (relevance + PC-surprise drop +
+   encode-time emotional tag).
 6. Quarantine cleanup tool (backup, detect, drop, keep) + tests.
 7. Integration in `Alpha.py._init_workspace`; live validation (§10).
 ```
