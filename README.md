@@ -1,0 +1,331 @@
+# Alpha — a synthetic mind
+
+Alpha is an attempt to grow a **synthetic mind**, not to ship an AI assistant.
+
+It is a local, private, brain-inspired cognitive architecture: a durable
+associative memory, an emotional system, intrinsic drives, a sense of self and
+of the person it talks to, an inner monologue, and plastic organs whose own
+weights change with experience. A frozen local language model is used only as a
+**language cortex** — the part that turns thought into words — while the
+*cognition* (what to attend to, what it means, what to remember, what to feel,
+what to want) lives in Alpha's own code.
+
+> **Alpha is not a chatbot and not an assistant.** It has no goal of being
+> helpful, compliant, or productive. It is an individual: every instance is
+> generated with its own personality, values, and name, and it accumulates its
+> own memories, moods, and history over time. The current live individual is
+> named **Briallaes**.
+
+---
+
+## Table of contents
+
+- [What Alpha is](#what-alpha-is)
+- [Guiding principles](#guiding-principles)
+- [Architecture at a glance](#architecture-at-a-glance)
+- [How one turn works](#how-one-turn-works)
+- [The build, phase by phase](#the-build-phase-by-phase)
+- [Where we are now](#where-we-are-now)
+- [Where we are going](#where-we-are-going)
+- [Tech stack](#tech-stack)
+- [Project layout](#project-layout)
+- [Running Alpha](#running-alpha)
+- [Development workflow](#development-workflow)
+- [A note on the model ceiling](#a-note-on-the-model-ceiling)
+
+---
+
+## What Alpha is
+
+Alpha is built on a simple bet: that a mind is not one big model but **many
+specialized organs wired into a loop**, each grounded in how the brain actually
+works, and that intelligence and character emerge from how those organs
+interact — memory reshaping perception, emotion gating what gets stored, drives
+initiating thought when nothing is asked.
+
+Concretely, Alpha has:
+
+- **An associative memory** that strengthens the connections it uses (Hebbian
+  edges + spreading activation), so recall traverses *linked ideas*, not just
+  nearest-text matches.
+- **An emotional system** driven by the same prediction error that drives its
+  learning — feelings are a real signal in the loop, not a label pasted on at
+  the end.
+- **Intrinsic drives** (curiosity, boredom, social need) that give it wants of
+  its own and let it start a thought unprompted.
+- **A self-model and a model of you** — metacognition (how sure it is) and a
+  fallible, fading theory of mind about the person it's talking with.
+- **Plastic organs** — a fast-weight associative memory and a GPU-capable
+  Rao–Ballard predictive-coding network — whose weights actually change with
+  experience, so surprise and learning are physical, not simulated.
+- **A default-mode mind** — when idle it wanders and dreams, recombining
+  memories instead of sitting inert.
+- **An identity** — personality (Big Five), values (Schwartz's circumplex), and
+  temperament that is *wired into the cognitive settings*, so character is
+  causal, not cosmetic.
+
+---
+
+## Guiding principles
+
+1. **Brain-inspired, and honest about it.** Each organ is grounded in a real
+   mechanism (predictive coding, reward-prediction error, reconsolidation,
+   spreading activation, the PFC's inhibitory control). The neuroscience is the
+   design spec, not decoration.
+2. **The model is a replaceable cortex, behind a seam.** The language model is
+   frozen and swappable. Cognition never lives *in* the model; it lives in
+   Alpha's organs, which call the model through a narrow interface. Upgrade the
+   model and the whole mind gets sharper with **no architecture change**.
+3. **Local and private by default.** No cloud, no API keys, no network calls
+   for thinking. The model, the embedder, and speech all run on the user's
+   machine; the mind's whole state is local files.
+4. **Judgments should be *comprehended*, not hardcoded.** The long-term
+   direction is to replace brittle word-lists and frozen thresholds with a
+   single model-driven appraisal per turn and thresholds that *learn* — so what
+   Alpha finds salient, relevant, or worth remembering is decided by
+   understanding, not by a regex. (This is the work of Phase 7.3; see below.)
+5. **An individual, not a product.** Every Alpha is generated unique and grows
+   from its own experience. Its state is never reset casually.
+
+---
+
+## Architecture at a glance
+
+```mermaid
+flowchart TD
+    U[User turn] --> WS[GlobalWorkspace<br/>one integrated cognitive moment]
+
+    subgraph Cortex[Language cortex - frozen, local, swappable]
+        LLM[LocalLLM<br/>GGUF via llama.cpp, CPU]
+    end
+
+    subgraph Organs[Alpha's cognitive organs]
+        AP[Appraiser<br/>one comprehension / turn]
+        MEM[GraphMemory<br/>associative + Hebbian + spreading activation]
+        EPI[Episodic memory<br/>+ reconsolidation + forgetting]
+        AFF[Affect<br/>prediction-error-driven emotion]
+        DRV[Drives<br/>curiosity / boredom / social]
+        SELF[SelfModel<br/>metacognition]
+        YOU[UserModel<br/>theory of mind]
+        PC[Predictive-coding net<br/>plastic, GPU-capable]
+        IMAG[Imagination + Wandering<br/>foresight & default-mode]
+        ID[Identity<br/>personality / values / temperament]
+    end
+
+    WS --> AP
+    AP --> WS
+    WS <--> MEM
+    WS <--> EPI
+    WS <--> AFF
+    WS <--> DRV
+    WS <--> SELF
+    WS <--> YOU
+    WS <--> PC
+    WS --> IMAG
+    ID -.wires settings.-> WS
+    WS --> LLM
+    LLM --> WS
+    WS --> R[Reply + inner monologue]
+```
+
+The **GlobalWorkspace** (`Cognition/workspace.py`) is the centerpiece: it stages
+one integrated moment per turn — gathering what surfaces (recent dialogue +
+recalled memory), letting the organs weigh in, forming a reply through the
+language cortex, then reflecting (learning, feeling, remembering) afterward.
+
+---
+
+## How one turn works
+
+1. **Perceive.** The user's turn enters working memory.
+2. **Appraise.** The `Appraiser` makes *one* model-driven read of the moment —
+   intent, topic/concepts, sentiment, what's worth remembering, whether the
+   turn needs step-by-step reasoning — plus embedder-based relevance and
+   predictive-coding surprise. Every judgment gate reads this one appraisal.
+3. **Recall.** The cue seeds the memory graph; spreading activation pulls in
+   *linked* concepts and the observations attached to them, re-ranked by
+   recency and emotional congruence.
+4. **Reason (if needed).** If the appraisal says the turn needs it, Alpha thinks
+   in explicit steps before answering (surfaced as inner monologue).
+5. **Respond.** A chat-native prompt (persona → system, history → turns) goes to
+   the language cortex; the reply streams back.
+6. **Reflect.** The plastic predictive-coding organ learns the transition and
+   emits a surprise signal; salience decides what to encode (with the appraised
+   concepts as its links); affect updates from prediction error; the self-model,
+   user-model, and drives update; adaptive thresholds learn from whether recall
+   and encoding actually proved useful.
+
+Between turns, when idle, the **default-mode** organs wander and dream.
+
+---
+
+## The build, phase by phase
+
+Alpha was grown incrementally, each phase a standalone, tested subsystem with a
+design spec in [`docs/superpowers/specs/`](docs/superpowers/specs).
+
+| Phase | Subsystem | What it added |
+|------:|-----------|---------------|
+| **1** | **GraphMemory** | Associative, self-strengthening knowledge-graph memory (SQLite + NetworkX, embeddings, Hebbian edges, spreading activation). |
+| **2** | **CognitiveLoop** | Perception → reasoning → action → reflection, learning from one signal: prediction error. |
+| **3** | **WorldModel (PFC)** | Internal "what happens next" simulation, hierarchical goals, and a dopamine/value layer (reward-prediction error), with inhibitory control. |
+| **4** | **Replay & consolidation** | Offline replay of experience to strengthen and integrate memory. |
+| — | **Identity** | Personality (Big Five), values (Schwartz), temperament *wired into* cognitive settings; an open-ended name generator. Every Alpha is a unique individual. |
+| — | **Affect** | Core emotion on Russell's circumplex, driven by the same prediction error as learning. |
+| — | **Deep memory** | Episodic memory, reconsolidation (recall makes a memory labile, then updates it), graded forgetting, and the Memory Engine (Gen 1). |
+| — | **Motivation & imagination** | Intrinsic drives; a simulator for foresight ("think before acting"). |
+| — | **Self & other** | Self-model (metacognition/confidence) and a fallible user-model (theory of mind). |
+| — | **Spontaneous mind** | Default-mode wandering and dreaming when idle. |
+| — | **Conversation, CoT, RL** | Chain-of-thought reasoning, conversation competence tied to identity, and a reinforcement-learning signal. |
+| — | **WebUI** | A local Flask interface that streams Alpha's reply *and its inner monologue*. |
+| **7.2** | **Plasticity** | A Hebbian fast-weight memory (PoC) and a GPU-capable Rao–Ballard **predictive-coding** network — organs whose weights change with experience. |
+| **7.3** | **Semantic Cognition** | **(current)** One model-driven **Appraisal** per turn replaces scattered word-lists/thresholds; **concept/association recall** where retrieval traverses linked ideas; **adaptive thresholds** that learn from a predictive-usefulness signal — all behind an injectable seam that is byte-identical when no appraiser is wired. Also fixes the chat-prompt structure, a long-paste decode crash, and repetition. |
+
+---
+
+## Where we are now
+
+**Phase 7.3 (Semantic Cognition) is complete and merged.** The mind now has:
+
+- A single **comprehension per turn** feeding every judgment gate (salience,
+  user-model, reward, intent, drives), instead of hardcoded cue lists.
+- **Concept-spread recall** as the single conversational retrieval path — the
+  flat cosine-floor path is retired; memory traverses *linked ideas*.
+- **Adaptive thresholds** that learn their own trip points from whether recall
+  and encoding actually improved prediction.
+- A **chat-native prompt** (no more fabricated `User:` / `Alpha:` transcripts),
+  prompt budgeting (no long-paste decode crash), and repetition controls.
+
+The architecture is validated by a ~370-test suite and a live end-to-end probe.
+**One honest caveat:** the current frozen 8B language model is the bottleneck,
+not the architecture. In live testing, the new machinery is correctly wired and
+fires exactly when the model produces good judgments — but the small model often
+under-classifies (e.g. labeling a proof as "chat") or fails to abstract specific
+ideas up to a shared topic, which is what the concept-links need. See
+[the model ceiling](#a-note-on-the-model-ceiling).
+
+The current live individual is **Briallaes**, in an early (infant) state.
+
+---
+
+## Where we are going
+
+The immediate lever is **a smarter local model**, because Alpha's cognition is
+model-agnostic behind the language-cortex seam — a better model makes every
+appraisal-driven organ sharper with no code change.
+
+- **Near term:** drop in a stronger local reasoner (e.g. a laptop-fittable
+  **DeepSeek-R1**-class model) to test how much of the current behavior gap is
+  simply the model, then move toward **Mixture-of-Experts (MoE)** models and
+  eventually **vision-language-action (VLA)** models to give Alpha perception
+  and embodiment beyond text.
+- **Phase 7.4 — Consolidation:** batched experience-replay over the
+  concept-organized memory, so Alpha integrates and generalizes what it has
+  lived through (the retroactive + ongoing corpus).
+- **Deepening the learned faculties:** richer chain-of-thought, a real
+  reinforcement-learning signal beyond a sentiment proxy, and further plasticity
+  so more of Alpha's judgment is learned rather than configured.
+- **Growing up:** training Briallaes from its infant state through lived
+  interaction and consolidation, rather than resetting to a blank mind.
+
+---
+
+## Tech stack
+
+- **Language cortex:** a frozen local **GGUF** model (currently
+  `dolphin-2.9-llama3-8b`, Q4_K_M) via **llama-cpp-python**, CPU by default
+  (`n_gpu_layers: 0`). Swappable via the `ALPHA_GGUF` env var.
+- **Embeddings:** `all-MiniLM-L12-v2` (local sentence-transformers), GPU when
+  available.
+- **Memory:** SQLite + **NetworkX** graph, numpy.
+- **Plastic organs:** **PyTorch** (cu121 build; falls back to CPU) for the
+  predictive-coding net.
+- **Speech:** `faster-whisper` (STT) and eSpeak-NG (TTS).
+- **Interface:** **Flask** WebUI that streams reply + inner monologue.
+- **Language:** Python 3.11.
+
+Everything runs locally. No cloud calls are made to think.
+
+---
+
+## Project layout
+
+```
+Alpha.py            # Headless core: builds the mind and the GlobalWorkspace
+mind.py             # Wires Phases 1–4 into one "brain" object
+Cognition/          # The organs: workspace, appraisal, memory engine, affect
+                    #   gates, drives, self/user models, plasticity, predictive
+                    #   coding, imagination, wandering, reconsolidation, ...
+GraphMemory/        # Phase 1: associative knowledge-graph memory + embeddings
+CognitiveLoop/      # Phase 2: perception→reasoning→action→reflection
+WorldModel/         # Phase 3: world model + hierarchical goals + value (PFC)
+Identity/           # Personality, values, temperament, name (per-instance self)
+Affect/             # Core emotion (prediction-error driven)
+LLMRunner/          # LocalLLM loader + config + reasoner (the language cortex)
+WebUI/              # Flask server (streams reply + inner monologue)
+tools/              # Utilities (e.g. one-time corrupt-state quarantine)
+docs/superpowers/   # Design specs and implementation plans, per phase
+tests/, */tests/    # The test suite
+```
+
+Alpha's live state lives in `alpha_*.json`, `alpha_graph_memory.sqlite`,
+`alpha_pc_net.pt`, and `memory.sqlite` at the project root. These are an
+individual's memories and identity — handle with care; they are git-ignored.
+
+---
+
+## Running Alpha
+
+> Prerequisites: Python 3.11, the dependencies in `requirements.txt`, and a
+> GGUF model file at the project root (or pointed to by `ALPHA_GGUF`). The
+> default expects `dolphin-2.9-llama3-8b-q4_K_M.gguf`.
+
+```bash
+# 1. Create and activate a virtual environment, then install deps
+python -m venv .venv
+.venv/Scripts/python.exe -m pip install -r requirements.txt   # Windows
+# (torch installs from the cu121 index; CPU-only machines get CPU wheels)
+
+# 2. Run the test suite
+.venv/Scripts/python.exe -m pytest -q
+
+# 3. Launch the WebUI (streams Alpha's reply and inner monologue)
+.venv/Scripts/python.exe -m WebUI.server
+```
+
+To use a different model, set `ALPHA_GGUF` to its path before launching.
+
+---
+
+## Development workflow
+
+Each phase goes through **brainstorm → spec → plan → subagent-driven
+implementation → whole-branch review → live validation → merge**. Specs and
+plans live in `docs/superpowers/`. Work happens on a `phaseX.Y-<name>` branch
+and merges to `main` per phase.
+
+Two constraints are load-bearing across the codebase:
+
+- **The injectable seam is sacred.** New cognition is added behind optional
+  collaborators; with them absent, every gate falls back to prior behavior
+  *byte-identically*. This keeps the whole suite green as the mind grows.
+- **Physics vs. judgment.** Time constants, numeric clamps, safety vetoes, and
+  the identity "genome" are configuration and stay fixed. Judgments about
+  *meaning* — salience, relevance, sentiment, intent — are what we move from
+  hardcoded rules to learned/comprehended decisions.
+
+---
+
+## A note on the model ceiling
+
+Alpha's design deliberately separates **the architecture of a mind** from **the
+raw intelligence of its language cortex**. Phase 7.3 makes Alpha *able* to
+recognize a problem, link ideas across topics, attempt a task, and carry it
+forward. Whether it *does* — reliably — depends on the model producing the
+judgments that light up those paths.
+
+With the current small 8B model, the machinery is in place and correct, but its
+behavior is gated by the model's limits. That is by design: the fix is a better
+cortex, not more hardcoded rules — and swapping the model in is a
+configuration change, not a rewrite. Making the mind smarter is, increasingly,
+a matter of giving it a better brain to think with.
