@@ -22,7 +22,12 @@ def spread_activation(
     hops: int = 2,
     hop_decay: float = 0.5,
     bidirectional: bool = True,
-) -> dict[int, float]:
+    *,
+    category_relation: str = "is_a",
+    bridge_decay: float = 0.5,
+    fan_out_cap: int | None = None,
+    track_bridged: bool = False,
+) -> dict[int, float] | tuple[dict[int, float], set[int]]:
     """Propagate activation from `seeds` outward.
 
     Args:
@@ -31,45 +36,77 @@ def spread_activation(
         hops: how many synaptic steps activation travels.
         hop_decay: per-hop attenuation (0<hop_decay<=1). Lower = more local.
         bidirectional: if True, activation flows across edges in either direction.
+        category_relation: edge type that represents hierarchical (is_a) relations.
+        bridge_decay: additional attenuation multiplier for relays across category_relation edges.
+        fan_out_cap: if set, only top-N category_relation edges (by weight) fire from category nodes.
+        track_bridged: if True, return (activation, set of nodes reached via category_relation edges).
 
     Returns:
-        {node_id: total_activation} accumulated over all hops, including seeds.
+        If track_bridged=False: {node_id: total_activation} accumulated over all hops, including seeds.
+        If track_bridged=True: ({node_id: total_activation}, {node_ids reached via category_relation edges}).
     """
     activation: dict[int, float] = dict(seeds)
     frontier: dict[int, float] = dict(seeds)
+    bridged: set[int] = set()
 
     for _ in range(hops):
         next_frontier: dict[int, float] = {}
         for node, act in frontier.items():
             if node not in graph:
                 continue
-            neighbors = _weighted_neighbors(graph, node, bidirectional)
-            total_w = sum(w for _, w in neighbors)
+            neighbors = _typed_neighbors(graph, node, bidirectional, category_relation)
+            # Fan-out cap only limits category_relation relays leaving a category node.
+            is_category = graph.nodes[node].get("type") == "category"
+            if fan_out_cap is not None and is_category:
+                cat = [t for t in neighbors if t[2]]
+                cat.sort(key=lambda t: t[1], reverse=True)
+                neighbors = [t for t in neighbors if not t[2]] + cat[:fan_out_cap]
+            total_w = sum(w for _, w, _ in neighbors)
             if total_w <= 0:
                 continue
-            for neighbor, w in neighbors:
+            for neighbor, w, is_bridge in neighbors:
                 # Signal received is proportional to this synapse's share of the
                 # node's outgoing strength, times the incoming activation and the
                 # per-hop attenuation.
                 delta = act * (w / total_w) * hop_decay
+                if is_bridge:
+                    delta *= bridge_decay
                 if delta <= 1e-9:
                     continue
                 activation[neighbor] = activation.get(neighbor, 0.0) + delta
                 next_frontier[neighbor] = next_frontier.get(neighbor, 0.0) + delta
+                if is_bridge:
+                    bridged.add(neighbor)
         frontier = next_frontier
         if not frontier:
             break
 
-    return activation
+    return (activation, bridged) if track_bridged else activation
 
 
-def _weighted_neighbors(
-    graph: nx.DiGraph, node: int, bidirectional: bool
-) -> list[tuple[int, float]]:
-    out: dict[int, float] = {}
+def _typed_neighbors(
+    graph: nx.DiGraph, node: int, bidirectional: bool, category_relation: str
+) -> list[tuple[int, float, bool]]:
+    """Compute neighbors with type information.
+
+    Returns:
+        [(neighbor_id, summed_weight, is_bridge)]. is_bridge is True when the ONLY
+        edge(s) to that neighbor are of `category_relation` type.
+    """
+    w_by: dict[int, float] = {}
+    bridge_by: dict[int, bool] = {}
+
+    def add(other, data):
+        rel = data.get("type", "related_to")
+        w = float(data.get("weight", 1.0))
+        w_by[other] = w_by.get(other, 0.0) + w
+        is_cat = (rel == category_relation)
+        bridge_by[other] = is_cat if other not in bridge_by else (bridge_by[other] and is_cat)
+
     for _, dst, data in graph.out_edges(node, data=True):
-        out[dst] = out.get(dst, 0.0) + float(data.get("weight", 1.0))
+        add(dst, data)
     if bidirectional:
         for src, _, data in graph.in_edges(node, data=True):
-            out[src] = out.get(src, 0.0) + float(data.get("weight", 1.0))
-    return list(out.items())
+            add(src, data)
+
+    return [(o, w_by[o], bridge_by[o]) for o in w_by]
