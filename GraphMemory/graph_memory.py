@@ -408,13 +408,17 @@ class GraphMemory:
                         keep, drop = canonical(a, b)
                         merges.append((keep, drop)); gone.add(drop)
             applied = 0
-            for keep, drop in merges:
-                if applied >= max_merges:
-                    break
-                self.storage.merge_entities(keep, drop)
-                applied += 1
-            if applied:
-                self._load_graph()      # resync working graph after mutation
+            try:
+                for keep, drop in merges:
+                    if applied >= max_merges:
+                        break
+                    self.storage.merge_entities(keep, drop)
+                    applied += 1
+            except Exception as e:
+                log.error("merge failed after %d applied: %s", applied, e)
+            finally:
+                if applied > 0:
+                    self._load_graph()      # resync working graph after mutation
             return applied
         except Exception as e:
             log.error("merge_duplicate_concepts failed: %s", e)
