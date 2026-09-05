@@ -79,6 +79,15 @@ class Appraiser:
             return Appraisal(novelty=novelty, relevance=relevance,
                              worth_remembering=novelty, degraded=True)
 
+        # An empty dict is not a valid read: it means the model returned nothing
+        # parseable (e.g. a reasoning model that spent its whole budget inside
+        # <think> and never emitted the JSON). Degrade honestly on the cheap
+        # signals instead of masquerading as a confident intent=chat appraisal.
+        if not data:
+            log.error("appraisal empty, degrading")
+            return Appraisal(novelty=novelty, relevance=relevance,
+                             worth_remembering=novelty, degraded=True)
+
         intent = data.get("intent")
         intent = intent if intent in _VALID_INTENTS else "chat"
         task_type = data.get("task_type")

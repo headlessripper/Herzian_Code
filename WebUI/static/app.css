@@ -184,6 +184,16 @@ html, body {
   transition: color 0.4s ease;
 }
 
+/* The model's live chain-of-thought: a dim, italic reasoning trace set apart
+   from Alpha's own discrete thoughts, with a soft left rule. */
+.note.thinking {
+  font-style: italic;
+  opacity: 0.55;
+  white-space: pre-wrap;
+  border-left: 2px solid var(--acc-subtle, rgba(128, 128, 128, 0.15));
+  padding-left: 8px;
+}
+
 .note.tick {
   color: var(--acc);
   opacity: 1;

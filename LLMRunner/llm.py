@@ -10,10 +10,39 @@ be developed without the model loaded.
 from __future__ import annotations
 
 import json
+import os
 import re
 from typing import Any, Callable
 
 from .config import DEFAULTS, find_model
+
+# Names that mark a chain-of-thought "reasoning" model whose output opens with a
+# <think>...</think> block (DeepSeek-R1 distills, QwQ, etc.).
+_REASONING_RE = re.compile(r"r1|deepseek|distill|qwq|reason", re.IGNORECASE)
+
+# A complete <think>...</think> block.
+_THINK_BLOCK_RE = re.compile(r"<think>.*?</think>", re.DOTALL | re.IGNORECASE)
+
+
+def _strip_think(text: str) -> str:
+    """Remove a reasoning model's chain-of-thought so only its answer remains.
+
+    Handles three shapes: a complete ``<think>...</think>`` block; the
+    DeepSeek-R1 case where the chat template opens ``<think>`` implicitly so the
+    model emits only the CLOSING ``</think>`` before the answer (keep the tail);
+    and a dangling unterminated ``<think>`` with nothing usable after it. Safe on
+    plain output that carries no think markers at all it is returned unchanged,
+    so non-reasoning models and FakeLLMs in tests are unaffected."""
+    if not text:
+        return text
+    if "<think>" not in text and "</think>" not in text:
+        return text.strip()          # plain output: preserve the .strip() contract
+    text = _THINK_BLOCK_RE.sub("", text)
+    if "</think>" in text:                 # implicit-open case: keep the answer tail
+        text = text.rsplit("</think>", 1)[-1]
+    if "<think>" in text:                  # unterminated open: nothing usable follows
+        text = text.split("<think>", 1)[0]
+    return text.strip()
 
 
 class LocalLLM:
@@ -27,6 +56,10 @@ class LocalLLM:
             )
         self.model_path = path
         cfg = {**DEFAULTS, **overrides}
+        # Reasoning models emit a <think> block: detect from the filename so the
+        # runner can budget a think_floor and strip the thought from output.
+        self._reasoning = bool(_REASONING_RE.search(os.path.basename(path)))
+        self._think_floor = int(cfg.get("think_floor", 640))
         self._llm = Llama(
             model_path=path,
             n_ctx=cfg["n_ctx"],
@@ -35,6 +68,14 @@ class LocalLLM:
             chat_format=cfg["chat_format"],
             verbose=cfg["verbose"],
         )
+
+    def _floor(self, max_tokens: int) -> int:
+        """Lift a call site's token budget to the think_floor on a reasoning
+        model so it can finish thinking AND still answer; a no-op otherwise.
+        getattr defaults keep instances built via __new__ (tests) working."""
+        if getattr(self, "_reasoning", False):
+            return max(max_tokens, getattr(self, "_think_floor", 640))
+        return max_tokens
 
     # ---- core generation --------------------------------------------------
     def chat(
@@ -50,17 +91,19 @@ class LocalLLM:
         """Chat completion. `messages` is [{'role','content'}, ...].
         Returns the assistant text (the same field Alpha read from OpenRouter:
         choices[0].message.content). The sampling defaults (repeat_penalty/top_p/top_k)
-        curb the verbatim repetition observed from the small local chat model."""
+        curb the verbatim repetition observed from the small local chat model.
+        On a reasoning model the budget is floored so the <think> block can
+        complete, and that block is stripped from the returned answer."""
         out = self._llm.create_chat_completion(
             messages=messages,
-            max_tokens=max_tokens,
+            max_tokens=self._floor(max_tokens),
             temperature=temperature,
             stop=stop or [],
             repeat_penalty=repeat_penalty,
             top_p=top_p,
             top_k=top_k,
         )
-        return out["choices"][0]["message"]["content"].strip()
+        return _strip_think(out["choices"][0]["message"]["content"])
 
     def chat_stream(
         self,
@@ -72,14 +115,25 @@ class LocalLLM:
         top_p: float = 0.9,
         top_k: int = 40,
         on_token: Callable[[str], None] | None = None,
+        on_think: Callable[[str], None] | None = None,
     ) -> str:
-        """Streaming chat completion. Calls on_token(delta) for each content chunk
+        """Streaming chat completion. Calls on_token(delta) for each answer chunk
         as it is produced, and returns the full assembled reply (the same string
-        chat() would have returned)."""
+        chat() would have returned). On a reasoning model the budget is floored so
+        the <think> block completes; its chain-of-thought is routed to on_think
+        (for a live inner-monologue view) instead of on_token, and stripped from
+        the return so the reply and stored history stay clean."""
         parts: list[str] = []
+        # On a reasoning model the stream opens inside the (implicit) think block.
+        # Route think text to on_think until </think>, then answer to on_token.
+        # buf holds unemitted think text so a </think> split across chunks is
+        # still caught (we hold back up to len(tag)-1 trailing chars).
+        in_think = getattr(self, "_reasoning", False)
+        tag = "</think>"
+        buf = ""
         for chunk in self._llm.create_chat_completion(
             messages=messages,
-            max_tokens=max_tokens,
+            max_tokens=self._floor(max_tokens),
             temperature=temperature,
             stop=stop or [],
             repeat_penalty=repeat_penalty,
@@ -88,11 +142,32 @@ class LocalLLM:
             stream=True,
         ):
             delta = (chunk.get("choices") or [{}])[0].get("delta", {}).get("content")
-            if delta:
-                parts.append(delta)
+            if not delta:
+                continue
+            parts.append(delta)
+            if not in_think:
                 if on_token is not None:
                     on_token(delta)
-        return "".join(parts).strip()
+                continue
+            buf += delta
+            idx = buf.find(tag)
+            if idx != -1:                              # reached end of thinking
+                if on_think is not None and buf[:idx]:
+                    on_think(buf[:idx])
+                answer_tail = buf[idx + len(tag):]
+                buf = ""
+                in_think = False
+                if answer_tail and on_token is not None:
+                    on_token(answer_tail)
+            else:                                      # still thinking: emit all
+                safe = buf[:-(len(tag) - 1)] if len(buf) >= len(tag) else ""
+                if safe:
+                    if on_think is not None:
+                        on_think(safe)
+                    buf = buf[len(safe):]
+        if in_think and buf and on_think is not None:  # unterminated think tail
+            on_think(buf)
+        return _strip_think("".join(parts))
 
     def ask(self, prompt: str, system: str | None = None, **kw: Any) -> str:
         """Convenience: single-turn chat from a plain prompt."""

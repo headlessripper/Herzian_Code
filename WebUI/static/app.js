@@ -56,6 +56,22 @@ if (typeof document !== "undefined") {
     scrollToBottom();
   }
 
+  function appendReasoning(tok) {
+    // The model's live chain-of-thought, streamed into a single growing note in
+    // the current turn's margin (the side panel) distinct from discrete thoughts
+    // and never mixed into the spoken reply.
+    const r = ensureOpenReply();
+    if (!r.thinkNote) {
+      r.thinkNote = document.createElement("div");
+      r.thinkNote.className = "note thinking";
+      r.margin.appendChild(r.thinkNote);
+      r.thinkAcc = [];
+    }
+    r.thinkAcc.push(tok);
+    r.thinkNote.textContent = r.thinkAcc.join("");
+    scrollToBottom();
+  }
+
   function finishReply(finalText) {
     const r = ensureOpenReply();
     r.body.textContent = assembleReply(r.acc, finalText);   // authoritative
@@ -99,6 +115,7 @@ if (typeof document !== "undefined") {
   es.addEventListener("reply_done", e => finishReply(JSON.parse(e.data)));
   es.addEventListener("said", e => wholeLine(JSON.parse(e.data)));
   es.addEventListener("thought", e => marginNote(JSON.parse(e.data), false));
+  es.addEventListener("reasoning", e => appendReasoning(JSON.parse(e.data)));
   es.addEventListener("feeling", e => {
     const word = JSON.parse(e.data);
     const hex = accentFor(word);

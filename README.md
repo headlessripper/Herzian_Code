@@ -233,14 +233,14 @@ appraisal-driven organ sharper with no code change.
 ## Tech stack
 
 - **Language cortex:** a frozen local **GGUF** model (currently
-  `dolphin-2.9-llama3-8b`, Q4_K_M) via **llama-cpp-python**, CPU by default
+  `DeepSeek-R1-Distill-Llama-8B`, Q4_K_M) via **llama-cpp-python**, CPU by default
   (`n_gpu_layers: 0`). Swappable via the `ALPHA_GGUF` env var.
 - **Embeddings:** `all-MiniLM-L12-v2` (local sentence-transformers), GPU when
   available.
 - **Memory:** SQLite + **NetworkX** graph, numpy.
 - **Plastic organs:** **PyTorch** (cu121 build; falls back to CPU) for the
   predictive-coding net.
-- **Speech:** `faster-whisper` (STT) and eSpeak-NG (TTS).
+- **Speech:** **OpenVox** as a single fully-offline voice stack (streaming STT + TTS).
 - **Interface:** **Flask** WebUI that streams reply + inner monologue.
 - **Language:** Python 3.11.
 
@@ -278,7 +278,7 @@ individual's memories and identity handle with care; they are git-ignored.
 
 > Prerequisites: Python 3.11, the dependencies in `requirements.txt`, and a
 > GGUF model file at the project root (or pointed to by `ALPHA_GGUF`). The
-> default expects `dolphin-2.9-llama3-8b-q4_K_M.gguf`.
+> default expects `DeepSeek-R1-Distill-Llama-8B-Q4_K_M.gguf`.
 
 ```bash
 # 1. Create and activate a virtual environment, then install deps

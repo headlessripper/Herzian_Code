@@ -352,10 +352,13 @@ class GlobalWorkspace:
         Real LocalLLM always exposes chat/chat_stream, so production never takes the
         fallback path."""
         on_token = (lambda t: self.narrate("reply_delta", t)) if stream else None
+        # A reasoning model's chain-of-thought streams to its own channel so the
+        # UI can show it live in the side panel, kept out of the reply bubble.
+        on_think = (lambda t: self.narrate("reasoning", t)) if stream else None
         if stream and hasattr(self.llm, "chat_stream"):
             return self.llm.chat_stream(messages, max_tokens=max_tokens,
                                         temperature=temperature, stop=stop,
-                                        on_token=on_token)
+                                        on_token=on_token, on_think=on_think)
         if hasattr(self.llm, "chat"):
             return self.llm.chat(messages, max_tokens=max_tokens,
                                  temperature=temperature, stop=stop)
