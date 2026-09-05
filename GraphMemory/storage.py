@@ -448,12 +448,12 @@ class Storage:
             )
         self.conn.commit()
 
-    def all_mentions(self):
+    def all_mentions(self) -> list[tuple[int, int]]:
         return [(int(r["observation_id"]), int(r["entity_id"]))
                 for r in self.conn.execute(
                     "SELECT observation_id, entity_id FROM mentions")]
 
-    def concepts_with_embeddings(self):
+    def concepts_with_embeddings(self) -> list[tuple[int, str, np.ndarray]]:
         rows = self.conn.execute(
             "SELECT id, name, embedding FROM entities "
             "WHERE type='concept' AND embedding IS NOT NULL"
@@ -477,7 +477,7 @@ class Storage:
         if c.execute("SELECT 1 FROM entities WHERE id=?", (dup_id,)).fetchone() is None:
             return
         # Redirect relations one endpoint at a time, folding weight on UNIQUE collision.
-        for col, other in (("src", "dst"), ("dst", "src")):
+        for col, _ in (("src", "dst"), ("dst", "src")):
             rows = c.execute(
                 f"SELECT id, src, dst, type, weight, last_fired FROM relations WHERE {col}=?",
                 (dup_id,)).fetchall()
