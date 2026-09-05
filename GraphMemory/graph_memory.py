@@ -36,6 +36,19 @@ from .embeddings import Embedder, cosine, get_default_embedder
 from .storage import Storage
 
 
+def _normalize_name(name: str) -> str:
+    """Normalize concept names to canonical forms for duplicate detection.
+
+    Removes plural forms and case for comparison: 'cars' -> 'car', 'Car' -> 'car'.
+    """
+    n = name.strip().lower()
+    if len(n) > 3 and n.endswith("es"):
+        return n[:-2]
+    if len(n) > 3 and n.endswith("s"):
+        return n[:-1]
+    return n
+
+
 @dataclass
 class RecalledConcept:
     entity_id: int
@@ -344,6 +357,68 @@ class GraphMemory:
         pruned = self.storage.decay_edges(factor, floor)
         self._load_graph()  # resync working graph after structural change
         return pruned
+
+    def merge_duplicate_concepts(self, sim_threshold: float = 0.92,
+                                 max_merges: int = 200) -> int:
+        """Collapse near-duplicate concept nodes (normalized-string OR cosine>=
+        sim_threshold) into a canonical node. Returns count merged. Fail-soft."""
+        try:
+            import numpy as np
+            rows = self.storage.concepts_with_embeddings()
+            if len(rows) < 2:
+                return 0
+            degree = {nid: (self.graph.degree(nid) if nid in self.graph else 0)
+                      for nid, _, _ in rows}
+
+            def canonical(a, b):  # keep higher degree, tie-break lower id
+                (ia, ib) = (a, b)
+                if degree.get(ib, 0) > degree.get(ia, 0):
+                    ia, ib = ib, ia
+                elif degree.get(ia, 0) == degree.get(ib, 0) and ib < ia:
+                    ia, ib = ib, ia
+                return ia, ib
+
+            norms = {nid: (float(np.linalg.norm(e)) or 1.0) for nid, _, e in rows}
+            emb = {nid: e for nid, _, e in rows}
+            gone: set[int] = set()
+            merges: list[tuple[int, int]] = []
+            # 1) string duplicates
+            by_norm: dict[str, int] = {}
+            for nid, name, _ in rows:
+                key = _normalize_name(name)
+                if key in by_norm:
+                    keep, drop = canonical(by_norm[key], nid)
+                    if drop not in gone:
+                        merges.append((keep, drop)); gone.add(drop)
+                        by_norm[key] = keep
+                else:
+                    by_norm[key] = nid
+            # 2) cosine duplicates among survivors
+            live = [(nid, name) for nid, name, _ in rows if nid not in gone]
+            for i in range(len(live)):
+                a = live[i][0]
+                if a in gone:
+                    continue
+                for j in range(i + 1, len(live)):
+                    b = live[j][0]
+                    if b in gone:
+                        continue
+                    sim = float(np.dot(emb[a], emb[b]) / (norms[a] * norms[b]))
+                    if sim >= sim_threshold:
+                        keep, drop = canonical(a, b)
+                        merges.append((keep, drop)); gone.add(drop)
+            applied = 0
+            for keep, drop in merges:
+                if applied >= max_merges:
+                    break
+                self.storage.merge_entities(keep, drop)
+                applied += 1
+            if applied:
+                self._load_graph()      # resync working graph after mutation
+            return applied
+        except Exception as e:
+            log.error("merge_duplicate_concepts failed: %s", e)
+            return 0
 
     # ---- helpers ----------------------------------------------------------
     def _edge_weight(self, src: int, dst: int, relation: str) -> float | None:
