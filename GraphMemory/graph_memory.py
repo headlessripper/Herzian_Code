@@ -275,7 +275,14 @@ class GraphMemory:
         """Weight of the src --relation--> dst synapse by name, or 0.0 if absent."""
         try:
             src = self.storage.find_entity(src_name)
+            # Try to find dst as a concept first, then as any entity type
             dst = self.storage.find_entity(dst_name)
+            if dst is None:
+                # Search for dst by name across all entities
+                for entity in self.storage.all_entities():
+                    if entity.name == dst_name:
+                        dst = entity.id
+                        break
             if src is None or dst is None:
                 return 0.0
             w = self.storage.get_edge_weight(src, dst, relation)
@@ -422,6 +429,70 @@ class GraphMemory:
             return applied
         except Exception as e:
             log.error("merge_duplicate_concepts failed: %s", e)
+            return 0
+
+    def build_hierarchy(self, namer, *, cluster_threshold: float = 0.55,
+                        min_cluster_size: int = 2, max_new_parents: int = 20) -> int:
+        """Cluster concept nodes and give each new cluster a named category parent
+        (children linked via is_a). Reuses an existing category whose centroid is
+        close enough. Returns parents created. Fail-soft."""
+        try:
+            import numpy as np
+            import networkx as nx
+            rows = self.storage.concepts_with_embeddings()
+            if len(rows) < min_cluster_size:
+                return 0
+            ids = [nid for nid, _, _ in rows]
+            names = {nid: nm for nid, nm, _ in rows}
+            vecs = {nid: e for nid, _, e in rows}
+            norms = {nid: (float(np.linalg.norm(e)) or 1.0) for nid, e in vecs.items()}
+
+            def cos(a, b):
+                return float(np.dot(vecs[a], vecs[b]) / (norms[a] * norms[b]))
+
+            sim_g = nx.Graph()
+            sim_g.add_nodes_from(ids)
+            for i in range(len(ids)):
+                for j in range(i + 1, len(ids)):
+                    if cos(ids[i], ids[j]) >= cluster_threshold:
+                        sim_g.add_edge(ids[i], ids[j])
+
+            # existing category centroids for reuse
+            cats = [(n.id, n.name, n.embedding)
+                    for n in self.storage.all_entities()
+                    if n.type == "category" and n.embedding is not None]
+
+            created = 0
+            for comp in nx.connected_components(sim_g):
+                comp = [c for c in comp if c in vecs]
+                if len(comp) < min_cluster_size:
+                    continue
+                centroid = np.mean([vecs[c] for c in comp], axis=0)
+                cn = float(np.linalg.norm(centroid)) or 1.0
+                # reuse an existing category if its centroid is close enough
+                reused = None
+                for cid, cname, cemb in cats:
+                    en = float(np.linalg.norm(cemb)) or 1.0
+                    if float(np.dot(centroid, cemb) / (cn * en)) >= cluster_threshold:
+                        reused = cname
+                        break
+                if reused is None:
+                    if created >= max_new_parents:
+                        continue
+                    label = (namer([names[c] for c in comp]) or "").strip()
+                    if not label:
+                        continue
+                    reused = label
+                    created += 1
+                for c in comp:
+                    sim = float(np.dot(vecs[c], centroid) / (norms[c] * cn))
+                    self.relate(names[c], "is_a", reused,
+                                dst_type="category", weight_delta=max(0.1, sim))
+            if created:
+                self._load_graph()
+            return created
+        except Exception as e:
+            log.error("build_hierarchy failed: %s", e)
             return 0
 
     # ---- helpers ----------------------------------------------------------
