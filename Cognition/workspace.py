@@ -152,12 +152,22 @@ class GlobalWorkspace:
                             if self.thresholds is not None else None)
         self._recall_thr = (self.thresholds.get("recall", 0.5, 0.2, 0.9)
                             if self.thresholds is not None else None)
+        self._build_bridge_thr()
         self._reward = RewardSignal()
         self._reasoning_choice = None   # (bucket, arm) chosen this turn, or None
         self._last_cue = None           # previous turn's embedding, for the predictor
         self._appraisal = None          # this turn's Appraisal, or None (computed in process())
         self._prev_surprise = 1.0       # last turn's learned_surprise, for predictive-usefulness
         self._last_recall_acts = []     # activations of concepts recalled last turn
+        self._last_bridge_acts = []     # activations of surviving *bridged* concepts, last turn
+
+    def _build_bridge_thr(self):
+        """Adaptive gate for cross-episode (bridged) concept recall -- a higher-noise
+        bar than direct recall, since bridged concepts arrived via is_a inference
+        rather than a direct seed match. None (no gate) when no ThresholdStore was
+        supplied, matching _encode_thr/_recall_thr's fallback."""
+        self._bridge_thr = (self.thresholds.get("bridge", 0.35, 0.1, 0.7)
+                            if getattr(self, "thresholds", None) else None)
 
     # ---- the turn ---------------------------------------------------------
     def process(self, user_text: str) -> str:
@@ -266,13 +276,27 @@ class GlobalWorkspace:
         except Exception as e:
             log.error("concept recall failed: %s", e)
             self._last_recall_acts = []     # no stale activations for _reflect to train on
+            self._last_bridge_acts = []
             return []
         thr = self._recall_thr.value if self._recall_thr else 0.0
-        concepts = [c for c in res.concepts if c.activation >= thr]
+        # Bridged concepts (reached via is_a inference, not a direct seed) clear a
+        # separate, higher-noise bar; direct concepts keep the existing recall gate.
+        # With no ThresholdStore, _bridge_thr is None and bridged falls back to the
+        # same `thr`/0.0 gate as direct concepts -- byte-identical to before this task.
+        bthr = self._bridge_thr.value if getattr(self, "_bridge_thr", None) else thr
+        concepts = []
+        bridge_acts = []
+        for c in res.concepts:
+            bar = bthr if getattr(c, "bridged", False) else thr
+            if c.activation >= bar:
+                concepts.append(c)
+                if getattr(c, "bridged", False):
+                    bridge_acts.append(c.activation)
         # Remembered for predictive-usefulness learning in _reflect: the recall
         # threshold is credited/debited based on whether this turn's surfaced
         # activations actually paid off (see _reflect).
         self._last_recall_acts = [c.activation for c in concepts]
+        self._last_bridge_acts = bridge_acts
         obs = res.observations
         try:
             from .memory_engine import rerank_by_recency_emotion
@@ -633,6 +657,16 @@ class GlobalWorkspace:
                     recall_thr.observe(sample=c, useful=useful)
                 except Exception as e:
                     log.error("recall threshold observe failed: %s", e)
+        bridge_thr = getattr(self, "_bridge_thr", None)
+        if bridge_thr is not None and appraisal is not None:
+            # Bridged (cross-episode, is_a-inferred) concepts are credited on
+            # relevance alone -- same rule as recall's relevance leg, without the
+            # surprise-drop requirement (bridged concepts are noisier evidence).
+            for a in getattr(self, "_last_bridge_acts", []):
+                try:
+                    bridge_thr.observe(sample=a, useful=(turn_relevance >= 0.4))
+                except Exception as e:
+                    log.error("bridge threshold observe failed: %s", e)
         if encode_thr is not None and appraisal is not None:
             try:
                 high_arousal = feeling in _HIGH_AROUSAL
