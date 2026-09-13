@@ -56,6 +56,7 @@ class RecalledConcept:
     type: str
     activation: float
     similarity: float  # direct cue similarity (0 if reached only by spreading)
+    bridged: bool = False  # True if reached via is_a edges (not a direct seed)
 
 
 @dataclass
@@ -187,6 +188,8 @@ class GraphMemory:
         hop_decay: float = 0.5,
         max_concepts: int = 12,
         reinforce: bool = True,
+        bridge_decay: float = 0.5,
+        fan_out_cap: int | None = 5,
     ) -> RecallResult:
         """Associative recall: cue -> vector seeds -> spreading activation."""
         q = self.embedder.embed(query)
@@ -207,8 +210,9 @@ class GraphMemory:
             return RecallResult(query=query)
 
         # 2. Spreading activation across synapses.
-        activation = spread_activation(
-            self.graph, seeds, hops=hops, hop_decay=hop_decay
+        activation, bridged_ids = spread_activation(
+            self.graph, seeds, hops=hops, hop_decay=hop_decay,
+            bridge_decay=bridge_decay, fan_out_cap=fan_out_cap, track_bridged=True,
         )
 
         # 3. Hebbian: the seed concepts co-activated by this cue wire together.
@@ -224,6 +228,8 @@ class GraphMemory:
             if nid not in self.graph:
                 continue
             data = self.graph.nodes[nid]
+            # A node is bridged only if it is in bridged_ids AND not a direct seed.
+            is_bridged = (nid in bridged_ids) and (nid not in seeds)
             concepts.append(
                 RecalledConcept(
                     entity_id=nid,
@@ -231,6 +237,7 @@ class GraphMemory:
                     type=data.get("type", "concept"),
                     activation=float(act),
                     similarity=float(similarity_by_node.get(nid, 0.0)),
+                    bridged=is_bridged,
                 )
             )
 
