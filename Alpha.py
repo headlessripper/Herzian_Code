@@ -189,6 +189,21 @@ class LazyLLM:
     def json(self, *a, **k):
         return get_local_llm().json(*a, **k)
 
+
+def _name_category(child_names, llm):
+    """One short category noun for a cluster of concepts, via the cortex. Fail-soft
+    to '' (caller skips naming this cycle). No assistant framing in the prompt."""
+    try:
+        prompt = ("Give ONE short lowercase category noun that names the shared idea "
+                  "behind these concepts. Reply with only the word.\n"
+                  + ", ".join(child_names[:8]))
+        raw = llm.ask(prompt, system="You label concepts with a single category word.",
+                      max_tokens=16, temperature=0.0) or ""
+        word = raw.strip().strip(".").split()[0:1]
+        return (word[0].lower() if word else "")
+    except Exception:
+        return ""
+
 # Map Alpha's feeling to an iris hue so the eye's color *is* its mood.
 _FEELING_COLORS = {
     "excited": (255, 90, 40), "happy": (255, 170, 40), "content": (120, 210, 150),
@@ -636,6 +651,21 @@ class Brain:
                             self.forgetting.min_age, self.forgetting.keep_recalls)
                         if removed:
                             logging.info(f"Forgetting: pruned {removed} faded memories.")
+
+                        # Phase 7.4: clean duplicate concepts, then grow the hierarchy.
+                        try:
+                            mem = self.mind.memory
+                            merged = mem.merge_duplicate_concepts()
+                            llm = LazyLLM()
+                            parents = mem.build_hierarchy(
+                                namer=lambda names: _name_category(names, llm))
+                            if merged or parents:
+                                logging.info(
+                                    f"Hierarchy: merged {merged} concepts, "
+                                    f"added {parents} category parents.")
+                        except Exception as e:
+                            logging.error(f"Hierarchy consolidation error: {e}")
+
                         self.mind.memory.checkpoint()
                     except Exception as e:
                         logging.error(f"Deep-memory consolidation error: {e}")
