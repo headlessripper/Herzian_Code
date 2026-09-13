@@ -271,18 +271,22 @@ class GraphMemory:
             pass
         return None
 
-    def edge_strength(self, src_name: str, dst_name: str, relation: str) -> float:
-        """Weight of the src --relation--> dst synapse by name, or 0.0 if absent."""
+    def edge_strength(
+        self,
+        src_name: str,
+        dst_name: str,
+        relation: str,
+        src_type: str = "concept",
+        dst_type: str = "concept",
+    ) -> float:
+        """Weight of the src --relation--> dst synapse by name, or 0.0 if absent.
+
+        Both src and dst default to "concept" type, but can be narrowed or widened
+        via src_type and dst_type parameters (e.g. dst_type="category" for is_a edges).
+        """
         try:
-            src = self.storage.find_entity(src_name)
-            # Try to find dst as a concept first, then as any entity type
-            dst = self.storage.find_entity(dst_name)
-            if dst is None:
-                # Search for dst by name across all entities
-                for entity in self.storage.all_entities():
-                    if entity.name == dst_name:
-                        dst = entity.id
-                        break
+            src = self.storage.find_entity(src_name, src_type)
+            dst = self.storage.find_entity(dst_name, dst_type)
             if src is None or dst is None:
                 return 0.0
             w = self.storage.get_edge_weight(src, dst, relation)
@@ -437,8 +441,6 @@ class GraphMemory:
         (children linked via is_a). Reuses an existing category whose centroid is
         close enough. Returns parents created. Fail-soft."""
         try:
-            import numpy as np
-            import networkx as nx
             rows = self.storage.concepts_with_embeddings()
             if len(rows) < min_cluster_size:
                 return 0
@@ -463,6 +465,7 @@ class GraphMemory:
                     if n.type == "category" and n.embedding is not None]
 
             created = 0
+            centroids_to_store: list[tuple[str, np.ndarray]] = []
             for comp in nx.connected_components(sim_g):
                 comp = [c for c in comp if c in vecs]
                 if len(comp) < min_cluster_size:
@@ -471,11 +474,12 @@ class GraphMemory:
                 cn = float(np.linalg.norm(centroid)) or 1.0
                 # reuse an existing category if its centroid is close enough
                 reused = None
-                for cid, cname, cemb in cats:
+                for _, cname, cemb in cats:
                     en = float(np.linalg.norm(cemb)) or 1.0
                     if float(np.dot(centroid, cemb) / (cn * en)) >= cluster_threshold:
                         reused = cname
                         break
+                is_new = False
                 if reused is None:
                     if created >= max_new_parents:
                         continue
@@ -484,10 +488,19 @@ class GraphMemory:
                         continue
                     reused = label
                     created += 1
+                    is_new = True
                 for c in comp:
                     sim = float(np.dot(vecs[c], centroid) / (norms[c] * cn))
                     self.relate(names[c], "is_a", reused,
                                 dst_type="category", weight_delta=max(0.1, sim))
+                # After relates, store the cluster centroid for future reuse
+                if is_new:
+                    centroids_to_store.append((reused, centroid))
+
+            # Now overwrite centroids with the true cluster embeddings
+            for label, centroid in centroids_to_store:
+                self.storage.upsert_entity(label, "category", embedding=centroid)
+
             if created:
                 self._load_graph()
             return created
