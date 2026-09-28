@@ -448,6 +448,65 @@ class Storage:
             )
         self.conn.commit()
 
+    def all_mentions(self) -> list[tuple[int, int]]:
+        return [(int(r["observation_id"]), int(r["entity_id"]))
+                for r in self.conn.execute(
+                    "SELECT observation_id, entity_id FROM mentions")]
+
+    def concepts_with_embeddings(self) -> list[tuple[int, str, np.ndarray]]:
+        rows = self.conn.execute(
+            "SELECT id, name, embedding FROM entities "
+            "WHERE type='concept' AND embedding IS NOT NULL"
+        ).fetchall()
+        out = []
+        for r in rows:
+            emb = _from_blob(r["embedding"])
+            if emb is not None:
+                out.append((int(r["id"]), r["name"], emb))
+        return out
+
+    def merge_entities(self, canonical_id: int, dup_id: int) -> None:
+        """Fold dup_id into canonical_id: redirect its relations (summing colliding
+        weights, keeping the later last_fired) and mentions, then delete dup_id.
+        No-op if ids are equal or either entity is missing."""
+        if canonical_id == dup_id:
+            return
+        c = self.conn
+        if c.execute("SELECT 1 FROM entities WHERE id=?", (canonical_id,)).fetchone() is None:
+            return
+        if c.execute("SELECT 1 FROM entities WHERE id=?", (dup_id,)).fetchone() is None:
+            return
+        # Redirect relations one endpoint at a time, folding weight on UNIQUE collision.
+        for col, _ in (("src", "dst"), ("dst", "src")):
+            rows = c.execute(
+                f"SELECT id, src, dst, type, weight, last_fired FROM relations WHERE {col}=?",
+                (dup_id,)).fetchall()
+            for r in rows:
+                new_src = canonical_id if col == "src" else r["src"]
+                new_dst = canonical_id if col == "dst" else r["dst"]
+                if new_src == new_dst:                      # would be a self-loop -> drop
+                    c.execute("DELETE FROM relations WHERE id=?", (r["id"],))
+                    continue
+                existing = c.execute(
+                    "SELECT id, weight, last_fired FROM relations WHERE src=? AND dst=? AND type=?",
+                    (new_src, new_dst, r["type"])).fetchone()
+                if existing is None:
+                    c.execute("UPDATE relations SET src=?, dst=? WHERE id=?",
+                              (new_src, new_dst, r["id"]))
+                else:
+                    c.execute(
+                        "UPDATE relations SET weight=?, last_fired=? WHERE id=?",
+                        (float(existing["weight"]) + float(r["weight"]),
+                         max(float(existing["last_fired"]), float(r["last_fired"])),
+                         int(existing["id"])))
+                    c.execute("DELETE FROM relations WHERE id=?", (r["id"],))
+        # Repoint mentions, dropping rows that would duplicate an existing pair.
+        c.execute("UPDATE OR IGNORE mentions SET entity_id=? WHERE entity_id=?",
+                  (canonical_id, dup_id))
+        c.execute("DELETE FROM mentions WHERE entity_id=?", (dup_id,))
+        c.execute("DELETE FROM entities WHERE id=?", (dup_id,))
+        c.commit()
+
     # ---- housekeeping -----------------------------------------------------
     def counts(self) -> dict[str, int]:
         def n(table: str) -> int:

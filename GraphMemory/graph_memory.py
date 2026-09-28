@@ -36,6 +36,19 @@ from .embeddings import Embedder, cosine, get_default_embedder
 from .storage import Storage
 
 
+def _normalize_name(name: str) -> str:
+    """Normalize concept names to canonical forms for duplicate detection.
+
+    Removes plural forms and case for comparison: 'cars' -> 'car', 'Car' -> 'car'.
+    """
+    n = name.strip().lower()
+    if len(n) > 3 and n.endswith("es"):
+        return n[:-2]
+    if len(n) > 3 and n.endswith("s"):
+        return n[:-1]
+    return n
+
+
 @dataclass
 class RecalledConcept:
     entity_id: int
@@ -43,6 +56,7 @@ class RecalledConcept:
     type: str
     activation: float
     similarity: float  # direct cue similarity (0 if reached only by spreading)
+    bridged: bool = False  # True if reached via is_a edges (not a direct seed)
 
 
 @dataclass
@@ -174,6 +188,8 @@ class GraphMemory:
         hop_decay: float = 0.5,
         max_concepts: int = 12,
         reinforce: bool = True,
+        bridge_decay: float = 0.5,
+        fan_out_cap: int | None = 5,
     ) -> RecallResult:
         """Associative recall: cue -> vector seeds -> spreading activation."""
         q = self.embedder.embed(query)
@@ -194,8 +210,9 @@ class GraphMemory:
             return RecallResult(query=query)
 
         # 2. Spreading activation across synapses.
-        activation = spread_activation(
-            self.graph, seeds, hops=hops, hop_decay=hop_decay
+        activation, bridged_ids = spread_activation(
+            self.graph, seeds, hops=hops, hop_decay=hop_decay,
+            bridge_decay=bridge_decay, fan_out_cap=fan_out_cap, track_bridged=True,
         )
 
         # 3. Hebbian: the seed concepts co-activated by this cue wire together.
@@ -211,6 +228,8 @@ class GraphMemory:
             if nid not in self.graph:
                 continue
             data = self.graph.nodes[nid]
+            # A node is bridged only if it is in bridged_ids AND not a direct seed.
+            is_bridged = (nid in bridged_ids) and (nid not in seeds)
             concepts.append(
                 RecalledConcept(
                     entity_id=nid,
@@ -218,6 +237,7 @@ class GraphMemory:
                     type=data.get("type", "concept"),
                     activation=float(act),
                     similarity=float(similarity_by_node.get(nid, 0.0)),
+                    bridged=is_bridged,
                 )
             )
 
@@ -258,11 +278,22 @@ class GraphMemory:
             pass
         return None
 
-    def edge_strength(self, src_name: str, dst_name: str, relation: str) -> float:
-        """Weight of the src --relation--> dst synapse by name, or 0.0 if absent."""
+    def edge_strength(
+        self,
+        src_name: str,
+        dst_name: str,
+        relation: str,
+        src_type: str = "concept",
+        dst_type: str = "concept",
+    ) -> float:
+        """Weight of the src --relation--> dst synapse by name, or 0.0 if absent.
+
+        Both src and dst default to "concept" type, but can be narrowed or widened
+        via src_type and dst_type parameters (e.g. dst_type="category" for is_a edges).
+        """
         try:
-            src = self.storage.find_entity(src_name)
-            dst = self.storage.find_entity(dst_name)
+            src = self.storage.find_entity(src_name, src_type)
+            dst = self.storage.find_entity(dst_name, dst_type)
             if src is None or dst is None:
                 return 0.0
             w = self.storage.get_edge_weight(src, dst, relation)
@@ -344,6 +375,145 @@ class GraphMemory:
         pruned = self.storage.decay_edges(factor, floor)
         self._load_graph()  # resync working graph after structural change
         return pruned
+
+    def merge_duplicate_concepts(self, sim_threshold: float = 0.92,
+                                 max_merges: int = 200) -> int:
+        """Collapse near-duplicate concept nodes (normalized-string OR cosine>=
+        sim_threshold) into a canonical node. Returns count merged. Fail-soft."""
+        try:
+            import numpy as np
+            rows = self.storage.concepts_with_embeddings()
+            if len(rows) < 2:
+                return 0
+            degree = {nid: (self.graph.degree(nid) if nid in self.graph else 0)
+                      for nid, _, _ in rows}
+
+            def canonical(a, b):  # keep higher degree, tie-break lower id
+                (ia, ib) = (a, b)
+                if degree.get(ib, 0) > degree.get(ia, 0):
+                    ia, ib = ib, ia
+                elif degree.get(ia, 0) == degree.get(ib, 0) and ib < ia:
+                    ia, ib = ib, ia
+                return ia, ib
+
+            norms = {nid: (float(np.linalg.norm(e)) or 1.0) for nid, _, e in rows}
+            emb = {nid: e for nid, _, e in rows}
+            gone: set[int] = set()
+            merges: list[tuple[int, int]] = []
+            # 1) string duplicates
+            by_norm: dict[str, int] = {}
+            for nid, name, _ in rows:
+                key = _normalize_name(name)
+                if key in by_norm:
+                    keep, drop = canonical(by_norm[key], nid)
+                    if drop not in gone:
+                        merges.append((keep, drop)); gone.add(drop)
+                        by_norm[key] = keep
+                else:
+                    by_norm[key] = nid
+            # 2) cosine duplicates among survivors
+            live = [(nid, name) for nid, name, _ in rows if nid not in gone]
+            for i in range(len(live)):
+                a = live[i][0]
+                if a in gone:
+                    continue
+                for j in range(i + 1, len(live)):
+                    b = live[j][0]
+                    if b in gone:
+                        continue
+                    sim = float(np.dot(emb[a], emb[b]) / (norms[a] * norms[b]))
+                    if sim >= sim_threshold:
+                        keep, drop = canonical(a, b)
+                        merges.append((keep, drop)); gone.add(drop)
+            applied = 0
+            try:
+                for keep, drop in merges:
+                    if applied >= max_merges:
+                        break
+                    self.storage.merge_entities(keep, drop)
+                    applied += 1
+            except Exception as e:
+                log.error("merge failed after %d applied: %s", applied, e)
+            finally:
+                if applied > 0:
+                    self._load_graph()      # resync working graph after mutation
+            return applied
+        except Exception as e:
+            log.error("merge_duplicate_concepts failed: %s", e)
+            return 0
+
+    def build_hierarchy(self, namer, *, cluster_threshold: float = 0.55,
+                        min_cluster_size: int = 2, max_new_parents: int = 20) -> int:
+        """Cluster concept nodes and give each new cluster a named category parent
+        (children linked via is_a). Reuses an existing category whose centroid is
+        close enough. Returns parents created. Fail-soft."""
+        try:
+            rows = self.storage.concepts_with_embeddings()
+            if len(rows) < min_cluster_size:
+                return 0
+            ids = [nid for nid, _, _ in rows]
+            names = {nid: nm for nid, nm, _ in rows}
+            vecs = {nid: e for nid, _, e in rows}
+            norms = {nid: (float(np.linalg.norm(e)) or 1.0) for nid, e in vecs.items()}
+
+            def cos(a, b):
+                return float(np.dot(vecs[a], vecs[b]) / (norms[a] * norms[b]))
+
+            sim_g = nx.Graph()
+            sim_g.add_nodes_from(ids)
+            for i in range(len(ids)):
+                for j in range(i + 1, len(ids)):
+                    if cos(ids[i], ids[j]) >= cluster_threshold:
+                        sim_g.add_edge(ids[i], ids[j])
+
+            # existing category centroids for reuse
+            cats = [(n.id, n.name, n.embedding)
+                    for n in self.storage.all_entities()
+                    if n.type == "category" and n.embedding is not None]
+
+            created = 0
+            centroids_to_store: list[tuple[str, np.ndarray]] = []
+            for comp in nx.connected_components(sim_g):
+                comp = [c for c in comp if c in vecs]
+                if len(comp) < min_cluster_size:
+                    continue
+                centroid = np.mean([vecs[c] for c in comp], axis=0)
+                cn = float(np.linalg.norm(centroid)) or 1.0
+                # reuse an existing category if its centroid is close enough
+                reused = None
+                for _, cname, cemb in cats:
+                    en = float(np.linalg.norm(cemb)) or 1.0
+                    if float(np.dot(centroid, cemb) / (cn * en)) >= cluster_threshold:
+                        reused = cname
+                        break
+                is_new = False
+                if reused is None:
+                    if created >= max_new_parents:
+                        continue
+                    label = (namer([names[c] for c in comp]) or "").strip()
+                    if not label:
+                        continue
+                    reused = label
+                    created += 1
+                    is_new = True
+                for c in comp:
+                    sim = float(np.dot(vecs[c], centroid) / (norms[c] * cn))
+                    self.relate(names[c], "is_a", reused,
+                                dst_type="category", weight_delta=max(0.1, sim))
+                # After relates, store the cluster centroid for future reuse
+                if is_new:
+                    centroids_to_store.append((reused, centroid))
+
+            # Now overwrite centroids with the true cluster embeddings
+            for label, centroid in centroids_to_store:
+                self.storage.upsert_entity(label, "category", embedding=centroid)
+
+            if created:
+                self._load_graph()
+            return created
+        except Exception as e:
+            log.error("build_hierarchy failed: %s", e)
+            return 0
 
     # ---- helpers ----------------------------------------------------------
     def _edge_weight(self, src: int, dst: int, relation: str) -> float | None:
