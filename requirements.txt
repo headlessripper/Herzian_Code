@@ -1,5 +1,8 @@
 --extra-index-url https://download.pytorch.org/whl/cu121
 # torch cu121 build; falls back to CPU wheels on machines without CUDA
+--extra-index-url https://abetlen.github.io/llama-cpp-python/whl/cu121
+# llama-cpp-python prebuilt CUDA 12.1 wheel (0.3.4 is the last release with one);
+# on a CPU-only machine set ALPHA_LLM_GPU_LAYERS=0
 annotated-doc==0.0.5
 anyio==4.14.2
 attrs==26.1.0
@@ -29,7 +32,7 @@ itsdangerous==2.2.0
 Jinja2==3.1.6
 joblib==1.5.3
 kokoro-onnx==0.6.1
-llama_cpp_python==0.3.35
+llama_cpp_python==0.3.4
 markdown-it-py==4.2.0
 MarkupSafe==3.0.3
 mdurl==0.1.2
