@@ -4,6 +4,11 @@ Alpha.gguf
 Llama-3-Groq-8B-Tool-Use-Q4_K_M.gguf
 *.json
 all-MiniLM-L12-v2/
+models/
+
+# An individual's live state + runtime logs
+state/
+logs/
 
 # Python
 __pycache__/

@@ -1,0 +1,751 @@
+"""GlobalWorkspace the centerpiece: one integrated cognitive moment per turn.
+
+It gathers what surfaces (recent dialogue + recalled memory), fuses it with identity
+and mood into a single natural reply, then reflects encoding what mattered and
+letting the exchange shift affect. Conversation is what the mind does; recall and
+encoding are reflexes around it, not chosen actions.
+"""
+
+from __future__ import annotations
+
+import logging
+import re
+
+import numpy as np
+
+from Memory_Drive.Working.working_memory import WorkingMemory
+from Memory_Drive.Episodic.episodic import EpisodicMemory
+from Memory_Drive.Working.salience import SalienceGate
+from Motivation_Drive.Reward.reward import text_valence as _valence
+from Motivation_Drive.Reward.reward import RewardSignal
+
+log = logging.getLogger("alpha.cognition")
+
+# Sentinel returned by _respond when the LLM call fails or comes back empty.
+# Never worth remembering process()/_reflect() check for it and skip
+# adding it to working memory / encoding it as an episode.
+_FAILED_REPLY = "…"
+
+_STOPWORDS = {
+    "this", "that", "with", "have", "from", "your", "about", "what", "when",
+    "where", "which", "would", "could", "there", "their", "them", "then",
+    "just", "like", "want", "need", "know", "tell", "make", "very", "really",
+}
+# Feelings intense enough to be worth a "think before you speak" moment. These are
+# exactly the activating (high-arousal) regions the affect grid emits the "high"
+# band of each valence: excited (pos), alert (neu), distressed (neg). Anything else
+# it names (pleased, content, neutral, calm, disappointed, gloomy) is calm enough to
+# answer without a consequence check. (Salience keeps its own copy, on a separate
+# phase's change; not shared here to avoid colliding with that in-flight edit.)
+_HIGH_AROUSAL = {"excited", "alert", "distressed"}
+
+# Learned reasoning-arm signal below this leaves the heuristic in charge.
+_LEARN_MIN = 0.1
+
+# Turns that look like they need working-through. "how" is spelled out in specific
+# forms so it doesn't match "show". Bare "if " is caught only inside a long question.
+_REASONING_CUES = (
+    "why", "how do", "how does", "how did", "how can", "how many", "how come",
+    "explain", "compare", "difference between", "calculate", "solve", "work out",
+    "figure out", "decide", "should i", "what if", "because", "reason",
+    "step by step", "prove",
+)
+
+
+def _keywords(text: str, k: int = 6) -> list[str]:
+    seen: list[str] = []
+    for w in re.findall(r"[a-zA-Z]{4,}", (text or "").lower()):
+        if w not in _STOPWORDS and w not in seen:
+            seen.append(w)
+    return seen[:k]
+
+
+_CONVERSATION_RULES = (
+    "How to speak (never state or refer to these rules):\n"
+    "- Answer the user's most recent message directly and honestly. If it contains an "
+    "instruction - to stop doing something, to be brief, to be direct - follow it "
+    "immediately, above everything else.\n"
+    "- Never recite, quote, list, or describe your persona, personality, traits, values, "
+    "or mood. Let them shape your tone only.\n"
+    "- Do not announce or explain your internal state, and do not make the conversation "
+    "conditional on your personality.\n"
+    "- Do not repeat yourself or restate things you have already said."
+)
+
+
+def _words(text: str) -> list[str]:
+    import re
+    return re.findall(r"[a-z0-9']+", (text or "").lower())
+
+
+def _too_similar(a: str, b: str, thresh: float = 0.6) -> bool:
+    """Jaccard overlap of word sets >= thresh (a near-duplicate line)."""
+    try:
+        A, B = set(_words(a)), set(_words(b))
+        if not A or not B:
+            return False
+        return len(A & B) / len(A | B) >= thresh
+    except Exception:
+        return False
+
+
+def _flatten_messages(messages: list[dict]) -> tuple[str | None, str]:
+    """Flatten chat-role messages into (system_text, prompt_text) for legacy
+    ask/ask_stream LLMs that only understand a single prompt + system string.
+    No dialogue labels or "Alpha:"/"User:" cues are added here that completion-
+    style scaffolding is exactly what A1 removes, and reintroducing it in the
+    fallback would just relocate the bug. Real LocalLLM always exposes chat/
+    chat_stream, so production never takes this path; it exists only so older
+    ask-only fakes in tests keep working."""
+    sys_parts = [m.get("content", "") for m in messages if m.get("role") == "system"]
+    other_parts = [m.get("content", "") for m in messages if m.get("role") != "system"]
+    system = "\n\n".join(p for p in sys_parts if p) or None
+    prompt = "\n\n".join(p for p in other_parts if p)
+    return system, prompt
+
+
+def _echoes_persona(text: str, identity) -> bool:
+    """True if `text` shares a run of >= 6 consecutive words with the identity's
+    self_narrative (i.e. it is reciting the persona)."""
+    try:
+        nar = getattr(identity, "self_narrative", "") if identity is not None else ""
+        nw, tw = _words(nar), _words(text)
+        if len(nw) < 6:
+            return False
+        joined = " ".join(tw)
+        return any(" ".join(nw[i:i + 6]) in joined for i in range(len(nw) - 5))
+    except Exception:
+        return False
+
+
+class GlobalWorkspace:
+    def __init__(self, llm, memory, affect=None, identity=None, narrate=None,
+                 working=None, episodic=None, salience=None,
+                 self_model=None, user_model=None, drives=None, simulator=None,
+                 controller=None, reasoning_policy=None, predictor=None,
+                 appraiser=None, thresholds=None):
+        self.llm = llm
+        self.memory = memory
+        self.affect = affect
+        self.identity = identity
+        self.narrate = narrate or (lambda kind, text: None)
+        self.working = working or WorkingMemory()
+        self.episodic = episodic or EpisodicMemory(memory)
+        self.salience = salience or SalienceGate()
+        self.self_model = self_model
+        self.user_model = user_model
+        self.drives = drives
+        self.simulator = simulator
+        self.controller = controller
+        self.reasoning_policy = reasoning_policy
+        self.predictor = predictor
+        self.appraiser = appraiser
+        self.thresholds = thresholds
+        if self.appraiser is not None:
+            try:
+                self.memory.set_extractor(self.appraiser.concepts_of)
+            except Exception as e:
+                log.error("set_extractor failed: %s", e)
+        # Adaptive encode/recall thresholds, if a ThresholdStore was supplied; else
+        # None so every appraisal-guarded gate below falls back to its own default.
+        self._encode_thr = (self.thresholds.get("encode", 0.5, 0.2, 0.9)
+                            if self.thresholds is not None else None)
+        self._recall_thr = (self.thresholds.get("recall", 0.5, 0.2, 0.9)
+                            if self.thresholds is not None else None)
+        self._build_bridge_thr()
+        self._reward = RewardSignal()
+        self._reasoning_choice = None   # (bucket, arm) chosen this turn, or None
+        self._last_cue = None           # previous turn's embedding, for the predictor
+        self._appraisal = None          # this turn's Appraisal, or None (computed in process())
+        self._prev_surprise = 1.0       # last turn's learned_surprise, for predictive-usefulness
+        self._last_recall_acts = []     # activations of concepts recalled last turn
+        self._last_bridge_acts = []     # activations of surviving *bridged* concepts, last turn
+
+    def _build_bridge_thr(self):
+        """Adaptive gate for cross-episode (bridged) concept recall -- a higher-noise
+        bar than direct recall, since bridged concepts arrived via is_a inference
+        rather than a direct seed match. None (no gate) when no ThresholdStore was
+        supplied, matching _encode_thr/_recall_thr's fallback."""
+        self._bridge_thr = (self.thresholds.get("bridge", 0.35, 0.1, 0.7)
+                            if getattr(self, "thresholds", None) else None)
+
+    # ---- the turn ---------------------------------------------------------
+    def process(self, user_text: str) -> str:
+        user_text = (user_text or "").strip()
+        if not user_text:
+            return ""
+
+        self._reasoning_choice = None
+        self.working.add("user", user_text)
+        self._say_thought(f'perceiving "{user_text}"')
+
+        self._appraisal = None
+        if self.appraiser is not None:
+            try:
+                self._appraisal = self.appraiser.appraise(
+                    user_text, recalled=[], history=self.working.as_context(),
+                    surprise=None)          # surprise is filled in _reflect; novelty here is 0
+            except Exception as e:
+                log.error("appraisal failed: %s", e)
+                self._appraisal = None
+
+        cues = _keywords(user_text)
+        if self.appraiser is not None:
+            # THE SEAM: concept-spread recall is the single path once an appraiser
+            # is wired. With appraiser=None this branch never runs, so the
+            # controller/_recall_semantic path below stays byte-identical.
+            recalled = self._recall_concepts(user_text)
+        elif self.controller is not None:
+            try:
+                recalled = self.controller.retrieve_texts(user_text, k=5)
+            except Exception as e:
+                log.error("controller retrieve failed, using fallback: %s", e)
+                recalled = self._recall_semantic(user_text) + [e2.text for e2 in self._recall_episodes(user_text)]
+        else:
+            recalled = self._recall_semantic(user_text) + [e2.text for e2 in self._recall_episodes(user_text)]
+        # Dedupe while preserving order
+        deduped = []
+        for r in recalled:
+            if r not in deduped:
+                deduped.append(r)
+        recalled = deduped
+        if recalled:
+            self._say_thought("recalling: " + "; ".join(recalled[:2]))
+
+        confidence = self.self_model.assess(recalled, self._feeling()) if self.self_model else None
+        if confidence is not None:
+            self._say_thought(f"confidence: {confidence.level} {confidence.reason}")
+
+        reply = self._respond(user_text, recalled, confidence)
+        if reply != _FAILED_REPLY:
+            self.working.add("alpha", reply)
+
+        self._reflect(user_text, reply, recalled, cues)
+        reply = self._maybe_wonder(reply)
+        return reply
+
+    # ---- recall -----------------------------------------------------------
+    def _recall_semantic(self, text: str) -> list[str]:
+        try:
+            return list(self.memory.recall(text, reinforce=False).observations[:4])
+        except Exception as e:
+            log.error("semantic recall failed: %s", e)
+            return []
+
+    def _recall_episodes(self, text: str):
+        try:
+            return self.episodic.recall(text, k=3)
+        except Exception as e:
+            log.error("episodic recall failed: %s", e)
+            return []
+
+    # ---- concept encode / concept-spread recall ---------------------------
+    def _seed_similar(self, concepts: list[str], k: int = 3, floor: float = 0.5) -> None:
+        """For each concept, relate it to its top-k most cosine-similar existing
+        graph nodes (>= floor). Fail-soft per concept one bad embed never stops
+        the rest."""
+        if not concepts:
+            return
+        import numpy as np
+        emb = self.memory.embedder
+        for c in concepts:
+            try:
+                cv = emb.embed(c); cn = np.linalg.norm(cv)
+                if cn == 0:
+                    continue
+                sims = []
+                for nid, data in self.memory.graph.nodes(data=True):
+                    nm = data.get("name"); ev = data.get("embedding")
+                    if not nm or nm == c or ev is None:
+                        continue
+                    en = np.linalg.norm(ev)
+                    if en:
+                        sims.append((nm, float(np.dot(cv, ev) / (cn * en))))
+                for nm, s in sorted(sims, key=lambda x: x[1], reverse=True)[:k]:
+                    if s >= floor:
+                        self.memory.relate(c, "similar_to", nm, weight_delta=s)
+            except Exception:
+                continue
+
+    def _recall_concepts(self, user_text: str) -> list[str]:
+        """Concept-spread recall: cue -> vector seeds -> spreading activation ->
+        activation-gated concepts -> observations, re-ranked by recency + emotional
+        congruence. Fail-soft to []."""
+        try:
+            res = self.memory.recall(user_text)
+        except Exception as e:
+            log.error("concept recall failed: %s", e)
+            self._last_recall_acts = []     # no stale activations for _reflect to train on
+            self._last_bridge_acts = []
+            return []
+        thr = self._recall_thr.value if self._recall_thr else 0.0
+        # Bridged concepts (reached via is_a inference, not a direct seed) clear a
+        # separate, higher-noise bar; direct concepts keep the existing recall gate.
+        # With no ThresholdStore, _bridge_thr is None and bridged falls back to the
+        # same `thr`/0.0 gate as direct concepts -- byte-identical to before this task.
+        bthr = self._bridge_thr.value if getattr(self, "_bridge_thr", None) else thr
+        concepts = []
+        bridge_acts = []
+        for c in res.concepts:
+            bar = bthr if getattr(c, "bridged", False) else thr
+            if c.activation >= bar:
+                concepts.append(c)
+                if getattr(c, "bridged", False):
+                    bridge_acts.append(c.activation)
+        # Remembered for predictive-usefulness learning in _reflect: the recall
+        # threshold is credited/debited based on whether this turn's surfaced
+        # activations actually paid off (see _reflect).
+        self._last_recall_acts = [c.activation for c in concepts]
+        self._last_bridge_acts = bridge_acts
+        obs = res.observations
+        try:
+            from Memory_Drive.Engine.memory_engine import rerank_by_recency_emotion
+            obs = rerank_by_recency_emotion(res, self.affect, memory=self.memory)
+        except Exception:
+            pass
+        return obs[:5]
+
+    # ---- reasoning --------------------------------------------------------
+    def _needs_reasoning(self, user_text: str) -> bool:
+        """True when a turn looks like it needs working-through: a reasoning cue, or a
+        genuinely multi-clause / long question. Greetings and small-talk return False."""
+        t = (user_text or "").strip().lower()
+        if len(t.split()) < 4:
+            return False
+        if any(cue in t for cue in _REASONING_CUES):
+            return True
+        return t.endswith("?") and (len(t.split()) >= 12 or " and " in t or " or " in t)
+
+    def _situation_bucket(self, user_text: str) -> str:
+        t = (user_text or "").strip().lower()
+        for cue in _REASONING_CUES:
+            if cue in t:
+                return f"cue:{cue.strip()}"
+        return "long_q" if t.endswith("?") else "plain"
+
+    def _should_reason(self, user_text: str):
+        """(decision, bucket). Heuristic is the prior; a learned arm overrides once a bucket
+        has signal >= _LEARN_MIN."""
+        bucket = self._situation_bucket(user_text)
+        appraisal = getattr(self, "_appraisal", None)
+        prior = (bool(appraisal.needs_reasoning) if appraisal is not None
+                else self._needs_reasoning(user_text))
+        if self.reasoning_policy is None:
+            return prior, bucket
+        try:
+            r = self.reasoning_policy.bias(bucket, "reason")
+            d = self.reasoning_policy.bias(bucket, "answer_directly")
+        except Exception:
+            return prior, bucket
+        if max(r, d) < _LEARN_MIN:
+            return prior, bucket
+        return (r >= d), bucket
+
+    def _reason(self, user_text, recalled, history) -> list[str]:
+        """Reason toward an answer in a few short steps. Returns the steps (the caller
+        narrates each as a thought). Fails soft to [] the caller then answers directly."""
+        parts = []
+        if recalled:
+            parts.append("Relevant things you recall:\n" + "\n".join(f"- {r}" for r in recalled[:5]))
+        if history:
+            parts.append(history)
+        parts.append("Question:\n" + user_text)
+        parts.append("Think it through in a few short steps before answering. "
+                     "Write ONE short step per line. Do not write the final answer yet.")
+        try:
+            raw = self.llm.ask("\n\n".join(parts), system=self._persona(),
+                               max_tokens=120, temperature=0.5)
+        except Exception as e:
+            log.error("reasoning pass failed: %s", e)
+            return []
+        steps = []
+        for line in (raw or "").splitlines():
+            s = line.strip().lstrip("-*0123456789.) ").strip()
+            if s:
+                steps.append(s)
+            if len(steps) >= 5:
+                break
+        return steps
+
+    # ---- integrate / respond ---------------------------------------------
+    def _chat(self, messages, stop=None, stream=False, max_tokens=200, temperature=0.7):
+        """Send chat-role messages to the model. Prefers real per-turn chat/chat_stream
+        (the actual bugfix no more feeding a chat model one giant completion-style
+        blob); falls back to legacy ask/ask_stream, flattening messages into a system
+        string + a plain prompt, so pre-chat FakeLLMs in older tests keep working.
+        Real LocalLLM always exposes chat/chat_stream, so production never takes the
+        fallback path."""
+        on_token = (lambda t: self.narrate("reply_delta", t)) if stream else None
+        # A reasoning model's chain-of-thought streams to its own channel so the
+        # UI can show it live in the side panel, kept out of the reply bubble.
+        on_think = (lambda t: self.narrate("reasoning", t)) if stream else None
+        if stream and hasattr(self.llm, "chat_stream"):
+            return self.llm.chat_stream(messages, max_tokens=max_tokens,
+                                        temperature=temperature, stop=stop,
+                                        on_token=on_token, on_think=on_think)
+        if hasattr(self.llm, "chat"):
+            return self.llm.chat(messages, max_tokens=max_tokens,
+                                 temperature=temperature, stop=stop)
+        system, prompt = _flatten_messages(messages)
+        if stream and hasattr(self.llm, "ask_stream"):
+            return self.llm.ask_stream(prompt, system=system, on_token=on_token,
+                                       max_tokens=max_tokens, temperature=temperature)
+        return self.llm.ask(prompt, system=system, max_tokens=max_tokens,
+                            temperature=temperature)
+
+    def _respond(self, user_text: str, recalled: list[str], confidence=None) -> str:
+        system = self._persona()
+        if confidence is not None and self.self_model is not None:
+            hint = self.self_model.hedging_hint(confidence)
+            if hint:
+                system = (system + "\n\n" + hint) if system else hint
+
+        context_bits = []
+        if self.user_model is not None:
+            you = self.user_model.summary()
+            if you:
+                # summary() carries its own soft, don't-recite framing; passed through
+                # as-is so the model treats it as a loose impression, not a dossier.
+                context_bits.append(you)
+        if recalled:
+            context_bits.append("Things you recall (context don't quote them):\n"
+                                + "\n".join(f"- {r}" for r in recalled[:5]))
+
+        do_reason, _bucket = self._should_reason(user_text)
+        self._reasoning_choice = (_bucket, "reason" if do_reason else "answer_directly")
+        if do_reason:
+            reasoning = self._reason(user_text, recalled, self.working.as_context())
+            for step in reasoning:
+                self._say_thought(step)          # visible in the thought-stream
+            if reasoning:
+                context_bits.append("Your reasoning so far (use it, don't recite it):\n"
+                                    + "\n".join(f"- {s}" for s in reasoning))
+
+        # Real chat turns, not one completion-style blob: persona/rules as system,
+        # recalled/reasoning as a second system context note, working history as
+        # alternating user/assistant turns, and the current message as the final
+        # user turn no "Alpha:" cue anywhere for the model to script off of.
+        messages = [{"role": "system", "content": system or "You are Alpha."}]
+        if context_bits:
+            messages.append({"role": "system", "content": "\n\n".join(context_bits)})
+        messages.extend(self.working.as_messages())
+        # process() already adds this turn to working memory before calling
+        # _respond, so as_messages() above may already end with this exact
+        # user turn only append it if it isn't already the trailing message,
+        # otherwise the model sees the same turn twice, back to back, on every
+        # real production turn (task 2 review, Finding 2).
+        if not (messages and messages[-1]["role"] == "user"
+                and messages[-1]["content"] == user_text):
+            messages.append({"role": "user", "content": user_text})
+
+        name = getattr(self.identity, "name", "Alpha") if self.identity else "Alpha"
+        stop = ["\nUser:", "\nAlpha:", f"\n{name}:"]
+        try:
+            from Language_Drive.LLMRunner.llm import budget_messages
+            messages = budget_messages(messages, max_tokens=1600)
+        except Exception:
+            pass
+
+        try:
+            reply = self._chat(messages, stop, stream=True)
+            reply = (reply or "").strip()
+        except Exception as e:
+            log.error("LLM response failed: %s", e)
+            reply = ""
+
+        if self.simulator is not None and self._feeling() in _HIGH_AROUSAL:
+            try:
+                note = self.simulator.consequence_check(user_text, reply, self.llm)
+                if note:
+                    self._say_thought(f"(imagining how that lands) {note}")
+            except Exception as e:
+                log.error("consequence check failed: %s", e)
+
+        return reply or _FAILED_REPLY  # never empty
+
+    def _persona(self):
+        base = None
+        if self.identity is not None:
+            try:
+                base = self.identity.system_prompt()
+            except Exception:
+                base = None
+        feeling = self._feeling()
+        if base and feeling:
+            base += (f"\n\nRight now you feel {feeling}. Let that color your tone "
+                     "naturally, without naming it.")
+        if base:
+            return base + "\n\n" + _CONVERSATION_RULES
+        return _CONVERSATION_RULES
+
+    def _feeling(self):
+        if self.affect is None:
+            return None
+        try:
+            return self.affect.emotion()
+        except Exception:
+            return None
+
+    def _gist(self, user_text, reply, feeling):
+        """One short third-person gist of the exchange what it was ABOUT, not its words.
+        Fails soft to a stripped, non-dialogue summary (never the [user]/[alpha] markers)."""
+        prompt = ("Summarize this exchange in ONE short third-person sentence what it was about, "
+                  "not a quote. No dialogue markers.\n"
+                  f"Person: {user_text}\nAlpha: {reply}")
+        try:
+            g = self.llm.ask(prompt, system=None, max_tokens=40, temperature=0.3)
+            g = (g or "").strip()
+            if g:
+                return g.splitlines()[0].strip()
+        except Exception as e:
+            log.error("gist failed: %s", e)
+        felt = f" (felt {feeling})" if feeling else ""
+        return f"{user_text} {reply}{felt}"
+
+    # ---- reflect / encode -------------------------------------------------
+    def _reflect(self, user_text: str, reply: str, recalled: list[str],
+                 cues: list[str]) -> None:
+        feeling = self._feeling()
+        # getattr guard: some tests construct a GlobalWorkspace via __new__(),
+        # bypassing __init__ and never setting _appraisal fail soft to None
+        # rather than crash, exactly like every other optional collaborator here.
+        appraisal = getattr(self, "_appraisal", None)
+
+        # Plastic organ first: predict prev->now, learn, surface the surprise.
+        # Runs before salience so the learned signal can gate encoding.
+        learned_surprise = None
+        if self.predictor is not None:
+            try:
+                cue = self._embed_turn(user_text)
+                if cue is not None:
+                    if self._last_cue is not None:
+                        learned_surprise = self.predictor.learn(self._last_cue, cue)
+                        self._say_thought(f"surprise {learned_surprise:.2f}")
+                    self._last_cue = cue
+                    try:
+                        self.predictor.save()
+                    except Exception:
+                        pass
+            except Exception as e:
+                log.error("predictor step failed: %s", e)
+                learned_surprise = None
+
+        try:
+            if appraisal is not None:
+                encode_thr = getattr(self, "_encode_thr", None)
+                sal = self.salience.assess(user_text, recalled, feeling,
+                                           surprise=learned_surprise,
+                                           worth_remembering=appraisal.worth_remembering,
+                                           encode_threshold=(encode_thr.value
+                                                             if encode_thr is not None else None))
+            else:
+                sal = self.salience.assess(user_text, recalled, feeling,
+                                           surprise=learned_surprise)
+        except Exception as e:
+            log.error("salience failed: %s", e)
+            sal = None
+        if sal is not None and sal.worth_encoding and reply != _FAILED_REPLY:
+            try:
+                val = getattr(self.affect, "valence", None) if self.affect is not None else None
+                aro = getattr(self.affect, "arousal", None) if self.affect is not None else None
+                # THE SEAM: once an appraiser is wired, live encoding stores the
+                # turn under its APPRAISED concepts (e.g. "math"), not the raw
+                # keyword cues -- that's what lets a later, textually-unrelated
+                # turn find it via concept-spread recall (falls back to cues
+                # only if the appraiser produced no concepts this turn). With
+                # appraiser=None this is byte-identical to before: mentions=cues.
+                mentions = ((appraisal.concepts or cues) if appraisal is not None
+                           else cues)
+                self.episodic.encode(user_text, reply, feeling, mentions=mentions,
+                                     valence=val, arousal=aro,
+                                     gist=self._gist(user_text, reply, feeling))
+                if appraisal is not None:
+                    self._seed_similar(appraisal.concepts)   # semantic seeding edges
+                self.memory.checkpoint()
+                self._say_thought(f"remembering this ({sal.reason})")
+            except Exception as e:
+                log.error("encode failed: %s", e)
+
+        if self.user_model is not None:
+            try:
+                if appraisal is not None:
+                    self.user_model.note(user_text, facts=appraisal.salient_facts)
+                else:
+                    self.user_model.note(user_text)
+            except Exception as e:
+                log.error("user model note failed: %s", e)
+        if self.self_model is not None:
+            try:
+                self.self_model.record(self.self_model.assess(recalled, feeling))
+            except Exception as e:
+                log.error("self model record failed: %s", e)
+
+        if self.affect is not None:
+            try:
+                novelty = learned_surprise if learned_surprise is not None \
+                    else (1.0 if not recalled else 0.3)
+                new_feeling = self.affect.update(surprise=novelty,
+                                                 rpe=_valence(user_text))
+                self.narrate("feeling", new_feeling)
+            except Exception as e:
+                log.error("affect update failed: %s", e)
+
+        if self.drives is not None:
+            try:
+                novelty = learned_surprise if learned_surprise is not None \
+                    else (1.0 if not recalled else 0.3)
+                subject = cues[0] if cues else ""
+                if appraisal is not None:
+                    # THE SEAM: only on an appraiser-wired turn does drives get
+                    # an appraised concept (preferred over the raw keyword
+                    # token) and a per-turn homeostatic decay -- with
+                    # appraiser=None this stays the exact call it always was.
+                    concept = appraisal.concepts[0] if appraisal.concepts else None
+                    self.drives.observe(novelty, interacted=True, subject=subject,
+                                        concept=concept)
+                    try:
+                        self.drives.decay_step()
+                    except Exception as e:
+                        log.error("drives decay_step failed: %s", e)
+                else:
+                    self.drives.observe(novelty, interacted=True, subject=subject)
+            except Exception as e:
+                log.error("drives observe failed: %s", e)
+
+        if self.reasoning_policy is not None and self._reasoning_choice is not None:
+            try:
+                bucket, arm = self._reasoning_choice
+                outcome_valence = (appraisal.sentiment if appraisal is not None
+                                   else _valence(user_text))
+                reward = self._reward.evaluate(
+                    outcome_valence,
+                    confidence=(self.self_model.assess(recalled, feeling)
+                                if self.self_model is not None else None))
+                self.reasoning_policy.reinforce(bucket, arm, reward)
+            except Exception as e:
+                log.error("reasoning reinforce failed: %s", e)
+
+        # ---- predictive-usefulness threshold learning -----------------------
+        # THE SEAM: every line below is guarded on the relevant threshold AND
+        # appraisal being present, so with appraiser=None/thresholds=None this
+        # whole block is a no-op and _reflect stays byte-identical to before.
+        # getattr guards (as above) protect the __new__-bypass test instances.
+        prev_surprise = getattr(self, "_prev_surprise", 1.0)
+        recall_thr = getattr(self, "_recall_thr", None)
+        encode_thr = getattr(self, "_encode_thr", None)
+        # `appraisal.relevance` is computed in process() against recalled=[]
+        # (recall hasn't run yet at that point in the turn), so it is
+        # permanently 0.0 and unusable as a usefulness signal here. Recompute
+        # relevance against THIS turn's ACTUAL recalled context instead --
+        # fail-soft to 0.0, exactly like Appraiser.relevance/_relevance already
+        # are, so a bad embed/appraiser here never breaks the turn.
+        turn_relevance = 0.0
+        if appraisal is not None and self.appraiser is not None:
+            try:
+                turn_relevance = self.appraiser.relevance(user_text, recalled)
+            except Exception as e:
+                log.error("turn relevance recompute failed: %s", e)
+                turn_relevance = 0.0
+        if (recall_thr is not None and appraisal is not None
+                and learned_surprise is not None):
+            # Recall was useful if what surfaced was relevant AND surprise
+            # dropped vs last turn. learned_surprise is only compared once we
+            # know it isn't None -- never compare a float threshold to None.
+            useful = (turn_relevance >= 0.4) and (learned_surprise < prev_surprise)
+            for c in getattr(self, "_last_recall_acts", []):
+                try:
+                    recall_thr.observe(sample=c, useful=useful)
+                except Exception as e:
+                    log.error("recall threshold observe failed: %s", e)
+        bridge_thr = getattr(self, "_bridge_thr", None)
+        if bridge_thr is not None and appraisal is not None:
+            # Bridged (cross-episode, is_a-inferred) concepts are credited on
+            # relevance alone -- same rule as recall's relevance leg, without the
+            # surprise-drop requirement (bridged concepts are noisier evidence).
+            for a in getattr(self, "_last_bridge_acts", []):
+                try:
+                    bridge_thr.observe(sample=a, useful=(turn_relevance >= 0.4))
+                except Exception as e:
+                    log.error("bridge threshold observe failed: %s", e)
+        if encode_thr is not None and appraisal is not None:
+            try:
+                high_arousal = feeling in _HIGH_AROUSAL
+                encode_thr.observe(
+                    sample=appraisal.worth_remembering,
+                    useful=(turn_relevance >= 0.4
+                            or abs(appraisal.sentiment) >= 0.5
+                            or high_arousal))
+            except Exception as e:
+                log.error("encode threshold observe failed: %s", e)
+        if learned_surprise is not None:
+            self._prev_surprise = learned_surprise
+        if getattr(self, "thresholds", None) is not None:
+            try:
+                self.thresholds.save()
+            except Exception:
+                pass
+
+    def _embed_turn(self, text: str):
+        """Embed a turn into the organ's cue space; None on any failure."""
+        try:
+            emb = self.memory.embedder.embed(text)
+        except Exception as e:
+            log.error("turn embed failed: %s", e)
+            return None
+        v = np.asarray(emb, dtype=np.float32).ravel()
+        return v if v.size and np.all(np.isfinite(v)) else None
+
+    # ---- narration --------------------------------------------------------
+    def _say_thought(self, text: str) -> None:
+        try:
+            self.narrate("thought", text)
+        except Exception:
+            pass
+
+    # ---- curiosity / spontaneity -------------------------------------------
+    def _maybe_wonder(self, reply: str) -> str:
+        """If this turn sparked genuine curiosity, append a brief, specific wondering —
+        Alpha's reflex to a novel thing, in the same breath. Cooldown-gated inside the
+        DriveSystem so it isn't every turn. Fails soft."""
+        if self.drives is None:
+            return reply
+        imp = self.drives.reflex()
+        if imp is None:
+            return reply
+        try:
+            follow = self.llm.ask(imp.seed, system=self._persona(), max_tokens=60, temperature=0.8)
+            follow = (follow or "").strip()
+        except Exception as e:
+            log.error("curiosity follow-up failed: %s", e)
+            return reply
+        if not follow or _too_similar(follow, reply) or _echoes_persona(follow, self.identity):
+            return reply  # no stray / repeated / persona-reciting second line
+        self._say_thought(f"(curious) {follow}")
+        return f"{reply}\n\n{follow}"
+
+    def self_initiate(self, seed: str) -> str:
+        """Compose a self-initiated line from an impulse seed, in persona and aware of
+        recent dialogue, without treating the seed as a user utterance. Adds only
+        Alpha's line to working memory. Fails soft to ''."""
+        system = self._persona()
+        messages = [{"role": "system", "content": system or "You are Alpha."}]
+        messages.extend(self.working.as_messages())
+        messages.append({"role": "user", "content": seed})
+
+        name = getattr(self.identity, "name", "Alpha") if self.identity else "Alpha"
+        stop = ["\nUser:", "\nAlpha:", f"\n{name}:"]
+        try:
+            from Language_Drive.LLMRunner.llm import budget_messages
+            messages = budget_messages(messages, max_tokens=1600)
+        except Exception:
+            pass
+
+        try:
+            line = self._chat(messages, stop, stream=False, max_tokens=120, temperature=0.85)
+            line = (line or "").strip()
+        except Exception as e:
+            log.error("self_initiate failed: %s", e)
+            return ""
+        if line:
+            self.working.add("alpha", line)
+        return line

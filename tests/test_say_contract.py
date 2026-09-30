@@ -1,4 +1,4 @@
-import Alpha
+from Core import Alpha
 
 
 def _brain():

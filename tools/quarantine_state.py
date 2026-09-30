@@ -76,4 +76,6 @@ def main(apply=False):
 
 if __name__ == "__main__":
     import sys
+    # Operates on the live state files, which live in <project>/state/.
+    os.chdir(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "state"))
     main(apply="--apply" in sys.argv)

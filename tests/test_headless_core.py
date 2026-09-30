@@ -2,7 +2,7 @@ import inspect
 
 
 def test_alpha_imports_headless_without_pyside6():
-    import Alpha  # must not raise (currently NameError on QObject)
+    from Core import Alpha  # must not raise (currently NameError on QObject)
     # the dangling GUI helpers are gone
     for name in ("_ReplySignals", "_ReplyWorker", "UISignals", "_LoaderShim"):
         assert not hasattr(Alpha, name), f"{name} should have been deleted"
@@ -12,7 +12,7 @@ def test_alpha_imports_headless_without_pyside6():
 
 
 def test_brain_has_no_window_param_and_does_not_block_on_init():
-    import Alpha
+    from Core import Alpha
     params = inspect.signature(Alpha.Brain.__init__).parameters
     assert "window" not in params, "Brain.__init__ must not take a window"
     # __init__ must not block on the voice loop
@@ -22,7 +22,7 @@ def test_brain_has_no_window_param_and_does_not_block_on_init():
 
 
 def test_event_sink_routes_and_is_failsoft():
-    import Alpha
+    from Core import Alpha
     got = []
     Alpha.set_event_sink(lambda name, value: got.append((name, value)))
     try:

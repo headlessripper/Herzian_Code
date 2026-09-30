@@ -128,7 +128,7 @@ flowchart TD
     WS --> R[Reply + inner monologue]
 ```
 
-The **GlobalWorkspace** (`Cognition/workspace.py`) is the centerpiece: it stages
+The **GlobalWorkspace** (`Executive_Drive/Workspace/workspace.py`) is the centerpiece: it stages
 one integrated moment per turn gathering what surfaces (recent dialogue +
 recalled memory), letting the organs weigh in, forming a reply through the
 language cortex, then reflecting (learning, feeling, remembering) afterward.
@@ -250,34 +250,46 @@ Everything runs locally. No cloud calls are made to think.
 
 ## Project layout
 
+The code is organized like the brain it models: one **drive** per brain system,
+each holding the organs that belong to it. The **Memory Drive** is the current
+focus; the other drives hold what already exists and grow once memory is done.
+See [`docs/brain-roadmap.md`](docs/brain-roadmap.md) for the full plan.
+
 ```
-Alpha.py            # Headless core: builds the mind and the GlobalWorkspace
-mind.py             # Wires Phases 1–4 into one "brain" object
-Cognition/          # The organs: workspace, appraisal, memory engine, affect
-                    #   gates, drives, self/user models, plasticity, predictive
-                    #   coding, imagination, wandering, reconsolidation, ...
-GraphMemory/        # Phase 1: associative knowledge-graph memory + embeddings
-CognitiveLoop/      # Phase 2: perception→reasoning→action→reflection
-WorldModel/         # Phase 3: world model + hierarchical goals + value (PFC)
-Identity/           # Personality, values, temperament, name (per-instance self)
-Affect/             # Core emotion (prediction-error driven)
-LLMRunner/          # LocalLLM loader + config + reasoner (the language cortex)
-WebUI/              # Flask server (streams reply + inner monologue)
-tools/              # Utilities (e.g. one-time corrupt-state quarantine)
-docs/superpowers/   # Design specs and implementation plans, per phase
-tests/, */tests/    # The test suite
+Core/                 Alpha.py (headless mind + Brain), mind.py (wiring), paths.py
+Memory_Drive/         <- current focus
+  GraphMemory/        associative graph memory, embeddings, concept hierarchy (7.4)
+  Episodic/           episodic memory, reconsolidation, forgetting
+  Working/            working memory, salience gate
+  Engine/             MemoryController (Gen 1), adaptive thresholds
+  Plasticity/         fast-weight memory, predictive-coding network
+  Procedural/         habits / procedural memory
+Emotion_Drive/        Affect (core emotion), Regulation
+Motivation_Drive/     Drives (curiosity/boredom/social), Reward
+Executive_Drive/      WorldModel (PFC), CognitiveLoop, Workspace (+ appraisal),
+                      Agency (intent, actions), Imagination (+ wandering)
+Self_Drive/           Identity, SelfModel (self/user model, autobiography)
+Language_Drive/       LLMRunner (the language cortex)
+Interface/            WebUI (Flask, streams reply + inner monologue)
+models/               GGUF model + all-MiniLM-L12-v2 embedder   (git-ignored)
+state/                the individual's live memories/identity   (git-ignored)
+config/  logs/        operator settings; Alpha.log
+tools/  tests/  docs/ utilities, cross-drive integration tests, specs & plans
 ```
 
-Alpha's live state lives in `alpha_*.json`, `alpha_graph_memory.sqlite`,
-`alpha_pc_net.pt`, and `memory.sqlite` at the project root. These are an
-individual's memories and identity handle with care; they are git-ignored.
+Each organ keeps its unit tests in its own `tests/` folder; tests that wire
+several drives together live in the top-level `tests/`.
+
+Alpha's live state lives in `state/` (`alpha_*.json`, `alpha_graph_memory.sqlite`,
+`alpha_pc_net.pt`, `memory.sqlite`). These are an individual's memories and
+identity; handle with care. They are git-ignored.
 
 ---
 
 ## Running Alpha
 
 > Prerequisites: Python 3.11, the dependencies in `requirements.txt`, and a
-> GGUF model file at the project root (or pointed to by `ALPHA_GGUF`). The
+> GGUF model file in `models/` (or pointed to by `ALPHA_GGUF`). The
 > default expects `DeepSeek-R1-Distill-Llama-8B-Q4_K_M.gguf`.
 
 ```bash
@@ -290,7 +302,7 @@ python -m venv .venv
 .venv/Scripts/python.exe -m pytest -q
 
 # 3. Launch the WebUI (streams Alpha's reply and inner monologue)
-.venv/Scripts/python.exe -m WebUI.server
+.venv/Scripts/python.exe -m Interface.WebUI.server
 ```
 
 To use a different model, set `ALPHA_GGUF` to its path before launching.

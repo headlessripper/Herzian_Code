@@ -19,9 +19,9 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 def run_eval() -> int:
     import numpy as np
-    from GraphMemory.embeddings import get_default_embedder
-    from Cognition.plasticity import FastWeightMemory
-    from Cognition.predictive_coding import PredictiveCodingMemory
+    from Memory_Drive.GraphMemory.embeddings import get_default_embedder
+    from Memory_Drive.Plasticity.plasticity import FastWeightMemory
+    from Memory_Drive.Plasticity.predictive_coding import PredictiveCodingMemory
 
     emb = get_default_embedder()
     pc = PredictiveCodingMemory()          # GPU when available
@@ -87,7 +87,7 @@ def run_eval() -> int:
 
 
 def run_chat() -> int:
-    import Alpha
+    from Core import Alpha
 
     captured = {"thoughts": [], "reply": None, "feeling": None}
 

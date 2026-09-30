@@ -30,6 +30,22 @@ def capability_delta(on: dict, off: dict) -> dict:
     return out
 
 
+def _workspace_recall(ws, cue: str):
+    """Recall `cue` exactly the way `GlobalWorkspace.process` would for this
+    workspace's wiring (concept-spread when an appraiser is wired, else the
+    controller, else the flat semantic + episodic path), without generating a
+    reply. Returns (recalled_texts, bridged_activations_that_cleared_the_gate)."""
+    ws._last_bridge_acts = []
+    if getattr(ws, "appraiser", None) is not None:
+        recalled = ws._recall_concepts(cue)
+    elif getattr(ws, "controller", None) is not None:
+        recalled = ws.controller.retrieve_texts(cue, k=5)
+    else:
+        recalled = (ws._recall_semantic(cue)
+                    + [e.text for e in ws._recall_episodes(cue)])
+    return list(recalled), list(getattr(ws, "_last_bridge_acts", []))
+
+
 def run_battery(ws) -> dict:
     """Run the fixed capability checks against a built `GlobalWorkspace`.
     Returns `{check_name: passed}`. Each check is wrapped in its own
@@ -87,7 +103,11 @@ def run_battery(ws) -> dict:
         results["surname_captured"] = False
 
     # ---- 5. cross_episode_bridge: the hierarchy bridges a textually-unrelated
-    #         arithmetic cue to an earlier proof episode via a shared category.
+    #         arithmetic cue to an earlier proof episode via a shared category,
+    #         and the WORKSPACE's own recall path lets that bridged concept
+    #         through. Routed via _workspace_recall (not ws.memory.recall), so the
+    #         organ toggle decides the outcome: organ off never takes the
+    #         concept-spread path, so no bridged concept can survive its gate.
     try:
         ws.memory.remember(
             "The determinant of a 2x2 matrix [[a,b],[c,d]] is ad - bc, "
@@ -99,13 +119,10 @@ def run_battery(ws) -> dict:
             mentions=["arithmetic"],
         )
         ws.memory.build_hierarchy(namer=lambda names: "math")
-        res = ws.memory.recall("what is 2+2-5", reinforce=False)
-        bridged_names = {c.name for c in res.concepts if getattr(c, "bridged", False)}
-        surfaced = " ".join(res.observations).lower()
-        results["cross_episode_bridge"] = (
-            "determinant proof" in bridged_names
-            or "determinant" in surfaced
-            or "cofactor expansion" in surfaced
+        recalled, bridge_acts = _workspace_recall(ws, "what is 2+2-5")
+        surfaced = " ".join(recalled).lower()
+        results["cross_episode_bridge"] = bool(bridge_acts) and (
+            "determinant" in surfaced or "cofactor expansion" in surfaced
         )
     except Exception:
         results["cross_episode_bridge"] = False
@@ -129,12 +146,14 @@ def main(argv=None) -> int:
     import tempfile
 
     # Heavy imports: only reached when a human runs this file directly.
-    from GraphMemory import GraphMemory
-    from Affect.affect import AffectiveState
-    from Cognition import UserModel, DriveSystem, GlobalWorkspace
-    from Cognition.appraisal import Appraiser
-    from Cognition.adaptive import ThresholdStore
-    from LLMRunner import LocalLLM
+    from Memory_Drive.GraphMemory import GraphMemory
+    from Emotion_Drive.Affect.affect import AffectiveState
+    from Self_Drive.SelfModel.user_model import UserModel
+    from Motivation_Drive.Drives.drives import DriveSystem
+    from Executive_Drive.Workspace.workspace import GlobalWorkspace
+    from Executive_Drive.Workspace.appraisal import Appraiser
+    from Memory_Drive.Engine.adaptive import ThresholdStore
+    from Language_Drive.LLMRunner import LocalLLM
 
     class _StubIdentity:
         """Minimal identity stand-in -- name + persona only, no LLM-generated

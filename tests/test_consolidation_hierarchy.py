@@ -1,4 +1,4 @@
-import Alpha
+from Core import Alpha
 
 
 def test_name_category_returns_short_noun(monkeypatch):
