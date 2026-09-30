@@ -194,7 +194,17 @@
       ? `<table class="list"><tr><th>document</th><th>status</th><th>passages</th><th>last read</th></tr>` +
         items.map(i => `<tr><td>${esc(i.title)}</td><td>${esc(i.status)}</td><td class="num">${i.next_passage}/${i.n_passages ?? "?"}</td><td>${when(i.updated)}</td></tr>`).join("") + "</table>"
       : '<div class="empty">Nothing to read yet. Put .txt, .md or .pdf files in library/, or attach one in the chat.</div>';
+    const web = await api("/api/lookup");
+    $("#web-toggle-c").textContent = "Web learning: " + (web.enabled ? "on" : "off");
+    $("#web-toggle-c").dataset.on = String(!!web.enabled);
+    const qs = (await api("/api/console/inquiries")).items || [];
+    $("#inquiries").innerHTML = qs.length
+      ? `<table class="list"><tr><th>question</th><th>why</th><th>status</th><th>note</th><th>updated</th></tr>` +
+        qs.map(i => `<tr><td>${esc(i.question)}</td><td>${esc(i.origin)}${i.depth ? " · depth " + i.depth : ""}</td><td>${esc(i.status)}</td><td>${esc(i.note)}</td><td>${when(i.updated)}</td></tr>`).join("") + "</table>"
+      : '<div class="empty">No questions yet. With web learning on, what Alpha wonders about shows up here.</div>';
   }
+  $("#web-toggle-c").onclick = () => post("/api/lookup", { enabled: $("#web-toggle-c").dataset.on !== "true" })
+    .then(() => loadReading()).catch(showErr);
   $("#read-now").onclick = () => post("/api/console/reading/read")
     .then(() => { $("#read-msg").textContent = "reading…"; })
     .catch(e => { $("#read-msg").textContent = e.message; });

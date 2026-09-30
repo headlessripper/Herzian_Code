@@ -152,6 +152,31 @@ def upload():
     return jsonify({"saved": saved})
 
 
+def _lookup_policy():
+    """The live mind's web-learning switch, or the saved one when no mind runs."""
+    pol = getattr(_brain, "lookup_policy", None)
+    if pol is not None:
+        return pol
+    from Core.paths import state_path
+    from Executive_Drive.Inquiry import EgressPolicy
+    return EgressPolicy(state_path("web_learning.json"))
+
+
+@app.route("/api/lookup", methods=["GET", "POST"])
+def lookup_switch():
+    """Web learning on or off: off keeps Alpha fully offline."""
+    pol = _lookup_policy()
+    if request.method == "POST":
+        on = (request.get_json(silent=True) or {}).get("enabled")
+        if not isinstance(on, bool):
+            return ('expected {"enabled": true|false}', 400)
+        pol.set_enabled(on)
+        _publish("thought", "web learning on: I may look things up on Wikipedia" if on
+                 else "web learning off: staying offline")
+        return jsonify({"enabled": on})
+    return jsonify({"enabled": bool(pol.enabled)})
+
+
 @app.route("/send", methods=["POST"])
 def send():
     data = request.get_json(silent=True) or {}

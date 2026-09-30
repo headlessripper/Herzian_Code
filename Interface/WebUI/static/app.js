@@ -162,5 +162,16 @@ if (typeof document !== "undefined") {
       setTimeout(() => { input.placeholder = "Say something to Alpha…"; }, 4000);
     }
   });
+
+  // Web learning: off keeps Alpha offline; on lets it look things up on Wikipedia.
+  const webBtn = document.getElementById("web-toggle");
+  const showWeb = on => { webBtn.setAttribute("aria-pressed", String(on)); webBtn.textContent = on ? "WEB ON" : "WEB OFF"; };
+  fetch("/api/lookup").then(r => r.json()).then(d => showWeb(!!d.enabled)).catch(() => {});
+  webBtn.addEventListener("click", async () => {
+    const on = webBtn.getAttribute("aria-pressed") !== "true";
+    const resp = await fetch("/api/lookup", { method: "POST",
+      headers: { "Content-Type": "application/json" }, body: JSON.stringify({ enabled: on }) });
+    if (resp.ok) showWeb((await resp.json()).enabled);
+  });
 })();
 }

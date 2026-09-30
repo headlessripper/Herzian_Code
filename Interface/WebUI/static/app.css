@@ -327,6 +327,22 @@ html, body {
   transform: scale(0.96);
 }
 
+.web-toggle {
+  background: transparent;
+  border: 1px solid var(--ink-muted);
+  color: var(--ink-muted);
+  font: inherit;
+  letter-spacing: inherit;
+  padding: 2px 8px;
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.web-toggle[aria-pressed="true"] {
+  border-color: var(--acc);
+  color: var(--acc);
+}
+
 .composer button.attach {
   background: transparent;
   color: var(--ink-muted);

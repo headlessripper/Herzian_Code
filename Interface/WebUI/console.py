@@ -174,6 +174,17 @@ def reading_status():
         led.close()
 
 
+@bp.route("/api/console/inquiries")
+def inquiries():
+    from Core.paths import state_path
+    from Executive_Drive.Inquiry import InquiryQueue
+    q = InquiryQueue(state_path("inquiries.sqlite"))
+    try:
+        return jsonify({"items": q.rows()})
+    finally:
+        q.close()
+
+
 @bp.route("/api/console/reading/read", methods=["POST"])
 def read_now():
     brain = getattr(_server(), "_brain", None)
