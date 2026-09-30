@@ -451,8 +451,10 @@ class GlobalWorkspace:
             # question. "Don't quote them" made the cortex ignore a recalled fact.
             context_bits.append("What you remember from earlier conversations with this "
                                 "person. Facts about them are theirs, not yours; lines marked "
-                                "as a daydream are your own musings. When these hold what "
-                                "they are asking about, answer from them, in your own words:\n"
+                                "as a daydream are your own musings; lines marked "
+                                "\"(read in ...)\" are things you learned from reading. When "
+                                "these hold what they are asking about, answer from them, in "
+                                "your own words:\n"
                                 + "\n".join(f"- {r}" for r in recalled[:RECALL_K]))
 
         do_reason, _bucket = self._should_reason(user_text)

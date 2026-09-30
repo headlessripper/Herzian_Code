@@ -30,7 +30,7 @@ warnings.filterwarnings("ignore", category=UserWarning, module="comtypes")
 
 import threading
 
-from Core.paths import state_path, config_path, log_path, state_dir
+from Core.paths import state_path, config_path, log_path, state_dir, library_dir
 from Core import telemetry, statelock
 from Core.config import setting
 
@@ -74,6 +74,8 @@ REPLAY_EPISODES = setting("ALPHA_SLEEP_REPLAY_EPISODES", 5,
                           "Recent episodes re-activated (replayed) during sleep.")
 REPLAY_CUE_CHARS = setting("ALPHA_SLEEP_REPLAY_CUE_CHARS", 120,
                            "Characters of an episode used as its replay cue.")
+READ_PER_SLEEP = setting("ALPHA_READ_PER_SLEEP", 8, "Passages Alpha reads in each sleep.")
+READ_PER_IDLE = setting("ALPHA_READ_PER_IDLE", 1, "Passages Alpha reads on a quiet idle moment.")
 GENERALIZE_EPISODES = setting("ALPHA_SLEEP_GENERALIZE_EPISODES", 8,
                               "Recent episodes distilled into durable facts during sleep.")
 GENERALIZE_MIN_FACT_CHARS = setting("ALPHA_SLEEP_MIN_FACT_CHARS", 8,
@@ -273,9 +275,9 @@ _DEFAULT_IRIS = (255, 40, 40)  # Alpha's signature red
 # Consolidation passes, in the order consolidate_once runs them; any can be
 # skipped (the Proving Ground's -hierarchy ablation skips "hierarchy").
 CONSOLIDATION_PASSES = ("decay", "autobiography", "replay", "generalize",
-                        "prune", "hierarchy", "pc_replay", "dream")
+                        "prune", "read", "hierarchy", "pc_replay", "dream")
 # Organs the Proving Ground can switch off through the workspace's None-seams.
-ABLATABLE = frozenset({"appraiser", "predictor", "affect", "graph_recall"})
+ABLATABLE = frozenset({"appraiser", "predictor", "affect", "graph_recall", "reading"})
 
 
 
@@ -387,7 +389,8 @@ class Brain:
         self.wanderer = Wanderer(self.mind.memory) if self.mind is not None else None
         self.regulator = EmotionRegulator()
         
-        self._init_workspace()  # conversational cognitive core (Global Workspace) 
+        self._init_workspace()  # conversational cognitive core (Global Workspace)
+        self._init_reading()    # Phase 8a: reads its library on its own
         if self.background:
             threading.Thread(target=self._spontaneity_loop, daemon=True).start()
         import atexit
@@ -513,6 +516,29 @@ class Brain:
         except Exception as e:
             logging.error(f"Failed to build AlphaMind: {e}")
             self.mind = None
+
+    def _init_reading(self):
+        """Phase 8a: Alpha reads its library on its own and keeps what it learns."""
+        self.reading = None
+        if "reading" in getattr(self, "ablate", frozenset()) or self.mind is None:
+            return
+        try:
+            from Memory_Drive.Reading import Grounder, LibrarySource, ReadingLedger, ReadingOrgan
+            self.reading = ReadingOrgan(LibrarySource(library_dir()),
+                                        ReadingLedger(state_path("reading.sqlite")),
+                                        Grounder(LazyLLM(), self.mind.memory))
+        except Exception as e:
+            logging.error(f"Reading unavailable: {e}")
+
+    def _read_idle(self):
+        """A quiet moment: read a little. Returns the organ's stats, or None."""
+        if getattr(self, "reading", None) is None or READ_PER_IDLE <= 0:
+            return None
+        with self.mind_lock:
+            r = self.reading.read(READ_PER_IDLE)
+        if r.get("items_done"):
+            _ui("thought", "finished reading " + ", ".join(r["items_done"]))
+        return r
 
     def _init_workspace(self):
         """Build the Global Workspace Alpha's conversational cognitive core. It
@@ -711,6 +737,8 @@ class Brain:
                         line = self.workspace.self_initiate(imp.seed)
                     if line:
                         self.say(line)
+                else:
+                    self._read_idle()
             except Exception as e:
                 logging.error(f"Spontaneity loop error: {e}")
 
@@ -815,6 +843,15 @@ class Brain:
                     logging.info(f"Forgetting: pruned {removed} faded memories.")
             except Exception as e:
                 logging.error(f"Prune error: {e}")
+        if "read" not in skip:
+            # Phase 8a: read before organizing, so tonight's new concepts join
+            # the hierarchy in the same sleep.
+            try:
+                if getattr(self, "reading", None) is not None:
+                    with self.mind_lock:
+                        stats["read"] = self.reading.read(READ_PER_SLEEP)
+            except Exception as e:
+                logging.error(f"Reading error: {e}")
         if "hierarchy" not in skip:
             # Phase 7.4: clean duplicate concepts, then grow the hierarchy.
             try:
