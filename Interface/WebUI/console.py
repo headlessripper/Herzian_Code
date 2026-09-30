@@ -346,6 +346,43 @@ def train_fork(name: str):
                       fork=name, curriculum=cid)
 
 
+@bp.route("/api/console/forks/<name>/grow", methods=["POST"])
+def grow_fork(name: str):
+    """Phase 8c: the fork plans, reads and quizzes its own curriculum."""
+    from ProvingGround import forks as F
+    from ProvingGround.growth import grow
+    data = request.get_json(silent=True) or {}
+    try:
+        if not os.path.isdir(F.fork_path(name, F.FORKS_DIR)):
+            return ("no such fork", 404)
+    except F.ForkError as e:
+        return (str(e), 400)
+    stages = data.get("stages", 1)
+    if not isinstance(stages, int) or not 1 <= stages <= 20:
+        return ("stages must be 1-20", 400)
+    gate = data.get("gate", True) is not False
+    return _start_job("grow", lambda: grow(name, stages, gate=gate, progress=_progress,
+                                           forks_dir=F.FORKS_DIR),
+                      fork=name, stages=stages)
+
+
+@bp.route("/api/console/forks/<name>/curriculum")
+def fork_curriculum(name: str):
+    from ProvingGround import forks as F
+    from Executive_Drive.Curriculum import CurriculumRecord
+    try:
+        path = os.path.join(F.fork_path(name, F.FORKS_DIR), "curriculum.sqlite")
+    except F.ForkError as e:
+        return (str(e), 400)
+    if not os.path.isfile(path):
+        return jsonify({"stages": []})
+    rec = CurriculumRecord(path)
+    try:
+        return jsonify({"stages": rec.stages()})
+    finally:
+        rec.close()
+
+
 @bp.route("/api/console/forks/<name>/promote", methods=["POST"])
 def promote_fork(name: str):
     from ProvingGround.forks import ForkError, promote
