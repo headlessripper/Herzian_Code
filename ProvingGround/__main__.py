@@ -43,7 +43,7 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="python -m ProvingGround")
     sub = ap.add_subparsers(dest="cmd", required=True)
     r = sub.add_parser("run", help="run a tier of scenarios across configs")
-    r.add_argument("--tier", default="smoke", choices=["smoke", "full", "pc"])
+    r.add_argument("--tier", default="smoke", choices=["smoke", "full", "pc", "cog"])
     r.add_argument("--configs", default=None, help="comma list (default: all)")
     r.add_argument("--trials", type=int, default=None)
     r.add_argument("--scenario", action="append", default=None)
@@ -93,6 +93,18 @@ def main(argv=None) -> int:
         if run_id is None:
             print("no finished runs yet")
             return 2
+        return _report(store, run_id)
+
+    if args.tier == "cog":
+        # classic cognitive tasks: organs vs bare model vs full mind (Phase 9a)
+        from .cognition.tier import COG_CONFIGS, run_cog_tier
+
+        def cog_progress(ev):
+            print(f"[{ev['done']}/{ev['total']}] {ev['scenario']} {ev['config']}: "
+                  f"pass={ev['pass']} fail={ev['fail']} error={ev['error']}", flush=True)
+        run_id = run_cog_tier(store, configs=args.configs.split(",") if args.configs else COG_CONFIGS,
+                              progress=cog_progress, notes=args.notes)
+        print()
         return _report(store, run_id)
 
     if args.tier == "pc":

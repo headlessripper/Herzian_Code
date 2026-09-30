@@ -6,7 +6,7 @@
   const esc = s => String(s ?? "").replace(/[&<>"']/g, c =>
     ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const CONFIG_ORDER = ["full", "bare_llm", "-appraiser", "-predictor", "-affect", "-graph_recall", "-hierarchy",
-                        "-reading", "-lookup", "pc_v1", "pc_v2_user", "pc_v2"];
+                        "-reading", "-lookup", "pc_v1", "pc_v2_user", "pc_v2", "organs"];
   const MIND_CONFIGS = CONFIG_ORDER.slice(0, 9);
   const ORGANS = ["appraiser", "predictor", "affect", "graph_recall", "hierarchy", "reading", "lookup"];
 
