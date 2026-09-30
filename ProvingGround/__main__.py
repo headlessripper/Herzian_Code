@@ -53,7 +53,27 @@ def main(argv=None) -> int:
     p = sub.add_parser("report", help="print a run's scorecard")
     p.add_argument("--run", type=int, default=None)
     sub.add_parser("list", help="list scenarios and recent runs")
+    g = sub.add_parser("grow", help="let a fork plan, read and quiz its own curriculum (Phase 8c)")
+    g.add_argument("fork")
+    g.add_argument("--stages", type=int, default=1)
+    g.add_argument("--no-gate", action="store_true", help="skip the before/after scenario gate")
     args = ap.parse_args(argv)
+
+    if args.cmd == "grow":
+        from .growth import grow
+
+        def grow_progress(ev):
+            if ev.get("event") == "grow" and ev.get("status") == "reading":
+                print(f"stage '{ev['stage']}': reading {', '.join(ev['topics'])}", flush=True)
+            elif ev.get("event") == "grow":
+                ret = "-" if ev["retention"] is None else f"{ev['retention']:.2f}"
+                print(f"  {ev['status']}: {ev['facts']} facts, quiz {ev['quiz']:.2f}, "
+                      f"retention {ret}", flush=True)
+        r = grow(args.fork, args.stages, gate=not args.no_gate, progress=grow_progress)
+        print(f"\nverdict: {r['verdict']}" + (f" (stopped: {r['stopped']})" if r.get("stopped") else ""))
+        if r.get("gate") and r["gate"]["fell"]:
+            print("fell: " + "; ".join(r["gate"]["fell"]))
+        return 0 if r["verdict"] == "ready" else 1
 
     from .scenario import load_dir
     from .store import ResultStore

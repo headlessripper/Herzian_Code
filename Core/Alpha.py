@@ -589,6 +589,7 @@ class Brain:
         with self.mind_lock:
             r = self.inquirer.resolve(inq, terms, now=now,
                                       on_query=lambda q: _ui("thought", f"looking up: {q}"))
+        r = dict(r, subject=inq.subject, origin=inq.origin)
         note = {"learned": f"learned from Wikipedia: {r.get('title')} ({len(r.get('facts') or [])} facts)",
                 "private": "skipped a search: it mentioned something personal",
                 "no_results": f"found nothing useful for: {r.get('query')}",

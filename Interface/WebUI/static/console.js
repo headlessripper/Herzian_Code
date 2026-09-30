@@ -245,13 +245,14 @@
     $("#lockline").innerHTML = `<span class="dotst" style="background:${locked ? "var(--warning)" : "var(--good)"}"></span>` +
       (locked ? `Live mind running (pid ${locked}). Promotion is disabled until it stops.` : "No live mind holds the state. Promotion allowed.");
     const opts = curr.map(c => `<option value="${esc(c.id)}">${esc(c.id)} (${c.turns} turns)</option>`).join("");
-    $("#fork-table").innerHTML = "<tr><th>fork</th><th>created</th><th>train</th><th>evaluate</th><th>promote</th><th></th></tr>" +
+    $("#fork-table").innerHTML = "<tr><th>fork</th><th>created</th><th>grow</th><th>train</th><th>evaluate</th><th>promote</th><th></th></tr>" +
       (forks.forks.map(f => `<tr data-fork="${esc(f.name)}"><td class="mono">${esc(f.name)}</td><td>${when(f.created)}</td>
+        <td><div class="rowactions"><input class="stages" type="number" min="1" max="20" value="1" aria-label="stages"><button class="ghost" data-act="grow">Grow</button><button class="ghost" data-act="stages">Stages</button></div></td>
         <td><div class="rowactions">${curr.length ? `<select class="cur">${opts}</select><button class="ghost" data-act="train">Train</button>` : '<span class="msg">no curricula in ProvingGround/curricula</span>'}</div></td>
         <td><div class="rowactions"><select class="tier"><option>smoke</option><option>full</option><option>pc</option></select><button class="ghost" data-act="eval">Evaluate</button></div></td>
         <td><div class="rowactions"><input class="confirm" placeholder="type name to confirm" size="16"><button class="danger" data-act="promote" ${locked ? "disabled" : ""}>Promote</button></div></td>
         <td><div class="rowactions"><button class="ghost" data-act="view">Inspect</button><button class="ghost" data-act="delete">Delete</button></div></td></tr>`).join("")
-        || '<tr><td colspan="6" class="empty">No forks yet.</td></tr>');
+        || '<tr><td colspan="7" class="empty">No forks yet.</td></tr>');
     const src = $("#mind-source"), keep = src.value;
     src.innerHTML = '<option value="live">live</option>' + forks.forks.map(f => `<option value="${esc(f.name)}">fork: ${esc(f.name)}</option>`).join("");
     if ([...src.options].some(o => o.value === keep)) src.value = keep;
@@ -261,7 +262,9 @@
     if (!btn) return;
     const tr = btn.closest("tr"), name = tr.dataset.fork, act = btn.dataset.act;
     try {
-      if (act === "train") { await post(`/api/console/forks/${encodeURIComponent(name)}/train`, { curriculum: tr.querySelector(".cur").value }); pollJob(); }
+      if (act === "grow") { await post(`/api/console/forks/${encodeURIComponent(name)}/grow`, { stages: parseInt(tr.querySelector(".stages").value, 10) || 1 }); pollJob(); showGrowth(name); }
+      else if (act === "stages") { await showGrowth(name); return; }
+      else if (act === "train") { await post(`/api/console/forks/${encodeURIComponent(name)}/train`, { curriculum: tr.querySelector(".cur").value }); pollJob(); }
       else if (act === "eval") { await post("/api/console/run", { tier: tr.querySelector(".tier").value, fork: name, configs: ["full", "bare_llm"], notes: "evaluate fork " + name }); pollJob(); }
       else if (act === "promote") {
         const r = await post(`/api/console/forks/${encodeURIComponent(name)}/promote`, { confirm: tr.querySelector(".confirm").value });
@@ -273,6 +276,15 @@
       loadTraining();
     } catch (e) { alert(e.message); }
   });
+  async function showGrowth(name) {
+    const st = (await api(`/api/console/forks/${encodeURIComponent(name)}/curriculum`)).stages || [];
+    const pct = v => v === null || v === undefined ? "—" : Math.round(v * 100) + "%";
+    $("#growth-title").textContent = "Growth: " + name;
+    $("#growth").innerHTML = st.length
+      ? `<table class="list"><tr><th>stage</th><th>topics</th><th>facts</th><th>quiz</th><th>retention</th><th>status</th></tr>` +
+        st.map(s => `<tr><td>${esc(s.name)}</td><td>${esc((s.topics || []).join(", "))}</td><td class="num">${s.facts ?? "—"}</td><td class="num">${pct(s.quiz_score)}</td><td class="num">${pct(s.retention)}</td><td>${esc(s.status)}</td></tr>`).join("") + "</table>"
+      : '<div class="empty">No curriculum stages yet. Grow this fork to let Alpha plan, read and quiz itself.</div>';
+  }
   $("#fork-form").addEventListener("submit", async ev => {
     ev.preventDefault();
     const name = new FormData(ev.target).get("name");

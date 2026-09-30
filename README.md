@@ -183,16 +183,17 @@ design spec in [`docs/superpowers/specs/`](docs/superpowers/specs).
 | **7.4** | **Hierarchical concepts** | Sleep merges duplicate concepts and grows cortex-named category parents; recall can bridge between sibling concepts through them. |
 | **7.5** | **Proving Ground** | Scripted multi-session scenarios scored per commit against an ablation matrix (full mind, each organ off, bare model), the Mind Console, and predictive-coding v2. |
 | **8a** | **Reading** | Alpha reads documents on its own: drop `.txt`/`.md`/`.pdf` files into `library/` (or attach one in the chat) and it reads them in sleep and idle moments, keeping source-tagged facts ("read in …") in its concept graph. First part of Phase 8, autonomous learning. |
-| **8b** | **Web learning** | **(current)** Alpha looks things up on Wikipedia by itself: what it is curious about, a question you left unanswered (after 2 minutes), and the follow-up questions an answer raises. **On by default**: the WEB ON/OFF switch in the chat header (or `ALPHA_LOOKUP_ENABLED=false`) turns it off to keep Alpha fully offline. Only Wikipedia hosts, rate-limited, every query shown as a thought and filtered for your name and personal details; what it finds is learned as "read in Wikipedia: …" facts. |
+| **8b** | **Web learning** | Alpha looks things up on Wikipedia by itself: what it is curious about, a question you left unanswered (after 2 minutes), and the follow-up questions an answer raises. **On by default**: the WEB ON/OFF switch in the chat header (or `ALPHA_LOOKUP_ENABLED=false`) turns it off to keep Alpha fully offline. Only Wikipedia hosts, rate-limited, every query shown as a thought and filtered for your name and personal details; what it finds is learned as "read in Wikipedia: …" facts. |
+| **8c** | **Curriculum growth** | **(current)** On a fork (a copy of the live mind), Alpha plans its own syllabus stage by stage from what it knows and lacks, reads it on Wikipedia at full speed, and quizzes itself after a sleep (answers must come from facts it stored; earlier stages are re-asked to measure retention). A before/after run of core scenarios gives a verdict: promote the grown fork only when it says *ready*. `python -m ProvingGround grow <fork> --stages N`, or Grow in the console's Training tab. |
 
 ---
 
 ## Where we are now
 
-**Phases 8a (Reading) and 8b (Web learning) are merged**: Alpha reads its
-`library/` folder by itself, and, when you switch web learning on, looks up
-on Wikipedia what it is curious about, learning facts from both into the
-concept graph. Phases 7.4 (hierarchical concepts) and 7.5 (the Proving
+**Phase 8 (autonomous learning) is merged**: Alpha reads its `library/` folder
+by itself (8a), looks up on Wikipedia what it is curious about (8b, on by
+default), and grows on a fork through a syllabus it plans and quizzes itself
+on (8c), learning facts from all three into the concept graph. Phases 7.4 (hierarchical concepts) and 7.5 (the Proving
 Ground) came before it. The notes below describe Phase 7.3, whose foundation all
 of this builds on.
 

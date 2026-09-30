@@ -10,6 +10,8 @@ from Memory_Drive.Reading.reader import chunk
 PASSAGES = setting("ALPHA_LOOKUP_PASSAGES", 3, "Passages of an article Alpha reads per lookup.")
 MAX_DEPTH = setting("ALPHA_LOOKUP_MAX_DEPTH", 2, "How many follow-up questions deep a lookup may go.")
 MAX_FOLLOWUPS = setting("ALPHA_LOOKUP_MAX_FOLLOWUPS", 2, "Follow-up questions one lookup may raise.")
+CURRICULUM_DEPTH = setting("ALPHA_CURRICULUM_FOLLOW_DEPTH", 1,
+                           "How many follow-up questions deep a curriculum topic may go.")
 QUERY_MAX_TOKENS = setting("ALPHA_LOOKUP_QUERY_MAX_TOKENS", 200,
                            "Token budget for writing a search query or follow-up questions.")
 SEARCH_RESULTS = 3
@@ -82,7 +84,8 @@ class Inquirer:
             except Exception as e:
                 log.error("grounding a looked-up passage failed: %s", e)
         out["facts"] = facts
-        if facts and inq.depth < MAX_DEPTH:
+        cap = CURRICULUM_DEPTH if inq.origin == "curriculum" else MAX_DEPTH
+        if facts and inq.depth < cap:
             out["followups"] = self._follow_ups(inq, facts, now)
         self.queue.done(inq.id, f"learned {len(facts)} facts from {item.title}")
         out["status"] = "learned" if facts else "no_results"
@@ -96,10 +99,11 @@ class Inquirer:
             log.error("proposing follow-ups failed: %s", e)
             return []
         qs = raw.get("questions") if isinstance(raw, dict) else None
+        origin = "curriculum" if inq.origin == "curriculum" else "follow_up"   # keeps its depth cap
         added = []
         for q in (qs if isinstance(qs, list) else [])[:MAX_FOLLOWUPS]:
             if isinstance(q, str) and q.strip():
                 q = " ".join(q.split())[:200]
-                if self.queue.add(q, q, "follow_up", depth=inq.depth + 1, now=now) is not None:
+                if self.queue.add(q, q, origin, depth=inq.depth + 1, now=now) is not None:
                     added.append(q)
         return added
