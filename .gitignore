@@ -53,3 +53,7 @@ state/*.sqlite-shm
 state/*.tmp
 state/*.tmp.npz
 state/.alpha.lock
+
+# Phase 8a: the documents Alpha reads are yours, not the repo's
+library/*
+!library/.gitkeep

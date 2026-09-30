@@ -6,9 +6,9 @@
   const esc = s => String(s ?? "").replace(/[&<>"']/g, c =>
     ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const CONFIG_ORDER = ["full", "bare_llm", "-appraiser", "-predictor", "-affect", "-graph_recall", "-hierarchy",
-                        "pc_v1", "pc_v2_user", "pc_v2"];
-  const MIND_CONFIGS = CONFIG_ORDER.slice(0, 7);
-  const ORGANS = ["appraiser", "predictor", "affect", "graph_recall", "hierarchy"];
+                        "-reading", "pc_v1", "pc_v2_user", "pc_v2"];
+  const MIND_CONFIGS = CONFIG_ORDER.slice(0, 8);
+  const ORGANS = ["appraiser", "predictor", "affect", "graph_recall", "hierarchy", "reading"];
 
   async function api(path, opts) {
     const r = await fetch(path, opts);
@@ -186,7 +186,18 @@
     $("#consolidations").innerHTML = cons.length ? `<table class="list"><tr><th>when</th><th>merged</th><th>parents</th><th>facts</th><th>pruned</th></tr>` +
       cons.map(c => `<tr><td>${when(c.ts)}</td><td class="num">${c.merged ?? "—"}</td><td class="num">${c.parents ?? "—"}</td><td class="num">${c.facts ?? "—"}</td><td class="num">${c.pruned ?? "—"}</td></tr>`).join("") + "</table>"
       : '<div class="empty">No sleep cycles logged yet.</div>';
+    loadReading().catch(showErr);
   }
+  async function loadReading() {
+    const items = (await api("/api/console/reading")).items || [];
+    $("#reading").innerHTML = items.length
+      ? `<table class="list"><tr><th>document</th><th>status</th><th>passages</th><th>last read</th></tr>` +
+        items.map(i => `<tr><td>${esc(i.title)}</td><td>${esc(i.status)}</td><td class="num">${i.next_passage}/${i.n_passages ?? "?"}</td><td>${when(i.updated)}</td></tr>`).join("") + "</table>"
+      : '<div class="empty">Nothing to read yet. Put .txt, .md or .pdf files in library/, or attach one in the chat.</div>';
+  }
+  $("#read-now").onclick = () => post("/api/console/reading/read")
+    .then(() => { $("#read-msg").textContent = "reading…"; })
+    .catch(e => { $("#read-msg").textContent = e.message; });
   $("#mind-refresh").onclick = () => loadMind().catch(showErr);
   $("#mind-source").onchange = () => loadMind().catch(showErr);
 

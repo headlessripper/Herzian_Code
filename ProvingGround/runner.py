@@ -64,6 +64,7 @@ def run_trial(scenario: Scenario, config: str, trial: int, store: ResultStore,
     done = 0
     prev_env = os.environ.get("ALPHA_STATE_DIR")
     prev_seed = os.environ.get("ALPHA_IDENTITY_SEED")
+    prev_lib = os.environ.get("ALPHA_LIBRARY_DIR")
     sandbox = None
     adapter = None
 
@@ -79,6 +80,12 @@ def run_trial(scenario: Scenario, config: str, trial: int, store: ResultStore,
     try:
         sandbox = _prepare_sandbox(scenario, config, trial, sandbox_root, forks_dir, fork)
         os.environ["ALPHA_STATE_DIR"] = sandbox
+        library = os.path.join(sandbox, "library")
+        os.makedirs(library, exist_ok=True)
+        for name, text in scenario.library.items():
+            with open(os.path.join(library, name), "w", encoding="utf-8", newline="\n") as f:
+                f.write(text)
+        os.environ["ALPHA_LIBRARY_DIR"] = library   # never the live library
         seed = stable_seed(scenario.id, trial)
         # A fresh sandbox is born with this genome: every config meets the same
         # personality, so a mood check never turns on a random temperament.
@@ -112,7 +119,8 @@ def run_trial(scenario: Scenario, config: str, trial: int, store: ResultStore,
                 adapter.close()
             except Exception:
                 pass
-        for key, prev in (("ALPHA_STATE_DIR", prev_env), ("ALPHA_IDENTITY_SEED", prev_seed)):
+        for key, prev in (("ALPHA_STATE_DIR", prev_env), ("ALPHA_IDENTITY_SEED", prev_seed),
+                          ("ALPHA_LIBRARY_DIR", prev_lib)):
             if prev is None:
                 os.environ.pop(key, None)
             else:

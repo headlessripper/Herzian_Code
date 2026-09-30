@@ -2,7 +2,9 @@
 
 A scenario is a list of sessions. Between sessions Alpha can `sleep` (one
 consolidation pass) and/or `restart` (rebuilt from disk, proving persistence
-rather than in-process caching). Checks sit on the turn they judge.
+rather than in-process caching). Checks sit on the turn they judge. An
+optional `library:` maps bare .txt/.md names to text placed in the sandbox's
+library for Alpha to read (Phase 8a).
 
     id: fact_survives_sleep
     tier: smoke
@@ -69,6 +71,7 @@ class Scenario:
     from_fork: str | None = None
     skip_configs: list[str] = field(default_factory=list)
     path: str | None = None
+    library: dict[str, str] = field(default_factory=dict)   # documents in the sandbox library
 
     def checks(self) -> list[CheckSpec]:
         return [c for s in self.sessions for t in s.turns for c in t.checks]
@@ -131,9 +134,17 @@ def parse(data: dict, path: str | None = None) -> Scenario:
         for j, turn in enumerate(sess.turns):
             turn.checks = [CheckSpec(c.kind, c.arg, f"s{i + 1}t{j + 1}")
                            if seen[c.name] > 1 else c for c in turn.checks]
+    library = data.get("library") or {}
+    if not isinstance(library, dict) or not all(
+            isinstance(k, str) and isinstance(v, str) for k, v in library.items()):
+        raise ScenarioError(f"{where}: 'library' maps file names to document text")
+    for name in library:
+        if os.path.basename(name) != name or os.path.splitext(name)[1].lower() not in (".txt", ".md"):
+            raise ScenarioError(f"{where}: library file {name!r} must be a bare .txt/.md name")
     return Scenario(id=sid, tier=tier, tests=str(data.get("tests") or ""),
                     sessions=sessions, from_fork=data.get("from_fork"),
-                    skip_configs=list(data.get("skip_configs") or []), path=path)
+                    skip_configs=list(data.get("skip_configs") or []), path=path,
+                    library=dict(library))
 
 
 def load(path: str) -> Scenario:

@@ -26,6 +26,8 @@
 
     <div class="composer-wrapper">
       <form class="composer" id="composer" autocomplete="off">
+        <input id="attach" type="file" accept=".txt,.md,.pdf" hidden>
+        <button type="button" id="attach-btn" class="attach" title="Give Alpha a document to read" aria-label="Give Alpha a document to read">Attach</button>
         <input id="msg" type="text" placeholder="Say something to Alpha…" aria-label="Message input">
         <button type="submit">Send</button>
       </form>

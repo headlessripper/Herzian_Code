@@ -59,6 +59,9 @@ CLUSTER_SIMILARITY = setting("ALPHA_GRAPH_CLUSTER_SIMILARITY", 0.55,
                              "Cosine similarity for concepts to share a category parent.")
 CLUSTER_MIN_SIZE = setting("ALPHA_GRAPH_CLUSTER_MIN_SIZE", 2, "Concepts needed to form a category.")
 MAX_NEW_PARENTS = setting("ALPHA_GRAPH_MAX_NEW_PARENTS", 20, "Most new categories per sleep.")
+SEED_SIMILAR_K = setting("ALPHA_WS_SEED_SIMILAR_K", 3, "Similar existing concepts linked to each new concept.")
+SEED_SIMILAR_FLOOR = setting("ALPHA_WS_SEED_SIMILAR_FLOOR", 0.5,
+                             "Cosine similarity needed to link a new concept to an existing one.")
 from .embeddings import Embedder, cosine, get_default_embedder
 from .storage import Storage
 
@@ -192,6 +195,32 @@ class GraphMemory:
         self._reinforce_group(entity_ids, relation="co_occurs", weight_delta=CO_OCCUR_WEIGHT)
         emb = self.embedder.embed(text)
         return self.storage.add_observation(text, emb, entity_ids, valence=valence, arousal=arousal)
+
+    def seed_similar(self, concepts: list[str], k: int = SEED_SIMILAR_K,
+                     floor: float = SEED_SIMILAR_FLOOR) -> None:
+        """For each concept, relate it to its top-k most cosine-similar existing
+        graph nodes (>= floor). Fail-soft per concept: one bad embed never stops
+        the rest."""
+        if not concepts:
+            return
+        for c in concepts:
+            try:
+                cv = self.embedder.embed(c); cn = np.linalg.norm(cv)
+                if cn == 0:
+                    continue
+                sims = []
+                for nid, data in self.graph.nodes(data=True):
+                    nm = data.get("name"); ev = data.get("embedding")
+                    if not nm or nm == c or ev is None:
+                        continue
+                    en = np.linalg.norm(ev)
+                    if en:
+                        sims.append((nm, float(np.dot(cv, ev) / (cn * en))))
+                for nm, s in sorted(sims, key=lambda x: x[1], reverse=True)[:k]:
+                    if s >= floor:
+                        self.relate(c, "similar_to", nm, weight_delta=s)
+            except Exception:
+                continue
 
     # ---- extractor seam (LLM plugs in here later) -------------------------
     def set_extractor(self, extractor) -> None:

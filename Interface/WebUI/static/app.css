@@ -327,6 +327,16 @@ html, body {
   transform: scale(0.96);
 }
 
+.composer button.attach {
+  background: transparent;
+  color: var(--ink-muted);
+}
+
+.composer button.attach:hover {
+  color: var(--acc);
+  opacity: 1;
+}
+
 .composer.busy input {
   color: var(--ink-muted);
 }

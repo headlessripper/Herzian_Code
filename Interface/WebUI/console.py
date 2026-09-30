@@ -23,6 +23,8 @@ bp = Blueprint("console", __name__)
 from Core.config import setting  # noqa: E402
 
 RUNS_LISTED = setting("ALPHA_CONSOLE_RUNS", 50, "Runs listed by the console by default.")
+READ_PER_REQUEST = setting("ALPHA_READ_PER_REQUEST", 4,
+                           "Passages read when the console asks Alpha to read now.")
 
 _job_lock = threading.Lock()
 _job: dict = {"kind": None, "running": False}
@@ -158,6 +160,31 @@ def mind():
     view = inspect_state(sd)
     view["source"] = source
     return jsonify(view)
+
+
+# ---- reading (Phase 8a) ---------------------------------------------------------
+@bp.route("/api/console/reading")
+def reading_status():
+    from Core.paths import state_path
+    from Memory_Drive.Reading import ReadingLedger
+    led = ReadingLedger(state_path("reading.sqlite"))
+    try:
+        return jsonify({"items": led.rows()})
+    finally:
+        led.close()
+
+
+@bp.route("/api/console/reading/read", methods=["POST"])
+def read_now():
+    brain = getattr(_server(), "_brain", None)
+    organ = getattr(brain, "reading", None)
+    if organ is None:
+        return ("the mind is not reading (not running, or reading is off)", 503)
+
+    def fn():
+        with brain.mind_lock:
+            return organ.read(READ_PER_REQUEST)
+    return _start_job("read", fn)
 
 
 # ---- jobs ---------------------------------------------------------------------
