@@ -30,6 +30,15 @@ class RemoteCortexError(RuntimeError):
     """The remote cortex could not be reached or refused the request."""
 
 
+def _one_system_first(messages):
+    """Fold every system message into a single leading one. Newer chat templates
+    (Qwen3.5) raise 'System message must be at the beginning' on a second system
+    message, and Alpha sends its persona and its recalled context as two."""
+    system = [m.get("content") or "" for m in messages if m.get("role") == "system"]
+    rest = [m for m in messages if m.get("role") != "system"]
+    return ([{"role": "system", "content": "\n\n".join(s for s in system if s)}] if system else []) + rest
+
+
 class RemoteLLM(LocalLLM):
     def __init__(self, url: str = URL, api_key: str = API_KEY, timeout: float = TIMEOUT_S,
                  transport=None, thinking: bool = THINKING):
@@ -66,7 +75,7 @@ class RemoteLLM(LocalLLM):
 
     def _payload(self, messages, max_tokens, temperature, stop, repeat_penalty, top_p, top_k,
                  stream, think) -> dict:
-        p = {"messages": messages, "max_tokens": max_tokens, "temperature": temperature,
+        p = {"messages": _one_system_first(messages), "max_tokens": max_tokens, "temperature": temperature,
              "stop": stop or [], "repeat_penalty": repeat_penalty, "top_p": top_p, "top_k": top_k,
              "stream": stream,
              "chat_template_kwargs": {"enable_thinking": self.thinking if think is None else bool(think)}}

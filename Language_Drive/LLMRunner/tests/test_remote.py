@@ -34,6 +34,31 @@ def test_chat_sends_openai_payload_with_key_seed_and_no_thinking():
     assert b["chat_template_kwargs"] == {"enable_thinking": False}
 
 
+def test_all_system_messages_are_merged_into_one_leading_message():
+    """Qwen3.5's chat template raises 'System message must be at the beginning'
+    when a second system message follows the first (Alpha sends its persona,
+    then recalled context, as two). The cortex client sends exactly one, first."""
+    sent = []
+
+    def handler(req):
+        sent.append(json.loads(req.content)["messages"])
+        return httpx.Response(200, json={"choices": [{"message": {"content": "ok"}}]})
+
+    msgs = [{"role": "system", "content": "You are Alpha."},
+            {"role": "system", "content": "What you remember: bees."},
+            {"role": "user", "content": "hi"},
+            {"role": "assistant", "content": "hello"},
+            {"role": "system", "content": "Late note."},
+            {"role": "user", "content": "bees?"}]
+    llm = _llm(handler)
+    llm.chat(msgs)
+    llm.chat_stream(msgs)
+    for m in sent:
+        assert [x["role"] for x in m] == ["system", "user", "assistant", "user"]
+        assert m[0]["content"] == "You are Alpha.\n\nWhat you remember: bees.\n\nLate note."
+    assert msgs[1]["role"] == "system"            # the caller's list is untouched
+
+
 def test_ask_and_json_ride_on_chat():
     def handler(req):
         return httpx.Response(200, json={"choices": [{"message": {"content": '{"a": 1}'}}]})
