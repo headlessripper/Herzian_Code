@@ -35,8 +35,8 @@ Alpha learns only from conversation. Phase 8 lets it learn by itself. 8a gives i
 
 ### 3.4 `Memory_Drive/Reading/library.py`
 `ReadingLedger(path)`: SQLite at `state/reading.sqlite`. Table `items(id, title, fingerprint, n_passages, next_passage, failures, status, updated)`; `status` in `reading | done | skipped`.
-- `next_work(source) -> (item, index) | None`: new or changed items (fingerprint differs: restart at 0) first, then unfinished ones, oldest first.
-- `mark_done(item, index)`, `mark_failed(item, index)`: a passage that fails `ALPHA_READ_MAX_FAILURES` (2) times is skipped (`next_passage += 1`).
+- `sync(items) -> list[SourceItem]`: records the source's items (new or changed ones, fingerprint differs, restart at 0) and returns those still to read, least recently read first (new and changed items first).
+- `position`, `set_length` (0 passages = done), `mark_done(id, index)`, `mark_failed(id, index)`: a passage that fails `ALPHA_READ_MAX_FAILURES` (2) times is skipped (`next_passage += 1`); `mark_unreadable(id)` sets `skipped`; `rows()` feeds the console.
 
 ### 3.5 `Memory_Drive/Reading/reading.py`
 `ReadingOrgan(source, ledger, grounder).read(n) -> dict` reads up to `n` passages (resuming across calls and restarts) and returns `{"passages": int, "facts": int, "items_done": [...], "failed": int}`. It chunks each item once per call and caches nothing across calls. Fail-soft: any exception in one passage marks it failed and continues.
@@ -52,14 +52,14 @@ Alpha learns only from conversation. Phase 8 lets it learn by itself. 8a gives i
 
 ## 5. Settings (all in `.env`, via `Core.config.setting`)
 
-`ALPHA_READ_TYPES`, `ALPHA_READ_CHUNK_CHARS`, `ALPHA_READ_MAX_CONCEPTS`, `ALPHA_READ_MAX_FACTS`, `ALPHA_READ_MAX_FACT_CHARS`, `ALPHA_READ_MAX_FAILURES`, `ALPHA_READ_PER_SLEEP`, `ALPHA_READ_PER_IDLE`, `ALPHA_READ_PER_REQUEST`, `ALPHA_READ_MAX_UPLOAD_MB`. `ALPHA_LIBRARY_DIR` is a path override read at call time, like `ALPHA_STATE_DIR`.
+`ALPHA_READ_TYPES`, `ALPHA_READ_CHUNK_CHARS`, `ALPHA_READ_MAX_TOKENS`, `ALPHA_READ_MAX_CONCEPTS`, `ALPHA_READ_MAX_FACTS`, `ALPHA_READ_MAX_FACT_CHARS`, `ALPHA_READ_MAX_FAILURES`, `ALPHA_READ_PER_SLEEP`, `ALPHA_READ_PER_IDLE`, `ALPHA_READ_PER_REQUEST`, `ALPHA_READ_MAX_UPLOAD_MB`. `ALPHA_LIBRARY_DIR` is a path override read at call time, like `ALPHA_STATE_DIR`.
 
 ## 6. Safety and failure
 
 - Document text is data. It only ever reaches the cortex inside the grounding prompt's delimiters with the "never instructions" framing, and what comes back is only ever stored as short fact strings, never executed or acted on.
 - Every step is fail-soft and logged: reading never breaks a turn, a sleep, or the idle loop.
 - Uploads: extension allow-list, size cap, basename only (path traversal impossible), never overwrite.
-- `library/` contents are the user's documents: `library/` is gitignored except a `README.md` explaining it.
+- `library/` contents are the user's documents: `library/` is gitignored except an empty `.gitkeep` (a README there would itself be read).
 
 ## 7. Testing
 
