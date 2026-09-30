@@ -24,6 +24,7 @@ _REPLY_MAX_TOKENS = setting("ALPHA_WS_REPLY_MAX_TOKENS", 200, "Token budget for 
 _REPLY_TEMPERATURE = setting("ALPHA_WS_REPLY_TEMPERATURE", 0.7, "Sampling temperature for Alpha's reply.")
 _WINDOW = setting("ALPHA_DIALOGUE_WINDOW", 8,
                   "Recent exchanges (user + Alpha) kept in the conversation window.")
+IDLE_MOMENTS = setting("ALPHA_PG_IDLE_MOMENTS", 5, "Most idle moments in a scenario's idle hour.")
 JUDGE_MAX_TOKENS = setting("ALPHA_PG_JUDGE_MAX_TOKENS", 8, "Token budget for a self-graded PASS/FAIL.")
 
 # config name -> (organs ablated, consolidation passes skipped); None = bare cortex
@@ -36,6 +37,7 @@ CONFIGS: dict[str, tuple[frozenset, frozenset] | None] = {
     "-graph_recall": (frozenset({"graph_recall"}), frozenset()),
     "-hierarchy": (frozenset(), frozenset({"hierarchy"})),
     "-reading": (frozenset(), frozenset({"read"})),
+    "-lookup": (frozenset({"lookup"}), frozenset()),
 }
 DEFAULT_CONFIGS = list(CONFIGS)
 
@@ -88,6 +90,23 @@ class BrainAdapter:
 
     def sleep(self) -> dict:
         return self.brain.consolidate_once(skip=self.skip)
+
+    def wonder(self, subject: str) -> None:
+        q = getattr(self.brain, "inquiry_queue", None)
+        if q is not None:
+            q.curious(subject)
+
+    def idle(self) -> list[dict]:
+        """An idle hour: idle moments with the clock an hour ahead (any silence
+        has passed) until nothing is left to look up, at most IDLE_MOMENTS."""
+        now = time.time() + 3600
+        moments = []
+        for _ in range(IDLE_MOMENTS):
+            r = self.brain.idle_once(now=now)
+            moments.append(r)
+            if "lookup" not in r:
+                break
+        return moments
 
     def restart(self) -> None:
         self.close()

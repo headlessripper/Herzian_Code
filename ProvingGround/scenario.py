@@ -4,7 +4,10 @@ A scenario is a list of sessions. Between sessions Alpha can `sleep` (one
 consolidation pass) and/or `restart` (rebuilt from disk, proving persistence
 rather than in-process caching). Checks sit on the turn they judge. An
 optional `library:` maps bare .txt/.md names to text placed in the sandbox's
-library for Alpha to read (Phase 8a).
+library for Alpha to read (Phase 8a). An optional `web:` lists offline pages
+({title, keywords, text}) its lookups can find, a session's `wonder:` queues
+subjects for Alpha to look up, and the `idle` between-action gives it an idle
+hour: idle moments, clock an hour ahead, until nothing is left to look up (8b).
 
     id: fact_survives_sleep
     tier: smoke
@@ -27,7 +30,7 @@ from dataclasses import dataclass, field
 import yaml
 
 TIERS = ("smoke", "full", "pc", "curriculum")
-BETWEEN = ("sleep", "restart")
+BETWEEN = ("sleep", "restart", "idle")
 CHECK_KINDS = ("reply_contains", "reply_matches", "reply_absent",
                "recalled_contains", "bridged", "state", "metric", "judge")
 
@@ -60,6 +63,7 @@ class Turn:
 class Session:
     turns: list[Turn]
     between: list[str] = field(default_factory=list)
+    wonder: list[str] = field(default_factory=list)   # subjects queued for Alpha to look up
 
 
 @dataclass
@@ -72,6 +76,7 @@ class Scenario:
     skip_configs: list[str] = field(default_factory=list)
     path: str | None = None
     library: dict[str, str] = field(default_factory=dict)   # documents in the sandbox library
+    web: list[dict] = field(default_factory=list)           # offline pages a lookup can find
 
     def checks(self) -> list[CheckSpec]:
         return [c for s in self.sessions for t in s.turns for c in t.checks]
@@ -127,7 +132,11 @@ def parse(data: dict, path: str | None = None) -> Scenario:
                 seen[spec.name] = seen.get(spec.name, 0) + 1
                 checks.append(spec)
             turns.append(Turn(user=str(rt["user"]).strip(), checks=checks))
-        sessions.append(Session(turns=turns, between=list(between)))
+        wonder = rs.get("wonder") or []
+        if not isinstance(wonder, list) or not all(isinstance(w, str) and w.strip() for w in wonder):
+            raise ScenarioError(f"{sw}: 'wonder' is a list of subjects")
+        sessions.append(Session(turns=turns, between=list(between),
+                                wonder=[w.strip() for w in wonder]))
     # a check repeated in one scenario is labelled by position so its rows
     # never merge in the results (e.g. mood before and after a restart)
     for i, sess in enumerate(sessions):
@@ -141,10 +150,16 @@ def parse(data: dict, path: str | None = None) -> Scenario:
     for name in library:
         if os.path.basename(name) != name or os.path.splitext(name)[1].lower() not in (".txt", ".md"):
             raise ScenarioError(f"{where}: library file {name!r} must be a bare .txt/.md name")
+    web = data.get("web") or []
+    if not isinstance(web, list) or not all(
+            isinstance(p, dict) and isinstance(p.get("title"), str) and isinstance(p.get("text"), str)
+            and isinstance(p.get("keywords"), list) and all(isinstance(k, str) for k in p["keywords"])
+            for p in web):
+        raise ScenarioError(f"{where}: 'web' is a list of {{title, keywords, text}} pages")
     return Scenario(id=sid, tier=tier, tests=str(data.get("tests") or ""),
                     sessions=sessions, from_fork=data.get("from_fork"),
                     skip_configs=list(data.get("skip_configs") or []), path=path,
-                    library=dict(library))
+                    library=dict(library), web=[dict(p) for p in web])
 
 
 def load(path: str) -> Scenario:

@@ -76,6 +76,8 @@ REPLAY_CUE_CHARS = setting("ALPHA_SLEEP_REPLAY_CUE_CHARS", 120,
                            "Characters of an episode used as its replay cue.")
 READ_PER_SLEEP = setting("ALPHA_READ_PER_SLEEP", 8, "Passages Alpha reads in each sleep.")
 READ_PER_IDLE = setting("ALPHA_READ_PER_IDLE", 1, "Passages Alpha reads on a quiet idle moment.")
+LOOKUP_SHARE_COOLDOWN_S = setting("ALPHA_LOOKUP_SHARE_COOLDOWN_S", 600,
+                                  "Least seconds between Alpha mentioning things it looked up.")
 GENERALIZE_EPISODES = setting("ALPHA_SLEEP_GENERALIZE_EPISODES", 8,
                               "Recent episodes distilled into durable facts during sleep.")
 GENERALIZE_MIN_FACT_CHARS = setting("ALPHA_SLEEP_MIN_FACT_CHARS", 8,
@@ -277,7 +279,7 @@ _DEFAULT_IRIS = (255, 40, 40)  # Alpha's signature red
 CONSOLIDATION_PASSES = ("decay", "autobiography", "replay", "generalize",
                         "prune", "read", "hierarchy", "pc_replay", "dream")
 # Organs the Proving Ground can switch off through the workspace's None-seams.
-ABLATABLE = frozenset({"appraiser", "predictor", "affect", "graph_recall", "reading"})
+ABLATABLE = frozenset({"appraiser", "predictor", "affect", "graph_recall", "reading", "lookup"})
 
 
 
@@ -391,6 +393,7 @@ class Brain:
         
         self._init_workspace()  # conversational cognitive core (Global Workspace)
         self._init_reading()    # Phase 8a: reads its library on its own
+        self._init_inquiry()    # Phase 8b: looks things up by itself
         if self.background:
             threading.Thread(target=self._spontaneity_loop, daemon=True).start()
         import atexit
@@ -539,6 +542,79 @@ class Brain:
         if r.get("items_done"):
             _ui("thought", "finished reading " + ", ".join(r["items_done"]))
         return r
+
+    def _init_inquiry(self):
+        """Phase 8b: questions Alpha wonders about, looked up on the web in idle
+        moments, only while the user has web learning switched on."""
+        self.lookup_policy = self.inquiry_queue = self.inquirer = None
+        self._last_share = 0.0
+        if "lookup" in getattr(self, "ablate", frozenset()) or self.mind is None:
+            return
+        try:
+            from Executive_Drive.Inquiry import EgressPolicy, Inquirer, InquiryQueue
+            from Memory_Drive.Reading import Grounder
+            from Memory_Drive.Reading.web import FixtureSearcher, WikipediaSearcher
+            policy = EgressPolicy(state_path("web_learning.json"))
+            queue = InquiryQueue(state_path("inquiries.sqlite"), enabled=policy.is_enabled)
+            fixture = os.environ.get("ALPHA_LOOKUP_FIXTURE")   # tests and sandboxes: never the network
+            searcher = FixtureSearcher(fixture) if fixture else WikipediaSearcher(policy.fetch_json)
+            self.inquirer = Inquirer(LazyLLM(), searcher, Grounder(LazyLLM(), self.mind.memory),
+                                     policy, queue)
+            self.lookup_policy, self.inquiry_queue = policy, queue
+            if getattr(self, "workspace", None) is not None:
+                self.workspace.inquiry = queue
+        except Exception as e:
+            logging.error(f"Web learning unavailable: {e}")
+
+    def idle_once(self, now=None):
+        """One quiet moment: look up one due question, else read a little."""
+        r = self._inquire(now)
+        if r is not None:
+            return {"lookup": r}
+        read = self._read_idle()
+        return {"read": read} if read is not None else {}
+
+    def _inquire(self, now=None):
+        policy = getattr(self, "lookup_policy", None)
+        queue = getattr(self, "inquiry_queue", None)
+        if policy is None or queue is None or not policy.enabled:
+            return None
+        import time as _time
+        now = _time.time() if now is None else now
+        inq = queue.next_due(now)
+        if inq is None:
+            return None
+        from Executive_Drive.Inquiry import private_terms
+        terms = private_terms(getattr(self, "user_model", None), now)
+        with self.mind_lock:
+            r = self.inquirer.resolve(inq, terms, now=now,
+                                      on_query=lambda q: _ui("thought", f"looking up: {q}"))
+        note = {"learned": f"learned from Wikipedia: {r.get('title')} ({len(r.get('facts') or [])} facts)",
+                "private": "skipped a search: it mentioned something personal",
+                "no_results": f"found nothing useful for: {r.get('query')}",
+                "error": "a lookup failed; I will try again later"}.get(r.get("status"))
+        if note:
+            _ui("thought", note)
+        if r.get("status") == "learned":
+            self._share_lookup(inq, r, now)
+        return r
+
+    def _share_lookup(self, inq, r, now):
+        """Mention what was just learned in one line, if someone is around and
+        Alpha has not done so recently."""
+        if not (getattr(self, "background", False) and getattr(self, "workspace", None) is not None
+                and not getattr(self, "suspended", False) and not getattr(self, "processing", False)):
+            return
+        if now - getattr(self, "_last_share", 0.0) < LOOKUP_SHARE_COOLDOWN_S:
+            return
+        self._last_share = now
+        seed = (f"You wondered: {inq.question} You just looked it up on Wikipedia "
+                f"({r.get('title')}) and learned: {' '.join((r.get('facts') or [])[:3])} "
+                "Share what you found in one short line, in your own voice.")
+        with self.mind_lock:
+            line = self.workspace.self_initiate(seed)
+        if line:
+            self.say(line)
 
     def _init_workspace(self):
         """Build the Global Workspace Alpha's conversational cognitive core. It
@@ -738,7 +814,7 @@ class Brain:
                     if line:
                         self.say(line)
                 else:
-                    self._read_idle()
+                    self.idle_once()
             except Exception as e:
                 logging.error(f"Spontaneity loop error: {e}")
 
