@@ -12,7 +12,7 @@ from urllib.parse import urlparse
 
 from Core.config import setting
 
-ENABLED = setting("ALPHA_LOOKUP_ENABLED", False,
+ENABLED = setting("ALPHA_LOOKUP_ENABLED", True,
                   "Let Alpha look things up on the web by itself (off keeps it fully offline).")
 HOSTS = setting("ALPHA_LOOKUP_HOSTS", [".wikipedia.org"], "Host suffixes Alpha may contact to look things up.")
 USER_AGENT = setting("ALPHA_LOOKUP_USER_AGENT",

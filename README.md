@@ -183,7 +183,7 @@ design spec in [`docs/superpowers/specs/`](docs/superpowers/specs).
 | **7.4** | **Hierarchical concepts** | Sleep merges duplicate concepts and grows cortex-named category parents; recall can bridge between sibling concepts through them. |
 | **7.5** | **Proving Ground** | Scripted multi-session scenarios scored per commit against an ablation matrix (full mind, each organ off, bare model), the Mind Console, and predictive-coding v2. |
 | **8a** | **Reading** | Alpha reads documents on its own: drop `.txt`/`.md`/`.pdf` files into `library/` (or attach one in the chat) and it reads them in sleep and idle moments, keeping source-tagged facts ("read in …") in its concept graph. First part of Phase 8, autonomous learning. |
-| **8b** | **Web learning** | **(current)** Alpha looks things up on Wikipedia by itself: what it is curious about, a question you left unanswered (after 2 minutes), and the follow-up questions an answer raises. **Off by default**: the WEB ON/OFF switch in the chat header (or `ALPHA_LOOKUP_ENABLED`) turns it on. Only Wikipedia hosts, rate-limited, every query shown as a thought and filtered for your name and personal details; what it finds is learned as "read in Wikipedia: …" facts. |
+| **8b** | **Web learning** | **(current)** Alpha looks things up on Wikipedia by itself: what it is curious about, a question you left unanswered (after 2 minutes), and the follow-up questions an answer raises. **On by default**: the WEB ON/OFF switch in the chat header (or `ALPHA_LOOKUP_ENABLED=false`) turns it off to keep Alpha fully offline. Only Wikipedia hosts, rate-limited, every query shown as a thought and filtered for your name and personal details; what it finds is learned as "read in Wikipedia: …" facts. |
 
 ---
 

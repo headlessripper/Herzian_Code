@@ -14,7 +14,7 @@ Web access is Alpha's first outward-facing action and breaks the offline-by-defa
 ## 2. Decisions (settled in brainstorming)
 
 1. **Backend:** Wikipedia's public API (no key, clean text, small injection surface) behind a `Searcher` seam, so a general web backend (e.g. SearXNG) can be added later.
-2. **Switch:** `ALPHA_LOOKUP_ENABLED=false` by default; a live toggle in the chat header and the Mind Console, persisted in `state/web_learning.json`.
+2. **Switch:** a live toggle in the chat header and the Mind Console, persisted in `state/web_learning.json`. Designed off by default; the user switched the default to **on** (`ALPHA_LOOKUP_ENABLED=true`) on 2026-09-30, keeping every other safeguard.
 3. **Queries:** the cortex writes a short search query; a privacy filter rejects any query containing the user's name or a proper noun from facts Alpha holds about them. Every query is narrated as a thought before it is sent.
 4. **After a lookup:** ground the facts into memory and, if the user is around, share one short line in Alpha's voice, rate-limited.
 5. **Architecture:** a persisted inquiry queue worked through in idle moments (never inside a turn).

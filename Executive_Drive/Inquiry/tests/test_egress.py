@@ -10,16 +10,17 @@ def _pol(tmp_path, **kw):
     return EgressPolicy(str(tmp_path / "web.json"), **kw)
 
 
-def test_off_by_default_and_toggle_persists(tmp_path):
+def test_on_by_default_and_toggle_persists(tmp_path):
     p = _pol(tmp_path)
-    assert p.enabled is False
-    p.set_enabled(True)
-    assert _pol(tmp_path).enabled is True
+    assert p.enabled is True
+    p.set_enabled(False)
+    assert _pol(tmp_path).enabled is False
 
 
 def test_fetch_refuses_when_off_or_off_allowlist(tmp_path, monkeypatch):
     monkeypatch.setattr(egress, "_http_get", lambda *a, **k: pytest.fail("network touched"))
     p = _pol(tmp_path)
+    p.set_enabled(False)
     with pytest.raises(EgressDenied):
         p.fetch_json("https://en.wikipedia.org/w/api.php")
     p.set_enabled(True)

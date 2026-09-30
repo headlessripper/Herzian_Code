@@ -13,10 +13,10 @@ def client(tmp_path, monkeypatch):
     server._brain = None
 
 
-def test_switch_defaults_off_and_persists(client):
-    assert client.get("/api/lookup").get_json() == {"enabled": False}
-    assert client.post("/api/lookup", json={"enabled": True}).get_json() == {"enabled": True}
+def test_switch_defaults_on_and_persists(client):
     assert client.get("/api/lookup").get_json() == {"enabled": True}
+    assert client.post("/api/lookup", json={"enabled": False}).get_json() == {"enabled": False}
+    assert client.get("/api/lookup").get_json() == {"enabled": False}
     assert client.post("/api/lookup", json={"enabled": "yes"}).status_code == 400
 
 
