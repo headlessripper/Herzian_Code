@@ -319,6 +319,42 @@ python -m venv .venv
 
 To use a different model, set `ALPHA_GGUF` to its path before launching.
 
+### Two laptops: the cortex on one GPU, the mind on the other
+
+The language cortex can run on one machine and the rest of Alpha (memory,
+predictive coding, embedder, web UI) on another, over the local Wi-Fi.
+`.env` is shared through git; each machine's own values and the API key go
+in its gitignored **`.env.local`**, which overrides `.env`.
+
+**Cortex machine** (e.g. the 8 GB RTX 4060 laptop): unzip llama.cpp's
+official Windows CUDA build (`llama-*-bin-win-cuda-12.4-x64.zip` plus
+`cudart-llama-bin-win-cuda-12.4-x64.zip`) into `tools/llama.cpp/`, put the
+model (default `Qwen3.5-9B-Q4_K_M.gguf`) in `models/`, then:
+
+```bash
+.venv/Scripts/python -m tools.cortex_server
+```
+
+It serves llama-server's OpenAI-compatible API on port 8080 of the LAN and
+refuses to do so without `ALPHA_LLM_API_KEY` in `.env.local`. Allow the port
+through the Windows firewall on the private network (an administrator
+PowerShell), once:
+
+```bash
+New-NetFirewallRule -DisplayName "Alpha cortex" -Direction Inbound -Protocol TCP -LocalPort 8080 -Profile Private -Action Allow
+```
+
+**Mind machine**: in its `.env.local`,
+
+```bash
+ALPHA_LLM_BACKEND=remote
+ALPHA_LLM_URL=http://<cortex-hostname-or-ip>:8080
+ALPHA_LLM_API_KEY=<the same key as the cortex machine>
+```
+
+then run Alpha as usual (`.venv/Scripts/python Main.py`). Keep port 8080
+closed on your router: traffic on the LAN is plain HTTP protected by the key.
+
 ---
 
 ## Development workflow

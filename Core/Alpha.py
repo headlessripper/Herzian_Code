@@ -222,8 +222,9 @@ _LOCAL_LLM = None
 def get_local_llm():
     global _LOCAL_LLM
     if _LOCAL_LLM is None:
-        from Language_Drive.LLMRunner import LocalLLM
-        _LOCAL_LLM = LocalLLM()
+        # local llama-cpp-python, or a llama-server on another machine (ALPHA_LLM_BACKEND)
+        from Language_Drive.LLMRunner.remote import make_llm
+        _LOCAL_LLM = make_llm()
     return _LOCAL_LLM
 
 def local_llm_chat(prompt, max_tokens=CHAT_MAX_TOKENS, temperature=CHAT_TEMPERATURE, system=None):

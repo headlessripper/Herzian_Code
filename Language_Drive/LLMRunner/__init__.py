@@ -10,5 +10,7 @@ from .config import DEFAULTS, find_model
 from .extractor import LLMExtractor
 from .llm import LocalLLM
 from .reasoner import LLMReasoner
+from .remote import RemoteCortexError, RemoteLLM, make_llm
 
-__all__ = ["LocalLLM", "LLMExtractor", "LLMReasoner", "find_model", "DEFAULTS"]
+__all__ = ["LocalLLM", "LLMExtractor", "LLMReasoner", "RemoteCortexError", "RemoteLLM",
+           "find_model", "make_llm", "DEFAULTS"]
