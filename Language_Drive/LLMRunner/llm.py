@@ -14,7 +14,19 @@ import os
 import re
 from typing import Any, Callable
 
+from Core.config import setting
+
 from .config import DEFAULTS, find_model
+
+# Sampling defaults for every generation that doesn't set its own.
+MAX_TOKENS = setting("ALPHA_LLM_MAX_TOKENS", 256, "Default max new tokens per generation.")
+TEMPERATURE = setting("ALPHA_LLM_TEMPERATURE", 0.2, "Default sampling temperature.")
+REPEAT_PENALTY = setting("ALPHA_LLM_REPEAT_PENALTY", 1.15,
+                         "Repetition penalty (curbs verbatim loops in small local models).")
+TOP_P = setting("ALPHA_LLM_TOP_P", 0.9, "Nucleus sampling cutoff.")
+TOP_K = setting("ALPHA_LLM_TOP_K", 40, "Top-k sampling cutoff.")
+CHARS_PER_TOKEN = setting("ALPHA_LLM_CHARS_PER_TOKEN", 4,
+                          "Rough characters per token when trimming prompts to a token budget.")
 
 # Names that mark a chain-of-thought "reasoning" model whose output opens with a
 # <think>...</think> block (DeepSeek-R1 distills, QwQ, etc.).
@@ -77,16 +89,31 @@ class LocalLLM:
             return max(max_tokens, getattr(self, "_think_floor", 640))
         return max_tokens
 
+    def set_seed(self, seed: int) -> bool:
+        """Reseed sampling so a scripted run replays the same way (the Proving
+        Ground seeds per scenario/trial). Live Alpha never calls this. Fail-soft:
+        False when the backend cannot be reseeded."""
+        try:
+            self._llm.set_seed(int(seed))
+            return True
+        except Exception:
+            return False
+
+    @property
+    def model_id(self) -> str:
+        """The GGUF filename, so a cortex swap is never mistaken for organ progress."""
+        return os.path.basename(getattr(self, "model_path", "") or "unknown")
+
     # ---- core generation --------------------------------------------------
     def chat(
         self,
         messages: list[dict[str, str]],
-        max_tokens: int = 256,
-        temperature: float = 0.2,
+        max_tokens: int = MAX_TOKENS,
+        temperature: float = TEMPERATURE,
         stop: list[str] | None = None,
-        repeat_penalty: float = 1.15,
-        top_p: float = 0.9,
-        top_k: int = 40,
+        repeat_penalty: float = REPEAT_PENALTY,
+        top_p: float = TOP_P,
+        top_k: int = TOP_K,
     ) -> str:
         """Chat completion. `messages` is [{'role','content'}, ...].
         Returns the assistant text (the same field Alpha read from OpenRouter:
@@ -108,12 +135,12 @@ class LocalLLM:
     def chat_stream(
         self,
         messages: list[dict[str, str]],
-        max_tokens: int = 256,
-        temperature: float = 0.2,
+        max_tokens: int = MAX_TOKENS,
+        temperature: float = TEMPERATURE,
         stop: list[str] | None = None,
-        repeat_penalty: float = 1.15,
-        top_p: float = 0.9,
-        top_k: int = 40,
+        repeat_penalty: float = REPEAT_PENALTY,
+        top_p: float = TOP_P,
+        top_k: int = TOP_K,
         on_token: Callable[[str], None] | None = None,
         on_think: Callable[[str], None] | None = None,
     ) -> str:
@@ -202,7 +229,7 @@ class LocalLLM:
         return _extract_json(text)
 
 
-def budget_messages(messages, max_tokens, chars_per_token=4):
+def budget_messages(messages, max_tokens, chars_per_token=CHARS_PER_TOKEN):
     """Trim a chat-role message list to roughly fit a token budget (approx.
     chars_per_token chars/token). Keeps all system messages and the newest
     history turns, dropping oldest middle history first; a single oversized

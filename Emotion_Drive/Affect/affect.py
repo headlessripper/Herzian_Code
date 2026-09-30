@@ -30,6 +30,24 @@ from __future__ import annotations
 
 from dataclasses import asdict, dataclass
 
+from Core.config import setting
+
+_BASE_AROUSAL = setting("ALPHA_AFFECT_BASE_AROUSAL", 0.1, "Resting arousal (0 calm .. 1 activated).")
+_REWARD_SENS = setting("ALPHA_AFFECT_REWARD_SENSITIVITY", 0.7,
+                       "Default valence swing per unit of good news (temperament overrides).")
+_THREAT_SENS = setting("ALPHA_AFFECT_THREAT_SENSITIVITY", 0.7,
+                       "Default valence swing per unit of bad news (temperament overrides).")
+_DECAY = setting("ALPHA_AFFECT_DECAY", 0.25, "Pull of feelings back toward baseline per update.")
+_MOOD_RATE = setting("ALPHA_AFFECT_MOOD_RATE", 0.02, "How fast mood drifts toward recent feelings.")
+_VALENCE_GAIN = setting("ALPHA_AFFECT_VALENCE_GAIN", 0.6, "Scale of valence changes.")
+_AROUSAL_GAIN = setting("ALPHA_AFFECT_AROUSAL_GAIN", 0.8, "Scale of arousal changes.")
+_AROUSAL_SURPRISE_SHARE = setting("ALPHA_AFFECT_AROUSAL_SURPRISE_SHARE", 0.6,
+                                  "Share of an arousal jump driven by surprise (the rest by reward size).")
+_VALENCE_BAND = setting("ALPHA_AFFECT_VALENCE_BAND", 0.15,
+                        "Valence beyond +/- this reads as pleasant/unpleasant rather than neutral.")
+_AROUSAL_BANDS = setting("ALPHA_AFFECT_AROUSAL_BANDS", [0.33, 0.66],
+                         "Arousal below the first is low, above the second is high.")
+
 
 def _clamp(x: float, lo: float, hi: float) -> float:
     return max(lo, min(hi, x))
@@ -48,19 +66,19 @@ class AffectiveState:
     """Alpha's momentary feeling and slow-moving mood."""
 
     valence: float = 0.0          # -1 unpleasant .. +1 pleasant
-    arousal: float = 0.1          # 0 calm .. 1 activated
+    arousal: float = _BASE_AROUSAL  # 0 calm .. 1 activated
     mood: float = 0.0             # slow valence baseline feelings relax toward
-    arousal_baseline: float = 0.1
+    arousal_baseline: float = _BASE_AROUSAL
 
     # Reactivity (set from personality/temperament).
-    reward_sensitivity: float = 0.7
-    threat_sensitivity: float = 0.7
+    reward_sensitivity: float = _REWARD_SENS
+    threat_sensitivity: float = _THREAT_SENS
 
     # Dynamics.
-    decay: float = 0.25           # pull back toward baseline each update
-    mood_rate: float = 0.02       # how fast mood drifts toward recent valence
-    valence_gain: float = 0.6
-    arousal_gain: float = 0.8
+    decay: float = _DECAY         # pull back toward baseline each update
+    mood_rate: float = _MOOD_RATE  # how fast mood drifts toward recent valence
+    valence_gain: float = _VALENCE_GAIN
+    arousal_gain: float = _AROUSAL_GAIN
 
     # ---- the update: prediction error -> feeling -------------------------
     def update(self, surprise: float, rpe: float) -> str:
@@ -84,7 +102,8 @@ class AffectiveState:
         self.valence = _clamp(self.valence + self.valence_gain * dv, -1.0, 1.0)
 
         # Arousal rises with surprise and with the sheer size of the RPE.
-        da = self.arousal_gain * (0.6 * surprise + 0.4 * abs(rpe))
+        da = self.arousal_gain * (_AROUSAL_SURPRISE_SHARE * surprise
+                                  + (1.0 - _AROUSAL_SURPRISE_SHARE) * abs(rpe))
         self.arousal = _clamp(self.arousal + da, 0.0, 1.0)
 
         # 3. Mood drifts slowly toward how things have actually been going.
@@ -94,8 +113,10 @@ class AffectiveState:
 
     # ---- naming the feeling ----------------------------------------------
     def emotion(self) -> str:
-        vband = "pos" if self.valence > 0.15 else ("neg" if self.valence < -0.15 else "neu")
-        aband = "high" if self.arousal > 0.66 else ("low" if self.arousal < 0.33 else "mid")
+        lo, hi = _AROUSAL_BANDS
+        vband = ("pos" if self.valence > _VALENCE_BAND
+                 else ("neg" if self.valence < -_VALENCE_BAND else "neu"))
+        aband = "high" if self.arousal > hi else ("low" if self.arousal < lo else "mid")
         return _GRID[vband][aband]
 
     def describe(self) -> str:

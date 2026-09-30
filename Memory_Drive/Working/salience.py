@@ -20,7 +20,15 @@ _MEMORY_CUES = (
 # The activating emotions the affect system actually emits (Affect/affect.py _GRID):
 # a strongly-felt moment is worth remembering. Calm/neutral/pleasant-low are not.
 _HIGH_AROUSAL = {"excited", "alert", "distressed"}
-_SURPRISE_ENCODE = 0.5   # learned prediction-error at/above this is worth encoding
+from Core.config import setting
+
+_SURPRISE_ENCODE = setting("ALPHA_SALIENCE_SURPRISE", 0.5,
+                           "Surprise (or appraised worth) at which a turn is worth encoding.")
+MIN_WORDS = setting("ALPHA_SALIENCE_MIN_WORDS", 3, "Turns shorter than this are never encoded.")
+CUE_AROUSAL = setting("ALPHA_SALIENCE_CUE_AROUSAL", 0.6,
+                      "Arousal tag of a turn saved because of an explicit memory cue.")
+NOVEL_AROUSAL = setting("ALPHA_SALIENCE_NOVEL_AROUSAL", 0.3,
+                        "Arousal tag of a turn saved because nothing was recalled.")
 
 
 @dataclass
@@ -31,7 +39,7 @@ class Salience:
 
 
 class SalienceGate:
-    def __init__(self, min_words: int = 3):
+    def __init__(self, min_words: int = MIN_WORDS):
         self.min_words = min_words
 
     def assess(self, user_text: str, recalled, feeling: str | None = None,
@@ -50,7 +58,7 @@ class SalienceGate:
 
         for cue in _MEMORY_CUES:
             if cue in text:
-                return Salience(True, f"explicit cue: {cue}", 0.6)
+                return Salience(True, f"explicit cue: {cue}", CUE_AROUSAL)
 
         if feeling and feeling.lower() in _HIGH_AROUSAL:
             return Salience(True, f"high arousal: {feeling}", 1.0)
@@ -63,6 +71,6 @@ class SalienceGate:
 
         recalled_count = len(recalled) if recalled else 0   # 7.1 fallback
         if recalled_count == 0:
-            return Salience(True, "novel (nothing recalled)", 0.3)
+            return Salience(True, "novel (nothing recalled)", NOVEL_AROUSAL)
 
         return Salience(False, "familiar small-talk", 0.1)

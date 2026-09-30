@@ -28,6 +28,13 @@ from typing import Protocol, runtime_checkable
 
 import numpy as np
 
+from Core.config import setting
+
+ST_MODEL = setting("ALPHA_EMBED_MODEL", "all-MiniLM-L6-v2",
+                   "sentence-transformers model used when no local model folder is found.")
+MAX_LENGTH = setting("ALPHA_EMBED_MAX_TOKENS", 128, "Tokens of text embedded (longer text is cut).")
+HASH_DIM = setting("ALPHA_EMBED_HASH_DIM", 256, "Width of the dependency-free fallback embedder.")
+
 _TOKEN_RE = re.compile(r"[a-z0-9]+")
 
 
@@ -61,7 +68,7 @@ class HashingEmbedder:
     enough for development and testing. Deterministic across runs and machines.
     """
 
-    def __init__(self, dim: int = 256):
+    def __init__(self, dim: int = HASH_DIM):
         self.dim = dim
 
     def embed(self, text: str) -> np.ndarray:
@@ -84,7 +91,7 @@ class HashingEmbedder:
 class SentenceTransformerEmbedder:
     """Real semantic embeddings via sentence-transformers. Lazy-loaded."""
 
-    def __init__(self, model_name: str = "all-MiniLM-L6-v2"):
+    def __init__(self, model_name: str = ST_MODEL):
         from sentence_transformers import SentenceTransformer  # noqa: F401
 
         self._model = SentenceTransformer(model_name)
@@ -105,7 +112,7 @@ class LocalTransformerEmbedder:
     sentence-transformers would produce for the same model.
     """
 
-    def __init__(self, model_path: str, max_length: int = 128, device: str | None = None):
+    def __init__(self, model_path: str, max_length: int = MAX_LENGTH, device: str | None = None):
         import torch
         from transformers import AutoModel, AutoTokenizer
 

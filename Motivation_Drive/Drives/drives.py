@@ -15,21 +15,41 @@ import random
 import time
 from dataclasses import dataclass
 
+from Core.config import setting
+
 log = logging.getLogger("alpha.cognition")
+
+_BOREDOM_RISE_S = setting("ALPHA_DRIVE_BOREDOM_RISE_S", 1800.0,
+                          "Seconds of silence for boredom to rise from 0 to 1.")
+_SOCIAL_RISE_S = setting("ALPHA_DRIVE_SOCIAL_RISE_S", 900.0,
+                         "Seconds of silence for the need to reach out to rise from 0 to 1.")
+_DECAY_STEPS = setting("ALPHA_DRIVE_DECAY_STEP", [0.1, 0.1, 0.2],
+                       "Per-turn relaxation of boredom, social need, curiosity.")
+_CURIOSITY_FADE = setting("ALPHA_DRIVE_CURIOSITY_FADE", 0.3, "Curiosity lost per dull turn.")
+_BOREDOM_RELIEF = setting("ALPHA_DRIVE_BOREDOM_RELIEF", 0.5, "Boredom relieved by a novel turn.")
+_BOREDOM_BUILD = setting("ALPHA_DRIVE_BOREDOM_BUILD", 0.1, "Boredom added by a dull turn.")
+_RICH_TURN_NOVELTY = setting("ALPHA_DRIVE_RICH_TURN_NOVELTY", 0.4,
+                             "Novelty above which a turn counts as rich (relieves boredom).")
+_WANT_LEVEL = setting("ALPHA_DRIVE_WANT_LEVEL", 0.6,
+                      "Drive level at which Alpha mentions wanting something in its reply.")
+_DISCHARGE = setting("ALPHA_DRIVE_DISCHARGE", 0.4, "Drive level spent by acting on an impulse.")
 
 # Boredom and social need are homeostatic they rise with time. Curiosity is NOT
 # time-driven: it is a reflex, sparked by content (a novel thing Alpha can't recall).
-_RISE = {"boredom": 1.0 / 1800.0, "social": 1.0 / 900.0}
-_THRESHOLD = 0.85
+_RISE = {"boredom": 1.0 / _BOREDOM_RISE_S, "social": 1.0 / _SOCIAL_RISE_S}
+_THRESHOLD = setting("ALPHA_DRIVE_THRESHOLD", 0.85, "Drive level at which an impulse fires.")
 # Homeostatic pull toward baseline (0) per idle step, once an appraiser-driven
 # workspace calls decay_step() explicitly (e.g. between turns). Independent of
 # the time-based _RISE above; existing tick()/observe() callers are unaffected.
-_DECAY = {"boredom": 0.1, "social": 0.1, "curiosity": 0.2}
-_SPARK_NOVELTY = 0.7   # novelty at/above this (an information gap) sparks curiosity
+_DECAY = dict(zip(("boredom", "social", "curiosity"), _DECAY_STEPS))
+_SPARK_NOVELTY = setting("ALPHA_DRIVE_SPARK_NOVELTY", 0.7,
+                         "Novelty at or above which a substantive subject sparks curiosity.")
 # The cooldown after any self-initiation is RANDOMIZED in this range (seconds), never
 # fixed so Alpha's spontaneity has a human, unpredictable rhythm, not a metronome.
-COOLDOWN_MIN = 120.0
-COOLDOWN_MAX = 600.0
+COOLDOWN_MIN = setting("ALPHA_DRIVE_COOLDOWN_MIN_S", 120.0,
+                       "Shortest randomized cooldown after Alpha speaks unprompted.")
+COOLDOWN_MAX = setting("ALPHA_DRIVE_COOLDOWN_MAX_S", 600.0,
+                       "Longest randomized cooldown after Alpha speaks unprompted.")
 # Seeds for the homeostatic (background-loop) drives; curiosity's seed is built live
 # from the specific subject that sparked it (see reflex()).
 _SEEDS = {
@@ -96,18 +116,19 @@ class DriveSystem:
             self._levels["curiosity"] = 1.0
         else:
             # No spark: the wonder fades over a few dull turns.
-            self._levels["curiosity"] = self._clamp(self._levels["curiosity"] - 0.3)
+            self._levels["curiosity"] = self._clamp(self._levels["curiosity"] - _CURIOSITY_FADE)
             if self._levels["curiosity"] < _THRESHOLD:
                 self._spark_subject = None
         # A rich turn relieves boredom; a dull one slowly builds it.
         self._levels["boredom"] = self._clamp(
-            self._levels["boredom"] + (-0.5 if novelty > 0.4 else 0.1))
+            self._levels["boredom"] + (-_BOREDOM_RELIEF if novelty > _RICH_TURN_NOVELTY
+                                       else _BOREDOM_BUILD))
         if interacted:
             self._levels["social"] = 0.0
 
     def wants(self) -> str:
         name = max(self._levels, key=self._levels.get)
-        if self._levels[name] < 0.6:
+        if self._levels[name] < _WANT_LEVEL:
             return ""
         return {
             "curiosity": "You feel curious and want to learn or ask something.",
@@ -141,7 +162,7 @@ class DriveSystem:
         for name in ("social", "boredom"):
             if self._levels[name] >= _THRESHOLD and now >= self._cooldown_until[name]:
                 self._cooldown_until[name] = now + self._rng.uniform(COOLDOWN_MIN, COOLDOWN_MAX)
-                self._levels[name] = self._clamp(self._levels[name] - 0.4)
+                self._levels[name] = self._clamp(self._levels[name] - _DISCHARGE)
                 return Impulse(kind=name, seed=_SEEDS[name])
         return None
 

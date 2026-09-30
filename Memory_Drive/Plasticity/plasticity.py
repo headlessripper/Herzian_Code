@@ -16,7 +16,11 @@ import numpy as np
 
 log = logging.getLogger(__name__)
 
-_W_MAX = 50.0   # Frobenius-norm ceiling; only trips on runaway input, never in normal use
+from Core.config import setting
+
+_W_MAX = setting("ALPHA_FASTWEIGHT_W_MAX", 50.0,
+                 "Fast-weight matrix norm ceiling (only trips on runaway input).")
+ETA = setting("ALPHA_FASTWEIGHT_ETA", 0.5, "Learning rate of the fallback fast-weight organ.")
 
 
 @runtime_checkable
@@ -35,7 +39,7 @@ class PredictiveMemory(Protocol):
 class FastWeightMemory:
     """Hebbian fast-weight associative memory (delta rule, numpy/CPU)."""
 
-    def __init__(self, path: str | None = None, eta: float = 0.5):
+    def __init__(self, path: str | None = None, eta: float = ETA):
         self.path = path
         self.eta = float(eta)
         self.W: np.ndarray | None = None

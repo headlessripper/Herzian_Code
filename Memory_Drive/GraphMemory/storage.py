@@ -23,6 +23,12 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from Core.config import setting
+
+STRENGTH_CAP = setting("ALPHA_MEMORY_STRENGTH_CAP", 3.0,
+                       "Strength ceiling for a memory, however often it is recalled.")
+RECALL_BOOST = setting("ALPHA_GRAPH_RECALL_BOOST", 0.5, "Strength a memory gains each time it is recalled.")
+
 
 def _to_blob(vec: np.ndarray | None) -> bytes | None:
     if vec is None:
@@ -364,9 +370,9 @@ class Storage:
             for r in rows
         ]
 
-    _STRENGTH_CAP = 3.0
+    _STRENGTH_CAP = STRENGTH_CAP
 
-    def touch_observations(self, ids: list[int], now: float, boost: float = 0.5) -> None:
+    def touch_observations(self, ids: list[int], now: float, boost: float = RECALL_BOOST) -> None:
         """Retrieval boost with diminishing returns: strengthen recalled observations toward the
         cap by a step that shrinks as strength rises, so no memory saturates into a permanent hub."""
         cap = self._STRENGTH_CAP

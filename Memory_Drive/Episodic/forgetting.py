@@ -10,11 +10,19 @@ from __future__ import annotations
 
 import math
 
+from Core.config import setting
+
 # Defaults (seconds). base_halflife ~ a week; only aged, unretrieved, faded rows prune.
-BASE_HALFLIFE = 7 * 24 * 3600.0
-FLOOR = 0.15
-MIN_AGE = 3 * 24 * 3600.0
-KEEP_RECALLS = 1
+BASE_HALFLIFE = setting("ALPHA_FORGET_HALFLIFE_S", 604800.0,
+                        "Memory half-life in seconds at strength 1 (a week); retrieval lengthens it.")
+FLOOR = setting("ALPHA_FORGET_RETENTION_FLOOR", 0.15,
+                "Retention below which a memory counts as faded.")
+MIN_AGE = setting("ALPHA_FORGET_MIN_AGE_S", 259200.0,
+                  "A memory must be at least this old (seconds, 3 days) to be forgotten.")
+KEEP_RECALLS = setting("ALPHA_FORGET_KEEP_RECALLS", 1,
+                       "Memories retrieved more often than this are never forgotten.")
+MIN_STRENGTH = setting("ALPHA_FORGET_MIN_STRENGTH", 0.1,
+                       "Strength floor used when stretching the half-life.")
 
 
 class ForgettingCurve:
@@ -28,7 +36,7 @@ class ForgettingCurve:
 
     def retention(self, strength: float, last_accessed: float, now: float) -> float:
         elapsed = max(0.0, now - last_accessed)
-        halflife = self.base_halflife * max(0.1, strength)
+        halflife = self.base_halflife * max(MIN_STRENGTH, strength)
         return math.exp(-elapsed / halflife)
 
     def should_prune(self, strength: float, last_accessed: float,

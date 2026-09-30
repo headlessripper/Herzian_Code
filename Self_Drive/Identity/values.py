@@ -49,7 +49,12 @@ def sample_values(traits: BigFive, rng: random.Random) -> dict[str, float]:
     return {k: round(v / total, 4) for k, v in floored.items()}
 
 
-def top_values(weights: dict[str, float], n: int = 3) -> list[tuple[str, str, float]]:
+from Core.config import setting
+
+TOP_VALUES = setting("ALPHA_VALUES_TOP", 3, "Core values named in Alpha's persona.")
+
+
+def top_values(weights: dict[str, float], n: int = TOP_VALUES) -> list[tuple[str, str, float]]:
     """The n values this person leads with, as (name, gloss, weight)."""
     ranked = sorted(weights.items(), key=lambda kv: kv[1], reverse=True)[:n]
     return [(name, _VALUES[name][0], w) for name, w in ranked]

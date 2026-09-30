@@ -30,7 +30,60 @@ warnings.filterwarnings("ignore", category=UserWarning, module="comtypes")
 
 import threading
 
-from Core.paths import state_path, config_path, log_path
+from Core.paths import state_path, config_path, log_path, state_dir
+from Core import telemetry, statelock
+from Core.config import setting
+
+# ---- settings (.env) ----------------------------------------------------------
+TTS_VOICE = setting("ALPHA_TTS_VOICE", "af_heart",
+                    "OpenVox voice (built-in name or .ovx profile path) when tts_settings.json names none.")
+TTS_SPEED = setting("ALPHA_TTS_SPEED", 0.0,
+                    "Speaking-rate multiplier when tts_settings.json names none; 0 = engine default.")
+STT_MODEL_DEFAULT = setting("ALPHA_STT_DEFAULT_MODEL", "distil-large-v3",
+                            "Speech model when stt_settings.json names none (tiny|base|small|distil-large-v3|large-v3).")
+STT_LANGUAGE = setting("ALPHA_STT_LANGUAGE", "en", "Speech recognition language.")
+STT_DEVICE = setting("ALPHA_STT_DEVICE", "", "Speech device: cuda | cpu | empty = auto-detect.")
+STT_MODEL_OVERRIDE = setting("ALPHA_STT_MODEL", "",
+                             "One-off speech model override that beats stt_settings.json; empty = none.")
+SPEAK_ALOUD = setting("ALPHA_SPEAK_ALOUD", False, "Voice every reply through TTS.")
+MIC_BOOT_DELAY_S = setting("ALPHA_MIC_BOOT_DELAY_S", 10.0,
+                           "Seconds to let the mind boot before the microphone opens.")
+WAKE_WORDS = setting("ALPHA_WAKE_WORDS", ("hey", "hi"),
+                     "Words a spoken command must open with (comma-separated).")
+CHAT_MAX_TOKENS = setting("ALPHA_CHAT_MAX_TOKENS", 256,
+                          "Token budget for single-turn prompts (fallback replies, consolidation).")
+CHAT_TEMPERATURE = setting("ALPHA_CHAT_TEMPERATURE", 0.2,
+                           "Temperature for single-turn prompts (fallback replies, consolidation).")
+NAMER_MAX_TOKENS = setting("ALPHA_CATEGORY_NAMER_MAX_TOKENS", 16,
+                           "Token budget for naming a new concept category.")
+REMINDER_INTERVAL_S = setting("ALPHA_REMINDER_INTERVAL_S", 10800,
+                              "Seconds between reminders of stored notes (3 h).")
+CONSOLIDATION_INTERVAL_S = setting("ALPHA_CONSOLIDATION_INTERVAL_S", 3600,
+                                   "Seconds between sleep-like consolidation cycles (1 h).")
+SPONTANEITY_MIN_S = setting("ALPHA_SPONTANEITY_MIN_S", 20.0,
+                            "Shortest randomized pause between spontaneous-impulse checks.")
+SPONTANEITY_MAX_S = setting("ALPHA_SPONTANEITY_MAX_S", 90.0,
+                            "Longest randomized pause between spontaneous-impulse checks.")
+DECAY_FLOOR = setting("ALPHA_CONSOLIDATION_DECAY_FLOOR", 0.05,
+                      "Edge weight below which a decayed link is pruned during sleep.")
+DEFAULT_RETENTION = setting("ALPHA_DEFAULT_MEMORY_RETENTION", 0.98,
+                            "Per-sleep edge decay factor when no identity/temperament is loaded.")
+AUTOBIO_EPISODES = setting("ALPHA_AUTOBIOGRAPHY_EPISODES", 6,
+                           "Recent episodes a sleep reflects on for its autobiography chapter.")
+REPLAY_EPISODES = setting("ALPHA_SLEEP_REPLAY_EPISODES", 5,
+                          "Recent episodes re-activated (replayed) during sleep.")
+REPLAY_CUE_CHARS = setting("ALPHA_SLEEP_REPLAY_CUE_CHARS", 120,
+                           "Characters of an episode used as its replay cue.")
+GENERALIZE_EPISODES = setting("ALPHA_SLEEP_GENERALIZE_EPISODES", 8,
+                              "Recent episodes distilled into durable facts during sleep.")
+GENERALIZE_MIN_FACT_CHARS = setting("ALPHA_SLEEP_MIN_FACT_CHARS", 8,
+                                    "Shortest distilled fact kept (characters).")
+GENERALIZE_MAX_KEYWORDS = setting("ALPHA_SLEEP_FACT_KEYWORDS", 6,
+                                  "Keywords a distilled fact is linked to.")
+ACTION_NOVELTY = setting("ALPHA_ACTION_TURN_NOVELTY", 0.5,
+                         "Novelty an action (non-conversation) turn feeds the drives.")
+PC_SIZES = setting("ALPHA_PC_SIZES", [768, 256, 128, 384],
+                   "Predictive organ layers: cue (2x embedding = turn + reply) -> hidden -> next turn.")
 
 # One logging config. basicConfig is a no-op once handlers exist, so the previous
 # six stacked calls only ever applied the first this is that one, made explicit.
@@ -75,8 +128,8 @@ def initialize_tts():
     Settings are read once here and cached, not re-read on every utterance."""
     global tts_engine, _tts_speed
     tts_settings = load_tts_settings()
-    _tts_speed = tts_settings.get("speed")
-    voice = tts_settings.get("voice") or "af_heart"
+    _tts_speed = tts_settings.get("speed") or (TTS_SPEED or None)
+    voice = tts_settings.get("voice") or TTS_VOICE
     if tts_engine is None:
         tts_engine = TTSEngine(voice=voice)
 
@@ -110,7 +163,7 @@ STT_CONFIG_FILE = config_path("stt_settings.json")
 
 def load_stt_settings():
     import json
-    defaults = {"model": "distil-large-v3", "language": "en", "device": None}
+    defaults = {"model": STT_MODEL_DEFAULT, "language": STT_LANGUAGE, "device": STT_DEVICE or None}
     try:
         with open(STT_CONFIG_FILE, "r") as file:
             file_settings = json.load(file)
@@ -119,9 +172,8 @@ def load_stt_settings():
         file_settings = {}
     # File values override defaults (ignore nulls); env var wins over everything.
     merged = {**defaults, **{k: v for k, v in file_settings.items() if v is not None}}
-    env_model = os.environ.get("ALPHA_STT_MODEL")
-    if env_model:
-        merged["model"] = env_model
+    if STT_MODEL_OVERRIDE:
+        merged["model"] = STT_MODEL_OVERRIDE
     return merged
 
 def get_stt_engine():
@@ -170,7 +222,7 @@ def get_local_llm():
         _LOCAL_LLM = LocalLLM()
     return _LOCAL_LLM
 
-def local_llm_chat(prompt, max_tokens=256, temperature=0.2, system=None):
+def local_llm_chat(prompt, max_tokens=CHAT_MAX_TOKENS, temperature=CHAT_TEMPERATURE, system=None):
     """Run a single-turn prompt through the local model. `system` carries the
     persona so replies speak in-character. Returns text, or None on failure
     (callers already handle a None/empty result)."""
@@ -204,7 +256,7 @@ def _name_category(child_names, llm):
                   "behind these concepts. Reply with only the word.\n"
                   + ", ".join(child_names[:8]))
         raw = llm.ask(prompt, system="You label concepts with a single category word.",
-                      max_tokens=16, temperature=0.0) or ""
+                      max_tokens=NAMER_MAX_TOKENS, temperature=0.0) or ""
         word = raw.strip().strip(".").split()[0:1]
         return (word[0].lower() if word else "")
     except Exception:
@@ -218,11 +270,42 @@ _FEELING_COLORS = {
 }
 _DEFAULT_IRIS = (255, 40, 40)  # Alpha's signature red
 
+# Consolidation passes, in the order consolidate_once runs them; any can be
+# skipped (the Proving Ground's -hierarchy ablation skips "hierarchy").
+CONSOLIDATION_PASSES = ("decay", "autobiography", "replay", "generalize",
+                        "prune", "hierarchy", "pc_replay", "dream")
+# Organs the Proving Ground can switch off through the workspace's None-seams.
+ABLATABLE = frozenset({"appraiser", "predictor", "affect", "graph_recall"})
+
+
+
+def _silence_recall(ws):
+    """The -graph_recall ablation: every recall path the workspace can take
+    returns nothing, while encoding carries on, so the scenario stays comparable
+    and only the organ's contribution to the reply is removed."""
+    ws._recall_concepts = lambda text: []
+    ws._recall_semantic = lambda text: []
+    ws._recall_episodes = lambda text: []
+    if ws.controller is not None:
+        ws.controller.retrieve_texts = lambda text, k=5: []
 
 
 class Brain:
-    def __init__(self):
+    def __init__(self, background=True, ablate=frozenset()):
+        """`background=False` starts no reminder/consolidation/spontaneity threads,
+        so a sandboxed mind only acts when a script drives it. `ablate` switches
+        organs off (see ABLATABLE) for the Proving Ground's ablation matrix.
+        Defaults are live Alpha, unchanged."""
         super().__init__()
+        self.background = bool(background)
+        self.ablate = frozenset(ablate or ())
+        unknown = self.ablate - ABLATABLE
+        if unknown:
+            raise ValueError(f"unknown organs to ablate: {sorted(unknown)}")
+        telemetry.configure(state_path("telemetry.sqlite"))
+        self._state_dir = state_dir()
+        if self.background:
+            statelock.write_lock(self._state_dir)   # a live mind owns this state
         # Initialize SQLite connections
         import sqlite3
         import queue
@@ -241,20 +324,21 @@ class Brain:
         self._reply_buffer = None
         self.listening = True
         self.processing = False
-        self.speak_aloud = False
+        self.speak_aloud = SPEAK_ALOUD
         self.processed_commands = set()
 
         self.memories = []
-        self.reminder_interval = 3 * 60 * 60  # 3 hours in seconds
+        self.reminder_interval = REMINDER_INTERVAL_S
         # Memory is no longer wiped. This is how often the graph is gently decayed
         # (consolidated), not deleted.
-        self.consolidation_interval = 60 * 60  # 1 hour in seconds
+        self.consolidation_interval = CONSOLIDATION_INTERVAL_S
 
         # Create cursors
         self.memory_cursor = self.memory_conn.cursor()
 
         self.log_file = open(log_path("Alpha.log"), "a")
-        self.start_background_tasks()
+        if self.background:
+            self.start_background_tasks()
 
         # Create tables if they don't exist
         self.setup_tables()
@@ -304,7 +388,8 @@ class Brain:
         self.regulator = EmotionRegulator()
         
         self._init_workspace()  # conversational cognitive core (Global Workspace) 
-        threading.Thread(target=self._spontaneity_loop, daemon=True).start()
+        if self.background:
+            threading.Thread(target=self._spontaneity_loop, daemon=True).start()
         import atexit
         atexit.register(self._shutdown_memory)  # durable memory flush on exit
 
@@ -433,6 +518,7 @@ class Brain:
         if self.mind is None:
             logging.warning("No mind; workspace unavailable (degraded to respond()).")
             return
+        ablate = getattr(self, "ablate", frozenset())
         try:
             from Executive_Drive.Workspace.workspace import GlobalWorkspace
             from Memory_Drive.Episodic.episodic import EpisodicMemory
@@ -440,16 +526,19 @@ class Brain:
             from Memory_Drive.Procedural.procedural import ProceduralMemory
             from Memory_Drive.Plasticity.plasticity import FastWeightMemory
             episodic = EpisodicMemory(self.mind.memory, reconsolidator=self.reconsolidator)
+            affect = None if "affect" in ablate else self.mind.affect
             controller = MemoryController(
                 memory=self.mind.memory,
                 episodic=episodic,
                 forgetting=self.forgetting,
-                affect=self.mind.affect,
+                affect=affect,
             )
             reasoning_policy = ProceduralMemory(self.mind.memory, relation="reasoning")
             try:
                 from Memory_Drive.Plasticity.predictive_coding import PredictiveCodingMemory
-                predictor = PredictiveCodingMemory(path=state_path("alpha_pc_net.pt"))
+                # v2: reply-aware cue (this turn + Alpha's reply -> next turn)
+                predictor = PredictiveCodingMemory(path=state_path("alpha_pc_net.pt"),
+                                                   sizes=list(PC_SIZES))
             except Exception as e:
                 logging.error("PredictiveCoding unavailable (%s); using FastWeightMemory", e)
                 try:
@@ -457,22 +546,25 @@ class Brain:
                 except Exception as e2:
                     logging.error("Failed to build predictor: %s", e2)
                     predictor = None
+            if "predictor" in ablate:
+                predictor = None
             appraiser = None
-            try:
-                from Executive_Drive.Workspace.appraisal import Appraiser
-                appraiser = Appraiser(LazyLLM(), self.mind.memory.embedder)
-            except Exception as e:
-                logging.error("appraiser init failed, running heuristic gates: %s", e)
             thresholds = None
-            try:
-                from Memory_Drive.Engine.adaptive import ThresholdStore
-                thresholds = ThresholdStore(state_path("alpha_thresholds.json"))
-            except Exception as e:
-                logging.error("threshold store init failed: %s", e)
+            if "appraiser" not in ablate:
+                try:
+                    from Executive_Drive.Workspace.appraisal import Appraiser
+                    appraiser = Appraiser(LazyLLM(), self.mind.memory.embedder)
+                except Exception as e:
+                    logging.error("appraiser init failed, running heuristic gates: %s", e)
+                try:
+                    from Memory_Drive.Engine.adaptive import ThresholdStore
+                    thresholds = ThresholdStore(state_path("alpha_thresholds.json"))
+                except Exception as e:
+                    logging.error("threshold store init failed: %s", e)
             self.workspace = GlobalWorkspace(
                 llm=LazyLLM(),
                 memory=self.mind.memory,
-                affect=self.mind.affect,
+                affect=affect,
                 identity=self.identity,
                 narrate=lambda kind, text: _ui(kind, text),
                 self_model=self.self_model,
@@ -486,6 +578,8 @@ class Brain:
                 appraiser=appraiser,
                 thresholds=thresholds,
             )
+            if "graph_recall" in ablate:
+                _silence_recall(self.workspace)
             logging.info("GlobalWorkspace online (MemoryController Gen 1).")
         except Exception as e:
             logging.error(f"Failed to build GlobalWorkspace: {e}")
@@ -494,6 +588,8 @@ class Brain:
     def _shutdown_memory(self):
         """Flush and close durable memory on exit so nothing is lost and the DB
         file is complete. Registered with atexit; safe to call more than once."""
+        if getattr(self, "background", False):
+            statelock.clear_lock(getattr(self, "_state_dir", state_dir()))
         try:
             if self.mind is not None and getattr(self.mind, "memory", None) is not None:
                 self.mind.memory.checkpoint()
@@ -512,6 +608,12 @@ class Brain:
                 self.drives.save()
         except Exception as e:
             logging.error(f"Drives flush error: {e}")
+        try:
+            pc = getattr(getattr(self, "workspace", None), "predictor", None)
+            if pc is not None and hasattr(pc, "save_replay"):
+                pc.save(replay=True)
+        except Exception as e:
+            logging.error(f"Predictor flush error: {e}")
 
     def _register_capabilities(self, mind):
         """Expose what Alpha can *do* to the cognitive loop no keywords, no
@@ -592,7 +694,7 @@ class Brain:
         import random
         last = time.time()
         while True:
-            time.sleep(random.uniform(20.0, 90.0))  # randomized, never a metronome
+            time.sleep(random.uniform(SPONTANEITY_MIN_S, SPONTANEITY_MAX_S))  # never a metronome
             try:
                 now = time.time()
                 self.drives.tick(now - last)
@@ -609,121 +711,174 @@ class Brain:
                 logging.error(f"Spontaneity loop error: {e}")
 
     def consolidation_loop(self):
-        import time
         """Sleep-like memory consolidation. Replaces the old 24h wipe: instead of
         destroying everything, gently decay the associative graph so weak,
         unreinforced links fade while used knowledge persists. This is forgetting,
         not amnesia the memory now survives across sessions."""
+        import time
         while True:
             time.sleep(self.consolidation_interval)
-            if self.mind is not None:
-                try:
-                    # How much Alpha retains is part of its temperament
-                    # (conscientious minds hold on longer); default otherwise.
-                    identity = getattr(self, "identity", None)
-                    decay = identity.temperament.memory_retention if identity else 0.98
-                    removed = self.mind.consolidate(decay=decay, floor=0.05)
-                    self.mind.memory.checkpoint()  # fold WAL into the main DB file
-                    logging.info(f"Memory consolidated (pruned {removed} faded links).")
+            self.consolidate_once()
 
-                    # Phase 2: reflect on recent life into an autobiographical chapter,
-                    # and let it refresh the living self-narrative.
-                    try:
-                        from Memory_Drive.Episodic.episodic import EpisodicMemory
-                        episodes = EpisodicMemory(self.mind.memory).recent(k=6)
-                        feeling = self.mind.affect.emotion() if getattr(self.mind, "affect", None) else None
-                        llm = LazyLLM()
-                        if self.autobiography.write_chapter(episodes, feeling, llm):
-                            narrative = self.autobiography.distill_narrative(llm)
-                            if narrative and self.identity is not None:
-                                self.identity.update_self_narrative(narrative)
-                                self.identity.save(state_path("alpha_identity.json"))
-                    except Exception as e:
-                        logging.error(f"Autobiography update error: {e}")
+    def consolidate_once(self, skip=frozenset()):
+        """One night's sleep: every consolidation pass, in order, each fail-soft on
+        its own. `skip` names passes to leave out (the Proving Ground ablates
+        them); see CONSOLIDATION_PASSES. Returns what each pass did, and records
+        it to telemetry."""
+        skip = frozenset(skip or ())
+        unknown = skip - set(CONSOLIDATION_PASSES)
+        if unknown:
+            raise ValueError(f"unknown consolidation passes: {sorted(unknown)}")
+        stats = {}
+        if self.mind is None:
+            return stats
+        from Memory_Drive.Episodic.episodic import EpisodicMemory
 
-                    self.drives.tick(self.consolidation_interval)
-                    self.drives.save()
+        if "decay" not in skip:
+            try:
+                # How much Alpha retains is part of its temperament
+                # (conscientious minds hold on longer); default otherwise.
+                identity = getattr(self, "identity", None)
+                decay = identity.temperament.memory_retention if identity else DEFAULT_RETENTION
+                removed = self.mind.consolidate(decay=decay, floor=DECAY_FLOOR)
+                self.mind.memory.checkpoint()  # fold WAL into the main DB file
+                stats["decayed_links"] = removed
+                logging.info(f"Memory consolidated (pruned {removed} faded links).")
+            except Exception as e:
+                logging.error(f"Consolidation error: {e}")
 
-                    # Phase 4: sleep-like replay, generalization, and conservative pruning.
-                    try:
-                        from Memory_Drive.Episodic.episodic import EpisodicMemory
-                        epi = EpisodicMemory(self.mind.memory)
-                        # Replay: re-activate salient recent episodes (strengthens their links).
-                        for ep in epi.recent(k=5):
-                            cue = ep.text[:120]
-                            self.mind.memory.recall(cue)
-                        # Generalize: distill repeated recent episodes into 0-2 durable facts.
-                        recent_text = "\n".join(f"- {e.text}" for e in epi.recent(k=8))
-                        if recent_text.strip():
-                            facts = local_llm_chat(
-                                "From these recent moments, state at most two durable, general "
-                                "facts about the user or the world worth remembering long-term. "
-                                "One per line, no preamble. If nothing is worth it, reply 'none'.\n\n"
-                                + recent_text)
-                            for line in (facts or "").splitlines():
-                                fact = line.strip("-* ").strip()
-                                if fact and fact.lower() != "none" and len(fact) > 8:
-                                    kws = [w for w in re.findall(r"[a-zA-Z]{4,}", fact.lower())][:6]
-                                    self.mind.memory.remember(fact, mentions=kws or None)
-                        # Prune: conservatively forget faded, old, unretrieved memories.
-                        import time as _t
-                        now = _t.time()
-                        removed = self.mind.memory.storage.prune_conservative(
-                            now, self.forgetting.base_halflife, self.forgetting.retention_k,
-                            self.forgetting.min_age, self.forgetting.keep_recalls)
-                        if removed:
-                            logging.info(f"Forgetting: pruned {removed} faded memories.")
+        # Phase 2: reflect on recent life into an autobiographical chapter,
+        # and let it refresh the living self-narrative.
+        if "autobiography" not in skip:
+            try:
+                episodes = EpisodicMemory(self.mind.memory).recent(k=AUTOBIO_EPISODES)
+                feeling = self.mind.affect.emotion() if getattr(self.mind, "affect", None) else None
+                llm = LazyLLM()
+                wrote = bool(self.autobiography.write_chapter(episodes, feeling, llm))
+                stats["chapter"] = wrote
+                if wrote:
+                    narrative = self.autobiography.distill_narrative(llm)
+                    if narrative and self.identity is not None:
+                        self.identity.update_self_narrative(narrative)
+                        self.identity.save(state_path("alpha_identity.json"))
+            except Exception as e:
+                logging.error(f"Autobiography update error: {e}")
 
-                        # Phase 7.4: clean duplicate concepts, then grow the hierarchy.
-                        try:
-                            mem = self.mind.memory
-                            merged = mem.merge_duplicate_concepts()
-                            llm = LazyLLM()
-                            parents = mem.build_hierarchy(
-                                namer=lambda names: _name_category(names, llm))
-                            if merged or parents:
-                                logging.info(
-                                    f"Hierarchy: merged {merged} concepts, "
-                                    f"added {parents} category parents.")
-                        except Exception as e:
-                            logging.error(f"Hierarchy consolidation error: {e}")
+        try:
+            self.drives.tick(self.consolidation_interval)
+            self.drives.save()
+        except Exception as e:
+            logging.error(f"Drives tick error: {e}")
 
+        # Phase 4: sleep-like replay, generalization, and conservative pruning.
+        epi = EpisodicMemory(self.mind.memory)
+        if "replay" not in skip:
+            try:
+                # Replay: re-activate salient recent episodes (strengthens their links).
+                for ep in epi.recent(k=REPLAY_EPISODES):
+                    self.mind.memory.recall(ep.text[:REPLAY_CUE_CHARS])
+            except Exception as e:
+                logging.error(f"Replay error: {e}")
+        if "generalize" not in skip:
+            try:
+                # Generalize: distill repeated recent episodes into 0-2 durable facts.
+                recent_text = "\n".join(f"- {e.text}" for e in epi.recent(k=GENERALIZE_EPISODES))
+                learned = 0
+                if recent_text.strip():
+                    facts = local_llm_chat(
+                        "From these recent moments, state at most two durable, general "
+                        "facts about the user or the world worth remembering long-term. "
+                        "One per line, no preamble. If nothing is worth it, reply 'none'.\n\n"
+                        + recent_text)
+                    for line in (facts or "").splitlines():
+                        fact = line.strip("-* ").strip()
+                        if fact and fact.lower() != "none" and len(fact) > GENERALIZE_MIN_FACT_CHARS:
+                            kws = [w for w in re.findall(r"[a-zA-Z]{4,}", fact.lower())][:GENERALIZE_MAX_KEYWORDS]
+                            self.mind.memory.remember(fact, mentions=kws or None)
+                            learned += 1
+                stats["facts"] = learned
+            except Exception as e:
+                logging.error(f"Generalize error: {e}")
+        if "prune" not in skip:
+            try:
+                # Prune: conservatively forget faded, old, unretrieved memories.
+                import time as _t
+                removed = self.mind.memory.storage.prune_conservative(
+                    _t.time(), self.forgetting.base_halflife, self.forgetting.retention_k,
+                    self.forgetting.min_age, self.forgetting.keep_recalls)
+                stats["pruned"] = removed
+                if removed:
+                    logging.info(f"Forgetting: pruned {removed} faded memories.")
+            except Exception as e:
+                logging.error(f"Prune error: {e}")
+        if "hierarchy" not in skip:
+            # Phase 7.4: clean duplicate concepts, then grow the hierarchy.
+            try:
+                mem = self.mind.memory
+                merged = mem.merge_duplicate_concepts()
+                llm = LazyLLM()
+                parents = mem.build_hierarchy(
+                    namer=lambda names: _name_category(names, llm))
+                stats["merged"], stats["parents"] = merged, parents
+                if merged or parents:
+                    logging.info(
+                        f"Hierarchy: merged {merged} concepts, "
+                        f"added {parents} category parents.")
+            except Exception as e:
+                logging.error(f"Hierarchy consolidation error: {e}")
+        try:
+            self.mind.memory.checkpoint()
+        except Exception as e:
+            logging.error(f"Checkpoint error: {e}")
+
+        # Phase 7.5: the predictive organ sleeps too, replaying its surprising
+        # transitions; a replay that hurts held-out skill is rolled back.
+        if "pc_replay" not in skip:
+            try:
+                pc = getattr(self.workspace, "predictor", None) if self.workspace else None
+                if pc is not None and hasattr(pc, "replay"):
+                    with self.mind_lock:
+                        r = pc.replay()
+                        pc.save(replay=True)
+                    stats["pc_replay"] = r
+                    logging.info(f"Predictive replay: {r}")
+            except Exception as e:
+                logging.error(f"Predictive replay error: {e}")
+
+        # Phase 5: default-mode wandering dream a new connection between two
+        # distant memories, integrate it, and (occasionally, drive-gated) share it.
+        if "dream" not in skip:
+            try:
+                if self.wanderer is not None:
+                    dream = self.wanderer.wander(LazyLLM())
+                    stats["dreamed"] = dream is not None
+                    if dream is not None:
+                        self.wanderer.integrate(dream)
+                        # a slow baseline pull so mood self-stabilizes between sessions
+                        if self.regulator is not None and getattr(self.mind, "affect", None) is not None:
+                            self.regulator.regulate(self.mind.affect)
+                        # occasionally voice the musing, gated by the drive cooldown;
+                        # a sandboxed (background=False) mind never speaks unprompted
+                        if (self.background and self.drives is not None
+                                and self.workspace is not None
+                                and not self.suspended and not self.processing
+                                and self.drives.impulse() is not None):
+                            seed = (f"You just had a wandering thought: {dream.text} "
+                                    "Share it briefly, in your own voice.")
+                            with self.mind_lock:
+                                line = self.workspace.self_initiate(seed)
+                            if line:
+                                self.say(line)
                         self.mind.memory.checkpoint()
-                    except Exception as e:
-                        logging.error(f"Deep-memory consolidation error: {e}")
+            except Exception as e:
+                logging.error(f"Wandering error: {e}")
 
-                    # Phase 5: default-mode wandering dream a new connection between two
-                    # distant memories, integrate it, and (occasionally, drive-gated) share it.
-                    # don't put out to much content when your asked! be direct.
-                    
-                    
-                    try:
-                        if self.wanderer is not None:
-                            dream = self.wanderer.wander(LazyLLM())
-                            if dream is not None:
-                                self.wanderer.integrate(dream)
-                                # a slow baseline pull so mood self-stabilizes between sessions
-                                if self.regulator is not None and getattr(self.mind, "affect", None) is not None:
-                                    self.regulator.regulate(self.mind.affect)
-                                # occasionally voice the musing, gated by the drive cooldown
-                                if (self.drives is not None and self.workspace is not None
-                                        and not self.suspended and not self.processing
-                                        and self.drives.impulse() is not None):
-                                    seed = (f"You just had a wandering thought: {dream.text} "
-                                            "Share it briefly, in your own voice.")
-                                    with self.mind_lock:
-                                        line = self.workspace.self_initiate(seed)
-                                    if line:
-                                        self.say(line)
-                                self.mind.memory.checkpoint()
-                    except Exception as e:
-                        logging.error(f"Wandering error: {e}")
-                except Exception as e:
-                    logging.error(f"Consolidation error: {e}")
+        telemetry.record("consolidation", skipped=sorted(skip), **stats)
+        return stats
 
     async def run_assistant(self):
         # Give the mind a moment to finish booting before we open the mic.
-        await asyncio.sleep(10)
+        await asyncio.sleep(MIC_BOOT_DELAY_S)
         # recognize_speech owns the microphone: it streams finals from OpenVox and
         # acts on wake-word commands until self.listening goes False. It is the
         # single listen loop no busy-wait wrapper, no second stream elsewhere.
@@ -734,7 +889,7 @@ class Brain:
         pass
 
     # Wake words that open a turn. A bare "hey"/"hi" is treated as a greeting.
-    WAKE_WORDS = ("hey", "hi")
+    WAKE_WORDS = tuple(w.lower() for w in WAKE_WORDS)
 
     def _command_after_wake(self, text):
         """If the utterance opens with a wake word ('hey'/'hi'), return the command
@@ -975,7 +1130,7 @@ class Brain:
                             self.procedural.reinforce(intent.action, intent.action, reward)
                         except Exception as e:
                             logging.error(f"Procedural reinforce failed: {e}")
-                    self.drives.observe(novelty=0.5, interacted=True)
+                    self.drives.observe(novelty=ACTION_NOVELTY, interacted=True)
                     return
                 except Exception as e:
                     logging.error(f"Action path error: {e}")

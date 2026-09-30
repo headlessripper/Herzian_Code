@@ -27,6 +27,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from Memory_Drive.Episodic.forgetting import ForgettingCurve
+from Core.config import setting
 
 log = logging.getLogger("alpha.memory")
 
@@ -34,10 +35,10 @@ log = logging.getLogger("alpha.memory")
 # Tuned: recall clung to old conversational context instead of adapting to recent
 # turns, so recency is weighted up and activation down (W_SEM/W_EMO unchanged;
 # still sums to 1.0).
-W_SEM = 0.45
-W_ACT = 0.20   # was 0.30
-W_REC = 0.25   # was 0.15
-W_EMO = 0.10
+W_SEM = setting("ALPHA_RECALL_W_SEMANTIC", 0.45, "Recall score weight: semantic similarity to the cue.")
+W_ACT = setting("ALPHA_RECALL_W_ACTIVATION", 0.20, "Recall score weight: graph activation.")
+W_REC = setting("ALPHA_RECALL_W_RECENCY", 0.25, "Recall score weight: recency.")
+W_EMO = setting("ALPHA_RECALL_W_EMOTION", 0.10, "Recall score weight: mood congruence.")
 
 # Minimum semantic similarity for a memory to count as on-topic. No longer applied
 # as a hard exclusion in `retrieve` (Phase 7.3): concept-spread recall
@@ -45,7 +46,9 @@ W_EMO = 0.10
 # conversational retrieval path now, and it gates on an adaptive activation
 # threshold instead. Left defined fusion weights below still apply, and any
 # other caller of `retrieve` may still consult this constant.
-SEM_FLOOR = 0.30
+SEM_FLOOR = setting("ALPHA_RECALL_SEMANTIC_FLOOR", 0.30,
+                    "Minimum semantic similarity for a memory to count as on-topic.")
+RETRIEVE_K = setting("ALPHA_RECALL_K", 5, "Memories the memory engine returns per cue.")
 
 # Max Euclidean distance over the affect space (valence in [-1,1], arousal in [0,1]).
 _DIST_MAX = math.sqrt(2.0 ** 2 + 1.0 ** 2)  # sqrt(5)
@@ -117,7 +120,7 @@ class MemoryController:
         self.forgetting = forgetting
         self.affect = affect
 
-    def retrieve(self, cue: str, k: int = 5, now: float | None = None) -> list[MemoryHit]:
+    def retrieve(self, cue: str, k: int = RETRIEVE_K, now: float | None = None) -> list[MemoryHit]:
         cue = (cue or "").strip()
         if self.memory is None or not cue:
             return []
@@ -148,7 +151,7 @@ class MemoryController:
         hits.sort(key=lambda h: h.score, reverse=True)
         return hits[:k]
 
-    def retrieve_texts(self, cue: str, k: int = 5, now: float | None = None) -> list[str]:
+    def retrieve_texts(self, cue: str, k: int = RETRIEVE_K, now: float | None = None) -> list[str]:
         return [h.text for h in self.retrieve(cue, k=k, now=now)]
 
     # ---- signals ----------------------------------------------------------

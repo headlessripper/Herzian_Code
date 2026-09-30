@@ -18,8 +18,14 @@ class Turn:
     t: float = field(default_factory=time.time)
 
 
+from Core.config import setting
+
+CAPACITY = setting("ALPHA_DIALOGUE_WINDOW", 8,
+                   "Recent exchanges (user + Alpha) kept in the conversation window.")
+
+
 class WorkingMemory:
-    def __init__(self, capacity: int = 8):
+    def __init__(self, capacity: int = CAPACITY):
         # capacity counts exchanges; one exchange is up to a user + an alpha turn,
         # so the buffer holds the most recent 2*capacity turns.
         self.capacity = capacity

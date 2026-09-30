@@ -11,6 +11,11 @@ from __future__ import annotations
 import logging
 import math
 
+from Core.config import setting
+
+HABIT_SCALE = setting("ALPHA_HABIT_SCALE", 3.0,
+                      "Accumulated reinforcement at which a habit's bias reaches ~76% (tanh scale).")
+
 log = logging.getLogger("alpha.cognition")
 
 
@@ -45,7 +50,7 @@ class ProceduralMemory:
         if w <= 0.0:
             return 0.0
         # Saturating: 0 reps -> 0, grows toward 1 with repetition (tanh half-life ~3).
-        return math.tanh(w / 3.0)
+        return math.tanh(w / HABIT_SCALE)
 
     def strongest(self, situation: str, actions: list[str]):
         best = None; best_b = 0.0

@@ -9,6 +9,10 @@ how Alpha's LLM and real tools plug in later without touching this file.
 
 from __future__ import annotations
 
+from Core.config import setting
+
+MAX_STEPS = setting("ALPHA_LOOP_MAX_STEPS", 100, "Step limit when the loop drives a closed environment.")
+
 from typing import Iterable, Protocol, runtime_checkable
 
 from .action import Effector
@@ -77,7 +81,7 @@ class CognitiveLoop:
         """Process a fixed sequence of observations (open loop)."""
         return [self.tick(obs) for obs in observations]
 
-    def run(self, environment: Environment, max_steps: int = 100) -> list[Cycle]:
+    def run(self, environment: Environment, max_steps: int = MAX_STEPS) -> list[Cycle]:
         """Drive a closed-loop environment until it's done or steps run out."""
         cycles: list[Cycle] = []
         for _ in range(max_steps):

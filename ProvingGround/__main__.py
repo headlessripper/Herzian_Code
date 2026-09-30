@@ -1,0 +1,114 @@
+"""CLI for the Proving Ground.
+
+  python -m ProvingGround run --tier smoke [--configs full,bare_llm] [--trials 3]
+                              [--scenario ID ...] [--keep] [--judge] [--notes TEXT]
+  python -m ProvingGround report [--run ID]
+  python -m ProvingGround list
+
+`run` loads the local cortex (operator-run, never part of the fast suite) and
+exits 1 when the run regressed against the previous comparable run.
+"""
+from __future__ import annotations
+
+import argparse
+import os
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+SCENARIOS_DIR = os.path.join(HERE, "scenarios")
+from Core.config import setting  # noqa: E402
+
+DEFAULT_TRIALS = {
+    "smoke": setting("ALPHA_PG_TRIALS_SMOKE", 1, "Trials per scenario x config in the smoke tier."),
+    "full": setting("ALPHA_PG_TRIALS_FULL", 3, "Trials per scenario x config in the full tier."),
+    "pc": 1,
+}
+
+
+def _report(store, run_id) -> int:
+    from .report import regressions, render
+    run = store.run(run_id)
+    if run is None:
+        print(f"no run {run_id}")
+        return 2
+    rates = store.rates(run_id)
+    prev_id = store.previous_run(run_id)
+    prev = store.rates(prev_id) if prev_id is not None else None
+    print(render(run, rates, prev))
+    return 1 if prev is not None and regressions(rates, prev, run["trials"]) else 0
+
+
+def main(argv=None) -> int:
+    sys.path.insert(0, os.path.dirname(HERE))
+    ap = argparse.ArgumentParser(prog="python -m ProvingGround")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    r = sub.add_parser("run", help="run a tier of scenarios across configs")
+    r.add_argument("--tier", default="smoke", choices=["smoke", "full", "pc"])
+    r.add_argument("--configs", default=None, help="comma list (default: all)")
+    r.add_argument("--trials", type=int, default=None)
+    r.add_argument("--scenario", action="append", default=None)
+    r.add_argument("--keep", action="store_true", help="keep sandboxes for debugging")
+    r.add_argument("--judge", action="store_true", help="enable self-graded judge checks")
+    r.add_argument("--notes", default="")
+    p = sub.add_parser("report", help="print a run's scorecard")
+    p.add_argument("--run", type=int, default=None)
+    sub.add_parser("list", help="list scenarios and recent runs")
+    args = ap.parse_args(argv)
+
+    from .scenario import load_dir
+    from .store import ResultStore
+    store = ResultStore()
+
+    if args.cmd == "list":
+        for s in load_dir(SCENARIOS_DIR):
+            print(f"{s.tier:<6} {s.id:<28} {len(s.checks())} checks  {s.tests}")
+        print()
+        for run in store.runs(10):
+            print(f"run {run['run_id']}: {run['tier']} commit={run['git_commit']}"
+                  f" cortex={run['model_id']} finished={bool(run['finished'])}")
+        return 0
+
+    if args.cmd == "report":
+        run_id = args.run or store.latest_run()
+        if run_id is None:
+            print("no finished runs yet")
+            return 2
+        return _report(store, run_id)
+
+    if args.tier == "pc":
+        # the predictive organ's curricula: embeddings only, no cortex needed
+        from Memory_Drive.GraphMemory.embeddings import get_default_embedder
+        from .pc_curricula import PC_CONFIGS, run_pc_tier
+        emb = get_default_embedder()
+
+        def pc_progress(ev):
+            print(f"[{ev['done']}/{ev['total']}] {ev['scenario']} {ev['config']}", flush=True)
+        run_id = run_pc_tier(store, emb.embed, notes=args.notes, progress=pc_progress,
+                             configs=args.configs.split(",") if args.configs else PC_CONFIGS)
+        print()
+        return _report(store, run_id)
+
+    from .configs import DEFAULT_CONFIGS, local_judge
+    from .runner import run as run_matrix
+    configs = args.configs.split(",") if args.configs else DEFAULT_CONFIGS
+    scenarios = load_dir(SCENARIOS_DIR, tier=args.tier, ids=args.scenario)
+    if not scenarios:
+        print("no scenarios matched")
+        return 2
+    trials = args.trials or DEFAULT_TRIALS.get(args.tier, 1)
+
+    def progress(ev):
+        if ev["event"] == "done":
+            print(f"[{ev['done']}/{ev['total']}] {ev['scenario']} {ev['config']} "
+                  f"t{ev['trial']}: pass={ev['pass']} fail={ev['fail']} "
+                  f"error={ev['error']} skip={ev['skip']}", flush=True)
+
+    run_id = run_matrix(scenarios, configs, trials, store, tier=args.tier,
+                        judge=local_judge if args.judge else None, keep=args.keep,
+                        progress=progress, notes=args.notes)
+    print()
+    return _report(store, run_id)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

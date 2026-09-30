@@ -27,13 +27,19 @@ log = logging.getLogger("alpha.cognition")
 # How long an un-refreshed fact stays in mind before it ages out. Generous: a real,
 # ongoing relationship keeps refreshing what matters, while ancient one-off test data
 # eventually falls away instead of persisting forever.
-_DEFAULT_TTL_SECONDS = 30 * 24 * 3600  # 30 days
+from Core.config import setting
+
+_DEFAULT_TTL_SECONDS = setting("ALPHA_USER_FACT_TTL_S", 2592000,
+                               "Seconds a fact about the user stays live (30 days); 0 = forever.")
+MAX_FACTS = setting("ALPHA_USER_MAX_FACTS", 50, "Facts about the user kept.")
+SUMMARY_FACTS = setting("ALPHA_USER_SUMMARY_FACTS", 12, "Facts about the user shown to the cortex per turn.")
 
 # A name is the highest-stakes fact (it's the thing a weak model recites as "you are X"),
 # so a single self-disclosure is not enough to assert it. A just-heard name is held
 # quietly until it's been confirmed this many times, then it may surface. This is what
 # stops a stranger's one-off test ("Hi my name is Samuel...") from branding every user.
-_NAME_CONFIRM_THRESHOLD = 2
+_NAME_CONFIRM_THRESHOLD = setting("ALPHA_USER_NAME_CONFIRMATIONS", 2,
+                                  "Times a name must be heard before Alpha uses it.")
 
 # Name self-disclosure cues. Kept separate because a name is singular (the newest
 # supersedes the old) and higher-stakes (it's the thing that gets recited).
@@ -88,7 +94,7 @@ def _extract(text: str):
 
 
 class UserModel:
-    def __init__(self, path: str | None = None, max_facts: int = 50,
+    def __init__(self, path: str | None = None, max_facts: int = MAX_FACTS,
                  ttl_seconds: float = _DEFAULT_TTL_SECONDS):
         self.path = path
         self.max_facts = max_facts
@@ -197,7 +203,7 @@ class UserModel:
             return ""
 
         lines: list[str] = []
-        for rec in live[-12:]:
+        for rec in live[-SUMMARY_FACTS:]:
             if rec["kind"] == "name":
                 # A name is only surfaced once confirmed; a single, unconfirmed mention
                 # is held quietly and never injected, so it can't be recited as identity.
@@ -227,7 +233,7 @@ class UserModel:
             log.error("user model save failed: %s", e)
 
     @classmethod
-    def load(cls, path: str, max_facts: int = 50,
+    def load(cls, path: str, max_facts: int = MAX_FACTS,
              ttl_seconds: float = _DEFAULT_TTL_SECONDS) -> "UserModel":
         um = cls(path=path, max_facts=max_facts, ttl_seconds=ttl_seconds)
         try:

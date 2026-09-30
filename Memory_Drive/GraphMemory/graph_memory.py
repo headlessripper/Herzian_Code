@@ -31,7 +31,34 @@ import numpy as np
 
 log = logging.getLogger("alpha.memory")
 
-from .activation import spread_activation
+from Core.config import setting
+
+from .activation import BRIDGE_DECAY, HOP_DECAY, HOPS, spread_activation
+
+CONTEXT_CONCEPTS = setting("ALPHA_GRAPH_CONTEXT_CONCEPTS", 8, "Concepts listed in a recall's prompt context.")
+CONTEXT_OBSERVATIONS = setting("ALPHA_GRAPH_CONTEXT_OBSERVATIONS", 6,
+                               "Memories listed in a recall's prompt context.")
+RECALL_SEEDS = setting("ALPHA_GRAPH_RECALL_SEEDS", 5, "Concepts nearest the cue that seed activation.")
+RECALL_MAX_CONCEPTS = setting("ALPHA_GRAPH_RECALL_MAX_CONCEPTS", 12, "Concepts a recall returns.")
+RECALL_FAN_OUT = setting("ALPHA_GRAPH_RECALL_FAN_OUT", 5,
+                         "Children a category may pass activation to (bounds hub blow-up).")
+CO_OCCUR_WEIGHT = setting("ALPHA_GRAPH_CO_OCCUR_WEIGHT", 1.0,
+                          "Link strength added between concepts mentioned together.")
+CO_RECALL_WEIGHT = setting("ALPHA_GRAPH_CO_RECALL_WEIGHT", 0.25,
+                           "Link strength added between concepts recalled together (Hebbian).")
+RECALL_BOOST = setting("ALPHA_GRAPH_RECALL_BOOST", 0.5, "Strength a memory gains each time it is recalled.")
+SIMILAR_OBSERVATION = setting("ALPHA_GRAPH_SIMILAR_OBSERVATION", 0.9,
+                              "Cosine similarity at which two memories count as the same.")
+WEAKEN_FACTOR = setting("ALPHA_GRAPH_WEAKEN_FACTOR", 0.5, "Multiplier when a link is weakened.")
+LINK_FLOOR = setting("ALPHA_GRAPH_LINK_FLOOR", 0.05, "Links weaker than this are removed.")
+DECAY_FACTOR = setting("ALPHA_GRAPH_DECAY_FACTOR", 0.95, "Default per-decay link multiplier.")
+MERGE_SIMILARITY = setting("ALPHA_GRAPH_MERGE_SIMILARITY", 0.92,
+                           "Cosine similarity at which two concepts are merged as duplicates.")
+MERGE_MAX = setting("ALPHA_GRAPH_MERGE_MAX", 200, "Most concept merges per sleep.")
+CLUSTER_SIMILARITY = setting("ALPHA_GRAPH_CLUSTER_SIMILARITY", 0.55,
+                             "Cosine similarity for concepts to share a category parent.")
+CLUSTER_MIN_SIZE = setting("ALPHA_GRAPH_CLUSTER_MIN_SIZE", 2, "Concepts needed to form a category.")
+MAX_NEW_PARENTS = setting("ALPHA_GRAPH_MAX_NEW_PARENTS", 20, "Most new categories per sleep.")
 from .embeddings import Embedder, cosine, get_default_embedder
 from .storage import Storage
 
@@ -65,7 +92,8 @@ class RecallResult:
     concepts: list[RecalledConcept] = field(default_factory=list)
     observations: list[str] = field(default_factory=list)
 
-    def as_context(self, max_concepts: int = 8, max_observations: int = 6) -> str:
+    def as_context(self, max_concepts: int = CONTEXT_CONCEPTS,
+                   max_observations: int = CONTEXT_OBSERVATIONS) -> str:
         """Render recall into a compact text block suitable for an LLM prompt."""
         lines: list[str] = []
         if self.concepts:
@@ -161,7 +189,7 @@ class GraphMemory:
         for name in names:
             entity_ids.append(self.add_concept(name, mention_type))
         # Co-mentioned concepts fire together -> wire together.
-        self._reinforce_group(entity_ids, relation="co_occurs", weight_delta=1.0)
+        self._reinforce_group(entity_ids, relation="co_occurs", weight_delta=CO_OCCUR_WEIGHT)
         emb = self.embedder.embed(text)
         return self.storage.add_observation(text, emb, entity_ids, valence=valence, arousal=arousal)
 
@@ -183,13 +211,13 @@ class GraphMemory:
     def recall(
         self,
         query: str,
-        top_k_seeds: int = 5,
-        hops: int = 2,
-        hop_decay: float = 0.5,
-        max_concepts: int = 12,
+        top_k_seeds: int = RECALL_SEEDS,
+        hops: int = HOPS,
+        hop_decay: float = HOP_DECAY,
+        max_concepts: int = RECALL_MAX_CONCEPTS,
         reinforce: bool = True,
-        bridge_decay: float = 0.5,
-        fan_out_cap: int | None = 5,
+        bridge_decay: float = BRIDGE_DECAY,
+        fan_out_cap: int | None = RECALL_FAN_OUT,
     ) -> RecallResult:
         """Associative recall: cue -> vector seeds -> spreading activation."""
         q = self.embedder.embed(query)
@@ -218,7 +246,7 @@ class GraphMemory:
         # 3. Hebbian: the seed concepts co-activated by this cue wire together.
         if reinforce and len(seeds) > 1:
             self._reinforce_group(
-                list(seeds.keys()), relation="co_recalled", weight_delta=0.25
+                list(seeds.keys()), relation="co_recalled", weight_delta=CO_RECALL_WEIGHT
             )
 
         # 4. Rank concepts by activation.
@@ -245,14 +273,14 @@ class GraphMemory:
         top_entity_ids = [c.entity_id for c in concepts]
         obs = self.storage.observations_for_entities(top_entity_ids)
         try:
-            self.storage.touch_observations([o.id for o in obs], now=time.time(), boost=0.5)
+            self.storage.touch_observations([o.id for o in obs], now=time.time(), boost=RECALL_BOOST)
         except Exception as e:
             log.debug("recall boost skipped: %s", e)
         observations = [o.content for o in obs]
 
         return RecallResult(query=query, concepts=concepts, observations=observations)
 
-    def find_similar_observation(self, text: str, threshold: float = 0.9):
+    def find_similar_observation(self, text: str, threshold: float = SIMILAR_OBSERVATION):
         """Return (id, content) of the stored observation most similar to `text` above
         `threshold` (cosine of the embedder's vectors), or None. Used for reconsolidation."""
         try:
@@ -347,8 +375,8 @@ class GraphMemory:
         src_name: str,
         relation: str,
         dst_name: str,
-        factor: float = 0.5,
-        floor: float = 0.05,
+        factor: float = WEAKEN_FACTOR,
+        floor: float = LINK_FLOOR,
         type: str = "concept",
     ) -> None:
         """Weaken one specific association (extinction). Used when a prediction
@@ -367,7 +395,7 @@ class GraphMemory:
                 src, dst, key=relation, type=relation, weight=new_w
             )
 
-    def decay(self, factor: float = 0.95, floor: float = 0.05) -> int:
+    def decay(self, factor: float = DECAY_FACTOR, floor: float = LINK_FLOOR) -> int:
         """Forgetting pass: weaken all synapses; prune the ones that fade out.
 
         Returns the number of pruned edges. Call this on a slow timer (e.g. daily)
@@ -376,8 +404,8 @@ class GraphMemory:
         self._load_graph()  # resync working graph after structural change
         return pruned
 
-    def merge_duplicate_concepts(self, sim_threshold: float = 0.92,
-                                 max_merges: int = 200) -> int:
+    def merge_duplicate_concepts(self, sim_threshold: float = MERGE_SIMILARITY,
+                                 max_merges: int = MERGE_MAX) -> int:
         """Collapse near-duplicate concept nodes (normalized-string OR cosine>=
         sim_threshold) into a canonical node. Returns count merged. Fail-soft."""
         try:
@@ -442,8 +470,9 @@ class GraphMemory:
             log.error("merge_duplicate_concepts failed: %s", e)
             return 0
 
-    def build_hierarchy(self, namer, *, cluster_threshold: float = 0.55,
-                        min_cluster_size: int = 2, max_new_parents: int = 20) -> int:
+    def build_hierarchy(self, namer, *, cluster_threshold: float = CLUSTER_SIMILARITY,
+                        min_cluster_size: int = CLUSTER_MIN_SIZE,
+                        max_new_parents: int = MAX_NEW_PARENTS) -> int:
         """Cluster concept nodes and give each new cluster a named category parent
         (children linked via is_a). Reuses an existing category whose centroid is
         close enough. Returns parents created. Fail-soft."""

@@ -16,9 +16,16 @@ value of each choice, which is what lets the planner prefer good actions.
 
 from __future__ import annotations
 
+from Core.config import setting
+
+ALPHA = setting("ALPHA_VALUE_LEARNING_RATE", 0.3, "Temporal-difference learning rate of action values.")
+GAMMA = setting("ALPHA_VALUE_DISCOUNT", 0.9, "Discount on future reward in value learning.")
+
 
 class ValueSystem:
-    def __init__(self, alpha: float = 0.3, gamma: float = 0.9):
+    def __init__(self, alpha: float | None = None, gamma: float | None = None):
+        alpha = ALPHA if alpha is None else alpha
+        gamma = GAMMA if gamma is None else gamma
         self.alpha = alpha              # learning rate
         self.gamma = gamma              # future discount
         self.Q: dict[tuple[str, str], float] = {}

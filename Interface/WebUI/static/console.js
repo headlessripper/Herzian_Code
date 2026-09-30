@@ -1,0 +1,313 @@
+/* Alpha Mind Console: scorecard, mind state, runs and training. */
+(function () {
+  "use strict";
+  const C = window.AlphaCharts;
+  const $ = s => document.querySelector(s);
+  const esc = s => String(s ?? "").replace(/[&<>"']/g, c =>
+    ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const CONFIG_ORDER = ["full", "bare_llm", "-appraiser", "-predictor", "-affect", "-graph_recall", "-hierarchy",
+                        "pc_v1", "pc_v2_user", "pc_v2"];
+  const MIND_CONFIGS = CONFIG_ORDER.slice(0, 7);
+  const ORGANS = ["appraiser", "predictor", "affect", "graph_recall", "hierarchy"];
+
+  async function api(path, opts) {
+    const r = await fetch(path, opts);
+    const text = await r.text();
+    let body = null;
+    try { body = text ? JSON.parse(text) : null; } catch (e) { body = text; }
+    if (!r.ok) throw new Error((body && body.error) || body || r.statusText);
+    return body;
+  }
+  const post = (path, data) => api(path, { method: "POST",
+    headers: { "Content-Type": "application/json" }, body: JSON.stringify(data || {}) });
+  const when = ts => ts ? new Date(ts * 1000).toLocaleString() : "—";
+  const signed = v => v === null || v === undefined ? "—" : (v > 0 ? "+" : "") + v.toFixed(2);
+
+  // ---------------------------------------------------------------- tabs
+  const loaded = {};
+  function showTab(name) {
+    document.querySelectorAll(".tabs button").forEach(b =>
+      b.setAttribute("aria-selected", String(b.dataset.tab === name)));
+    document.querySelectorAll(".tab").forEach(t => { t.hidden = t.id !== "tab-" + name; });
+    try { localStorage.setItem("alpha.console.tab", name); } catch (e) {}
+    if (!loaded[name]) { loaded[name] = true; LOADERS[name](); }
+  }
+  document.querySelectorAll(".tabs button").forEach(b =>
+    b.addEventListener("click", () => showTab(b.dataset.tab)));
+
+  // ---------------------------------------------------------------- scorecard
+  let runsCache = [];
+  async function loadScorecard() {
+    runsCache = await api("/api/console/runs?limit=100");
+    const runs = runsCache.slice().reverse();     // oldest first for the chart
+    const latest = runsCache[0];
+    const kp = $("#kpis");
+    if (!latest) {
+      kp.innerHTML = '<div class="kpi"><div class="k">No runs yet</div><div class="d">Launch one from the Runs tab, or run <span class="mono">python -m ProvingGround run --tier smoke</span>.</div></div>';
+      C.lineChart($("#value-chart"), [], { empty: "No finished runs yet." });
+      $("#heat").innerHTML = ""; return;
+    }
+    const mv = latest.mind_value;
+    const full = latest.config_means.full;
+    const bare = latest.config_means.bare_llm;
+    let prevRegs = 0;
+    try { prevRegs = (await api("/api/console/runs/" + latest.run_id)).regressions.length; } catch (e) {}
+    kp.innerHTML = [
+      kpi("Mind value, latest run", signed(mv), mv === null ? "" : (mv > 0 ? "pos" : mv < 0 ? "neg" : ""),
+          latest.mind_checks + " checks both could attempt"),
+      kpi("Full mind pass rate", full === undefined ? "—" : Math.round(full * 100) + "%", "",
+          bare === undefined ? "bare cortex not in this run" : "bare cortex: " + Math.round(bare * 100) + "%"),
+      kpi("Regressions", String(prevRegs), prevRegs ? "neg" : "", "vs previous comparable run"),
+      kpi("Runs recorded", String(runsCache.length), "",
+          "latest " + esc(latest.tier) + " · " + esc(latest.git_commit) + (latest.git_dirty ? " (dirty)" : "")),
+    ].join("");
+    const labels = runs.map(r => "#" + r.run_id);
+    const series = [{ name: "mind (vs bare)", values: runs.map(r => r.mind_value) }]
+      .concat(ORGANS.filter(o => runs.some(r => r.organ_value[o] !== undefined))
+        .map(o => ({ name: o, values: runs.map(r => r.organ_value[o] ?? null) })));
+    C.lineChart($("#value-chart"), series, {
+      labels, digits: 2, yMin: -0.1, yMax: 0.1,
+      tipTitle: i => "run #" + runs[i].run_id + " · " + esc(runs[i].git_commit) + " · " + esc(runs[i].tier),
+      aria: "Mind and organ value per run",
+    });
+    const sel = $("#run-select");
+    sel.innerHTML = runsCache.map(r => `<option value="${r.run_id}">#${r.run_id} · ${esc(r.tier)} · ${esc(r.git_commit)}${r.fork ? " · fork " + esc(r.fork) : ""} · ${when(r.finished)}</option>`).join("");
+    sel.onchange = () => loadHeat(+sel.value);
+    loadHeat(latest.run_id);
+  }
+  function kpi(k, v, cls, d) {
+    return `<div class="kpi"><div class="k">${k}</div><div class="v ${cls}">${v}</div><div class="d">${d}</div></div>`;
+  }
+
+  async function loadHeat(runId) {
+    const d = await api("/api/console/runs/" + runId);
+    const configs = CONFIG_ORDER.filter(c => d.run.configs.includes(c))
+      .concat(d.run.configs.filter(c => !CONFIG_ORDER.includes(c)));
+    const rows = {};
+    d.cells.forEach(c => { (rows[c.scenario + "\u0000" + c.check] ||= {})[c.config] = c; });
+    const keys = Object.keys(rows).sort();
+    const regs = $("#regressions");
+    if (d.previous === null) regs.innerHTML = '<div class="ok-line">No earlier comparable run to compare against.</div>';
+    else if (!d.regressions.length) regs.innerHTML = `<div class="ok-line">No regressions vs run #${d.previous}.</div>`;
+    else regs.innerHTML = `<div class="regs"><b>${d.regressions.length} regression(s)</b> vs run #${d.previous}: ` +
+      d.regressions.map(r => `${esc(r.scenario)} / ${esc(r.check)} ${r.was.toFixed(2)} → ${r.now.toFixed(2)}`).join("; ") + "</div>";
+    let html = "<thead><tr><th></th>" + configs.map(c => `<th scope="col">${esc(c)}</th>`).join("") + "</tr></thead><tbody>";
+    keys.forEach(k => {
+      const [scen, check] = k.split("\u0000");
+      html += `<tr><th class="rowh" scope="row" title="${esc(scen)} / ${esc(check)}">${esc(scen)}<small>${esc(check)}</small></th>`;
+      configs.forEach(cfg => {
+        const cell = rows[k][cfg];
+        if (!cell) { html += '<td class="na" title="not applicable">—</td>'; return; }
+        html += `<td style="background:${C.rateColor(cell.rate)};color:${C.rateInk(cell.rate)}"
+          data-s="${esc(scen)}" data-c="${esc(check)}" data-f="${esc(cfg)}"
+          title="${esc(cfg)}: ${cell.rate.toFixed(2)} over ${cell.n} trial(s)${cell.errors ? ", " + cell.errors + " errored" : ""}">${cell.rate.toFixed(2)}${cell.errors ? "!" : ""}</td>`;
+      });
+      html += "</tr>";
+    });
+    $("#heat").innerHTML = html + "</tbody>";
+    $("#heat").onclick = ev => {
+      const td = ev.target.closest("td[data-s]");
+      if (td) loadTrials(runId, td.dataset.s, td.dataset.c, td.dataset.f);
+    };
+  }
+
+  async function loadTrials(runId, s, c, f) {
+    const q = new URLSearchParams({ scenario: s, check: c, config: f });
+    const rows = await api(`/api/console/runs/${runId}/trials?${q}`);
+    $("#trial-title").textContent = `${s} / ${c} · ${f}`;
+    $("#trials").innerHTML = rows.map(r => {
+      const d = r.detail || {};
+      return `<div class="trial"><span class="o ${esc(r.outcome)}">${esc(r.outcome.toUpperCase())}</span>
+        trial ${r.trial} · ${Math.round(r.latency_ms)} ms${r.value !== null ? " · value " + r.value : ""}
+        ${d.detail ? `<div class="prose">${esc(d.detail)}</div>` : ""}
+        ${d.user ? `<pre>you: ${esc(d.user)}\n\nalpha: ${esc(d.reply || "")}</pre>` : ""}
+        ${d.recalled && d.recalled.length ? `<pre>recalled:\n- ${d.recalled.map(esc).join("\n- ")}</pre>` : ""}</div>`;
+    }).join("") || '<div class="empty">No trials.</div>';
+    $("#trial-card").hidden = false;
+    $("#trial-card").scrollIntoView({ behavior: "smooth", block: "nearest" });
+  }
+  $("#trial-close").onclick = () => { $("#trial-card").hidden = true; };
+
+  // ---------------------------------------------------------------- mind
+  async function loadMind() {
+    const src = $("#mind-source").value || "live";
+    const m = await api("/api/console/mind?source=" + encodeURIComponent(src));
+    const g = m.graph || {}, pc = m.pc || {}, t = m.telemetry || { series: {} };
+    const ents = g.entities || {};
+    const card = (title, body) => `<div class="card"><div class="card-h"><h2>${title}</h2></div>${body}</div>`;
+    const dl = pairs => `<dl class="stat-list">${pairs.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("")}</dl>`;
+    const id = m.identity || {};
+    const drives = Object.entries(m.drives || {});
+    $("#mind-grid").innerHTML = [
+      card(esc(id.name || "Identity"), `<div class="prose">${esc(id.tagline || "")}</div>` +
+        (id.self_narrative ? `<p class="prose">${esc(id.self_narrative).slice(0, 600)}</p>` : "") +
+        dl([["autobiography chapters", m.autobiography_chapters], ["born", when(id.born_at)]])),
+      card("Memory", dl([
+        ["observations", g.observations ?? "—"], ["concepts", ents.concept ?? 0],
+        ["category parents", ents.category ?? 0], ["hierarchy depth", g.hierarchy_depth ?? 0],
+        ["relations", Object.values(g.relations || {}).reduce((a, b) => a + b, 0)],
+      ]) + `<div class="chips">${(g.hubs || []).slice(0, 14).map(h => `<span class="chip">${esc(h.name)}<b>${h.degree}</b></span>`).join("")}</div>`),
+      card("Learning signals", dl([
+        ["turns logged", t.turns ?? 0],
+        ["recall judged useful", t.useful_rate === null || t.useful_rate === undefined ? "—" : Math.round(t.useful_rate * 100) + "%"],
+        ...Object.entries(m.thresholds || {}).map(([k, v]) => [k + " threshold", C.fmt(v)]),
+      ])),
+      card("Predictive organ", pc.sizes ? dl([
+        ["layers", esc((pc.sizes || []).join(" → "))], ["checkpoint", "v" + (pc.version || 1)],
+        ["learning rate", pc.eta ?? "—"], ["weight norms", (pc.weight_norms || []).map(v => C.fmt(v, 1)).join(" · ")],
+        ["replay buffer", pc.replay_len !== undefined ? pc.replay_len + (pc.replay_heldout ? ` (${pc.replay_heldout} held out)` : "") : "none"],
+        ["anchor (last vs average)", pc.anchor_weight !== undefined ? C.fmt(pc.anchor_weight) + " last" : "—"],
+        ["transitions seen", pc.n_seen ?? "—"],
+        ["last saved", when(pc.file_mtime)],
+      ]) : '<div class="empty">No checkpoint yet.</div>'),
+      card("Drives", drives.length ? `<div class="bars">${drives.map(([k, v]) =>
+        `<div class="barrow"><span>${esc(k)}</span><span class="track"><i style="width:${Math.round(v * 100)}%"></i></span><span>${C.fmt(v)}</span></div>`).join("")}</div>`
+        : '<div class="empty">No drives saved.</div>'),
+      card("What it knows about you", (m.user_facts || []).length
+        ? `<ul class="prose">${m.user_facts.map(f => `<li>${esc(f)}</li>`).join("")}</ul>` : '<div class="empty">Nothing yet.</div>'),
+    ].join("");
+    const s = t.series || {};
+    const labels = (t.ts || []).map(ts => new Date(ts * 1000).toLocaleDateString());
+    const tipTitle = i => "turn " + (i + 1) + " · " + (t.ts && t.ts[i] ? when(t.ts[i]) : "");
+    C.lineChart($("#skill-chart"), [
+      { name: "vs same-as-last", values: s.skill_copy || [] },
+      { name: "vs average turn", values: s.skill_mean || [] },
+    ], { labels, tipTitle, yMin: -0.2, yMax: 0.2, empty: "No turns with the new telemetry yet. Chat a little, then refresh." });
+    C.lineChart($("#surprise-chart"), [{ name: "surprise", values: s.surprise || [] }],
+      { labels, tipTitle, yMin: 0, yMax: 1, empty: "No surprise readings yet." });
+    C.lineChart($("#thr-chart"), [
+      { name: "recall", values: s.thr_recall || [] }, { name: "encode", values: s.thr_encode || [] },
+      { name: "bridge", values: s.thr_bridge || [] },
+    ], { labels, tipTitle, empty: "No threshold readings yet." });
+    C.lineChart($("#affect-chart"), [
+      { name: "valence", values: s.valence || [] }, { name: "arousal", values: s.arousal || [] },
+    ], { labels, tipTitle, yMin: -1, yMax: 1, empty: "No affect readings yet." });
+    const cons = (t.consolidations || []).slice(-8).reverse();
+    $("#consolidations").innerHTML = cons.length ? `<table class="list"><tr><th>when</th><th>merged</th><th>parents</th><th>facts</th><th>pruned</th></tr>` +
+      cons.map(c => `<tr><td>${when(c.ts)}</td><td class="num">${c.merged ?? "—"}</td><td class="num">${c.parents ?? "—"}</td><td class="num">${c.facts ?? "—"}</td><td class="num">${c.pruned ?? "—"}</td></tr>`).join("") + "</table>"
+      : '<div class="empty">No sleep cycles logged yet.</div>';
+  }
+  $("#mind-refresh").onclick = () => loadMind().catch(showErr);
+  $("#mind-source").onchange = () => loadMind().catch(showErr);
+
+  // ---------------------------------------------------------------- runs
+  async function loadRuns() {
+    const [scen, forks] = await Promise.all([api("/api/console/scenarios"), api("/api/console/forks")]);
+    $("#run-configs").innerHTML = "<legend>Configs (the pc tier always compares its own three organs)</legend>" + MIND_CONFIGS.map(c =>
+      `<label><input type="checkbox" name="configs" value="${c}" checked> ${c}</label>`).join("");
+    $("#run-fork").innerHTML = '<option value="">blank state</option>' +
+      forks.forks.map(f => `<option value="${esc(f.name)}">fork: ${esc(f.name)}</option>`).join("");
+    $("#scenario-table").innerHTML = "<tr><th>scenario</th><th>tier</th><th>sessions</th><th>checks</th><th>tests</th></tr>" +
+      scen.map(s => `<tr><td class="mono">${esc(s.id)}</td><td>${esc(s.tier)}</td><td class="num">${s.sessions}</td><td class="num">${s.checks}</td><td>${esc(s.tests)}</td></tr>`).join("");
+    const runs = await api("/api/console/runs?limit=50");
+    $("#run-table").innerHTML = "<tr><th>run</th><th>tier</th><th>commit</th><th>start</th><th>mind value</th><th>full</th><th>notes</th></tr>" +
+      (runs.map(r => `<tr><td class="mono">#${r.run_id}</td><td>${esc(r.tier)}</td><td class="mono">${esc(r.git_commit)}${r.git_dirty ? "*" : ""}</td>
+        <td>${r.fork ? "fork " + esc(r.fork) : "blank"}</td><td class="num">${signed(r.mind_value)}</td>
+        <td class="num">${r.config_means.full !== undefined ? Math.round(r.config_means.full * 100) + "%" : "—"}</td><td>${esc(r.notes || "")}</td></tr>`).join("")
+        || '<tr><td colspan="7" class="empty">No runs yet.</td></tr>');
+  }
+  $("#run-form").addEventListener("submit", async ev => {
+    ev.preventDefault();
+    const f = new FormData(ev.target);
+    const body = { tier: f.get("tier"), configs: f.getAll("configs"), notes: f.get("notes"),
+      fork: f.get("fork") || null };
+    if (f.get("trials")) body.trials = +f.get("trials");
+    setMsg("#run-msg", "starting…");
+    try { await post("/api/console/run", body); setMsg("#run-msg", "running. Progress is in the header."); pollJob(); }
+    catch (e) { setMsg("#run-msg", e.message, true); }
+  });
+
+  // ---------------------------------------------------------------- training
+  async function loadTraining() {
+    const [forks, curr] = await Promise.all([api("/api/console/forks"), api("/api/console/curricula")]);
+    const locked = forks.live_locked_by;
+    $("#lockline").innerHTML = `<span class="dotst" style="background:${locked ? "var(--warning)" : "var(--good)"}"></span>` +
+      (locked ? `Live mind running (pid ${locked}). Promotion is disabled until it stops.` : "No live mind holds the state. Promotion allowed.");
+    const opts = curr.map(c => `<option value="${esc(c.id)}">${esc(c.id)} (${c.turns} turns)</option>`).join("");
+    $("#fork-table").innerHTML = "<tr><th>fork</th><th>created</th><th>train</th><th>evaluate</th><th>promote</th><th></th></tr>" +
+      (forks.forks.map(f => `<tr data-fork="${esc(f.name)}"><td class="mono">${esc(f.name)}</td><td>${when(f.created)}</td>
+        <td><div class="rowactions">${curr.length ? `<select class="cur">${opts}</select><button class="ghost" data-act="train">Train</button>` : '<span class="msg">no curricula in ProvingGround/curricula</span>'}</div></td>
+        <td><div class="rowactions"><select class="tier"><option>smoke</option><option>full</option><option>pc</option></select><button class="ghost" data-act="eval">Evaluate</button></div></td>
+        <td><div class="rowactions"><input class="confirm" placeholder="type name to confirm" size="16"><button class="danger" data-act="promote" ${locked ? "disabled" : ""}>Promote</button></div></td>
+        <td><div class="rowactions"><button class="ghost" data-act="view">Inspect</button><button class="ghost" data-act="delete">Delete</button></div></td></tr>`).join("")
+        || '<tr><td colspan="6" class="empty">No forks yet.</td></tr>');
+    const src = $("#mind-source"), keep = src.value;
+    src.innerHTML = '<option value="live">live</option>' + forks.forks.map(f => `<option value="${esc(f.name)}">fork: ${esc(f.name)}</option>`).join("");
+    if ([...src.options].some(o => o.value === keep)) src.value = keep;
+  }
+  $("#fork-table").addEventListener("click", async ev => {
+    const btn = ev.target.closest("button[data-act]");
+    if (!btn) return;
+    const tr = btn.closest("tr"), name = tr.dataset.fork, act = btn.dataset.act;
+    try {
+      if (act === "train") { await post(`/api/console/forks/${encodeURIComponent(name)}/train`, { curriculum: tr.querySelector(".cur").value }); pollJob(); }
+      else if (act === "eval") { await post("/api/console/run", { tier: tr.querySelector(".tier").value, fork: name, configs: ["full", "bare_llm"], notes: "evaluate fork " + name }); pollJob(); }
+      else if (act === "promote") {
+        const r = await post(`/api/console/forks/${encodeURIComponent(name)}/promote`, { confirm: tr.querySelector(".confirm").value });
+        alert("Promoted. Live state was backed up to:\n" + r.backup);
+      } else if (act === "delete") {
+        if (!confirm(`Delete fork ${name}? This cannot be undone.`)) return;
+        await api(`/api/console/forks/${encodeURIComponent(name)}`, { method: "DELETE" });
+      } else if (act === "view") { $("#mind-source").value = name; showTab("mind"); loadMind(); return; }
+      loadTraining();
+    } catch (e) { alert(e.message); }
+  });
+  $("#fork-form").addEventListener("submit", async ev => {
+    ev.preventDefault();
+    const name = new FormData(ev.target).get("name");
+    setMsg("#fork-msg", "copying…");
+    try { await post("/api/console/forks", { name }); setMsg("#fork-msg", "forked " + name); ev.target.reset(); loadTraining(); }
+    catch (e) { setMsg("#fork-msg", e.message, true); }
+  });
+
+  // ---------------------------------------------------------------- job + stream
+  function setMsg(sel, text, err) { const m = $(sel); m.textContent = text; m.classList.toggle("err", !!err); }
+  function showErr(e) { console.error(e); }
+  function renderJob(j) {
+    const box = $("#job");
+    if (!j || !j.kind) { box.hidden = true; return; }
+    box.hidden = false;
+    const p = j.progress || {};
+    const frac = p.total ? p.done / p.total : (j.running ? 0.05 : 1);
+    $("#job-fill").style.width = Math.round(frac * 100) + "%";
+    $("#job-label").textContent = j.running
+      ? `${j.kind}${p.total ? ` ${p.done}/${p.total}` : ""}${p.scenario ? " · " + p.scenario + " · " + p.config : ""}${p.turns ? " · " + p.turns + " turns" : ""}`
+      : (j.error ? `${j.kind} failed` : `${j.kind} done`);
+  }
+  let polling = null;
+  async function pollJob() {
+    clearTimeout(polling);
+    const j = await api("/api/console/job").catch(() => null);
+    renderJob(j);
+    if (j && j.running) polling = setTimeout(pollJob, 3000);
+  }
+  try {
+    const es = new EventSource("/stream");
+    es.addEventListener("pg_progress", ev => {
+      const p = JSON.parse(ev.data);
+      if (p.event === "job_done") {
+        pollJob();
+        loaded.scorecard = loaded.runs = loaded.training = false;
+        const active = document.querySelector(".tabs button[aria-selected=true]").dataset.tab;
+        loaded[active] = true; LOADERS[active]();
+      } else {
+        renderJob({ kind: p.event === "train" ? "train" : "run", running: true, progress: p });
+      }
+    });
+  } catch (e) { /* no stream: polling still works */ }
+
+  const LOADERS = {
+    scorecard: () => loadScorecard().catch(showErr),
+    mind: () => loadTraining().then(loadMind).catch(showErr),
+    runs: () => loadRuns().catch(showErr),
+    training: () => loadTraining().catch(showErr),
+  };
+  let start = "scorecard";
+  try { start = localStorage.getItem("alpha.console.tab") || "scorecard"; } catch (e) {}
+  showTab(LOADERS[start] ? start : "scorecard");
+  pollJob();
+  window.addEventListener("resize", () => { clearTimeout(window.__rz); window.__rz = setTimeout(() => {
+    const active = document.querySelector(".tabs button[aria-selected=true]").dataset.tab;
+    if (active === "scorecard" || active === "mind") LOADERS[active]();
+  }, 250); });
+})();

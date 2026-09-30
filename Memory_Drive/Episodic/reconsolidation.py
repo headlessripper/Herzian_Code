@@ -11,11 +11,16 @@ from __future__ import annotations
 import logging
 import time
 
+from Core.config import setting
+
 log = logging.getLogger("alpha.cognition")
+
+MERGE_THRESHOLD = setting("ALPHA_RECONSOLIDATE_SIMILARITY", 0.9,
+                          "Cosine similarity at which a new memory updates an old one instead of adding.")
 
 
 class Reconsolidator:
-    def __init__(self, memory, threshold: float = 0.9):
+    def __init__(self, memory, threshold: float = MERGE_THRESHOLD):
         self.memory = memory
         self.threshold = threshold
 

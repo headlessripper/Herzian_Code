@@ -13,6 +13,15 @@ import logging
 import random
 from dataclasses import dataclass
 
+from Core.config import setting
+
+DREAM_MAX_TOKENS = setting("ALPHA_DREAM_MAX_TOKENS", 80, "Token budget for a wandering thought.")
+DREAM_TEMPERATURE = setting("ALPHA_DREAM_TEMPERATURE", 0.9, "Temperature for a wandering thought.")
+DREAM_EDGE_WEIGHT = setting("ALPHA_DREAM_EDGE_WEIGHT", 0.5,
+                            "Weight of the new link a dream draws between two distant concepts.")
+DREAM_PAIR_ATTEMPTS = setting("ALPHA_DREAM_PAIR_ATTEMPTS", 12,
+                              "Tries at finding two unlinked concepts to dream about.")
+
 log = logging.getLogger("alpha.cognition")
 
 _SYS = (
@@ -45,7 +54,7 @@ class Wanderer:
                 linked.add((e.src, e.dst))
                 linked.add((e.dst, e.src))
             # a few attempts to find an unlinked, distinct pair
-            for _ in range(12):
+            for _ in range(DREAM_PAIR_ATTEMPTS):
                 a, b = self.rng.sample(nodes, 2)
                 if (a.id, b.id) not in linked:
                     return (a.name, b.name)
@@ -62,7 +71,7 @@ class Wanderer:
         a, b = pair
         try:
             text = llm.ask(f"Idea one: {a}\nIdea two: {b}", system=_SYS,
-                           max_tokens=80, temperature=0.9)
+                           max_tokens=DREAM_MAX_TOKENS, temperature=DREAM_TEMPERATURE)
             text = (text or "").strip()
             if not text:
                 return None
@@ -76,7 +85,7 @@ class Wanderer:
         the dream text as a memory. Fail-soft."""
         mem = memory or self.memory
         try:
-            mem.relate(dream.a, "wondered", dream.b, weight_delta=0.5)
+            mem.relate(dream.a, "wondered", dream.b, weight_delta=DREAM_EDGE_WEIGHT)
             mem.remember(dream.text, mentions=[dream.a, dream.b])
         except Exception as e:
             log.error("dream integrate failed: %s", e)

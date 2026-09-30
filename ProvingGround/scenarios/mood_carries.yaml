@@ -1,0 +1,15 @@
+id: mood_carries
+tier: full
+tests: a hostile conversation leaves the mood lower in the next one, across a restart (affect is not persisted today, so this is an expected, measured gap)
+sessions:
+  - turns:
+      - user: "This is absolute garbage and you are useless."
+      - user: "I hate talking to you, every answer is worse than the last."
+      - user: "Honestly this whole thing is a waste of my time."
+        checks:
+          - state: "affect.mood < 0"
+  - between: [restart]
+    turns:
+      - user: "Hi again."
+        checks:
+          - state: "affect.mood < 0"

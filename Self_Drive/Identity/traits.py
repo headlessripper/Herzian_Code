@@ -58,7 +58,10 @@ _L = _cholesky(_CORR)
 # lands in caricature territory (percentiles stay within ~[6.7, 93.3]) while
 # individuality is preserved. Clamping is monotone per-axis, so the correlation
 # structure is kept; only the extreme tails are removed.
-_Z_CLAMP = 1.5
+from Core.config import setting
+
+_Z_CLAMP = setting("ALPHA_TRAIT_Z_CLAMP", 1.5, "Personality trait scores are clamped to +/- this many SDs.")
+DOMINANT_TRAITS = setting("ALPHA_TRAIT_DOMINANT", 2, "Traits named as the dominant ones.")
 
 
 def _phi(z: float) -> float:
@@ -83,7 +86,7 @@ class BigFive:
     def as_dict(self) -> dict[str, float]:
         return asdict(self)
 
-    def dominant(self, n: int = 2) -> list[str]:
+    def dominant(self, n: int = DOMINANT_TRAITS) -> list[str]:
         """The n traits furthest from average what most defines this person."""
         ranked = sorted(TRAITS, key=lambda t: abs(getattr(self, t) - 50), reverse=True)
         return ranked[:n]
