@@ -1,0 +1,78 @@
+from Memory_Drive.GraphMemory import GraphMemory
+from Memory_Drive.Reading import Grounder, LibrarySource, ReadingLedger, ReadingOrgan
+from Memory_Drive.Reading.grounder import GroundResult
+from Executive_Drive.Workspace.workspace import GlobalWorkspace
+
+
+class StubGrounder:
+    def __init__(self, fail_on=()):
+        self.seen, self.fail_on = [], set(fail_on)
+
+    def ground(self, passage, title):
+        self.seen.append(passage)
+        if passage in self.fail_on:
+            raise RuntimeError("boom")
+        return GroundResult(["x"], [f"fact from {passage[:10]}"])
+
+
+def _organ(tmp_path, grounder, **docs):
+    lib = tmp_path / "library"
+    lib.mkdir()
+    for name, text in docs.items():
+        (lib / name.replace("_", ".")).write_text(text, encoding="utf-8")
+    return ReadingOrgan(LibrarySource(str(lib)), ReadingLedger(str(tmp_path / "r.sqlite")), grounder)
+
+
+def test_reads_n_passages_and_resumes(tmp_path):
+    paras = "\n\n".join(f"Paragraph {i}. " + "word " * 250 for i in range(3))   # 3 passages
+    organ = _organ(tmp_path, StubGrounder(), book_md=paras)
+    assert organ.read(2)["passages"] == 2
+    r = organ.read(5)
+    assert r["passages"] == 1 and r["items_done"] == ["book"]
+    assert organ.read(5)["passages"] == 0                        # nothing left
+
+
+def test_a_raising_grounder_counts_as_failure_not_crash(tmp_path):
+    organ = _organ(tmp_path, StubGrounder(fail_on={"Only line."}), a_txt="Only line.")
+    r1, r2 = organ.read(1), organ.read(1)
+    assert (r1["failed"], r2["failed"]) == (1, 1)
+    assert organ.ledger.status("a.txt") == "done"                # skipped after 2 tries
+
+
+def test_unreadable_file_is_skipped(tmp_path, monkeypatch):
+    organ = _organ(tmp_path, StubGrounder(), bad_txt="x")
+
+    def locked(item):
+        raise OSError("locked")
+    monkeypatch.setattr(organ.source, "text", locked)
+    assert organ.read(3)["passages"] == 0
+    assert organ.ledger.status("bad.txt") == "skipped"
+
+
+class VeloriaCortex:
+    def json(self, prompt, system=None, **kw):
+        return {"concepts": ["veloria", "capital city"],
+                "facts": ["The capital of Veloria is Marnhollow."]}
+
+    def ask(self, prompt, system=None, **kw):
+        return "noted"
+
+
+class Appraiser:
+    def appraise(self, *a, **k):
+        from Executive_Drive.Workspace.appraisal import Appraisal
+        return Appraisal(intent="question", concepts=["veloria"])
+
+    def relevance(self, *a):
+        return 0.0
+
+
+def test_what_alpha_read_is_recalled_later(tmp_path):
+    mem = GraphMemory(str(tmp_path / "m.sqlite"))
+    organ = _organ(tmp_path, Grounder(VeloriaCortex(), mem),
+                   atlas_md="Veloria is an island. Its capital is Marnhollow.")
+    assert organ.read(4)["facts"] == 1
+    ws = GlobalWorkspace(llm=VeloriaCortex(), memory=mem, appraiser=Appraiser())
+    recalled = ws._recall_concepts("What is the capital of Veloria?")
+    assert "(read in atlas) The capital of Veloria is Marnhollow." in recalled
+    mem.close()
