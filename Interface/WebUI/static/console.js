@@ -6,9 +6,9 @@
   const esc = s => String(s ?? "").replace(/[&<>"']/g, c =>
     ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const CONFIG_ORDER = ["full", "bare_llm", "-appraiser", "-predictor", "-affect", "-graph_recall", "-hierarchy",
-                        "pc_v1", "pc_v2_user", "pc_v2"];
-  const MIND_CONFIGS = CONFIG_ORDER.slice(0, 7);
-  const ORGANS = ["appraiser", "predictor", "affect", "graph_recall", "hierarchy"];
+                        "-reading", "pc_v1", "pc_v2_user", "pc_v2"];
+  const MIND_CONFIGS = CONFIG_ORDER.slice(0, 8);
+  const ORGANS = ["appraiser", "predictor", "affect", "graph_recall", "hierarchy", "reading"];
 
   async function api(path, opts) {
     const r = await fetch(path, opts);

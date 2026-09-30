@@ -35,6 +35,7 @@ CONFIGS: dict[str, tuple[frozenset, frozenset] | None] = {
     "-affect": (frozenset({"affect"}), frozenset()),
     "-graph_recall": (frozenset({"graph_recall"}), frozenset()),
     "-hierarchy": (frozenset(), frozenset({"hierarchy"})),
+    "-reading": (frozenset(), frozenset({"read"})),
 }
 DEFAULT_CONFIGS = list(CONFIGS)
 
