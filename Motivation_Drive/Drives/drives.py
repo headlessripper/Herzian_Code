@@ -77,6 +77,7 @@ def _is_substantive(subject: str) -> bool:
 class Impulse:
     kind: str
     seed: str
+    subject: str = ""   # what sparked it (curiosity), so it can also be looked up
 
 
 class DriveSystem:
@@ -151,8 +152,13 @@ class DriveSystem:
                     f"natural, specific follow-up question about {subject}. Ask only about "
                     "that exact subject; do not introduce any new topic. If you have nothing "
                     "specific to ask, ask nothing.")
-            return Impulse(kind="curiosity", seed=seed)
+            return Impulse(kind="curiosity", seed=seed, subject=subject)
         return None
+
+    @property
+    def spark_subject(self) -> str | None:
+        """What sparked curiosity and has not been voiced yet (None if nothing)."""
+        return self._spark_subject
 
     def impulse(self, now: float | None = None) -> "Impulse | None":
         """Homeostatic self-initiation for the background loop: boredom and social need

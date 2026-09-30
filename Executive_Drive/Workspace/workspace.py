@@ -169,8 +169,9 @@ class GlobalWorkspace:
                  working=None, episodic=None, salience=None,
                  self_model=None, user_model=None, drives=None, simulator=None,
                  controller=None, reasoning_policy=None, predictor=None,
-                 appraiser=None, thresholds=None):
+                 appraiser=None, thresholds=None, inquiry=None):
         self.llm = llm
+        self.inquiry = inquiry          # Phase 8b: wonders kept as questions to look up
         self.memory = memory
         self.affect = affect
         self.identity = identity
@@ -223,6 +224,11 @@ class GlobalWorkspace:
         user_text = (user_text or "").strip()
         if not user_text:
             return ""
+        if self.inquiry is not None:
+            try:
+                self.inquiry.user_spoke()        # any open question to the user is answered now
+            except Exception as e:
+                log.error("inquiry user_spoke failed: %s", e)
 
         self._reasoning_choice = None
         self.working.add("user", user_text)
@@ -813,23 +819,38 @@ class GlobalWorkspace:
     def _maybe_wonder(self, reply: str) -> str:
         """If this turn sparked genuine curiosity, append a brief, specific wondering —
         Alpha's reflex to a novel thing, in the same breath. Cooldown-gated inside the
-        DriveSystem so it isn't every turn. Fails soft."""
+        DriveSystem so it isn't every turn. With an inquiry queue wired, the wonder is
+        also kept as a question to look up. Fails soft."""
         if self.drives is None:
             return reply
         imp = self.drives.reflex()
         if imp is None:
+            self._note_curiosity(getattr(self.drives, "spark_subject", None))
             return reply
+        subject = getattr(imp, "subject", "")
         try:
             follow = self.llm.ask(imp.seed, system=self._persona(), max_tokens=FOLLOWUP_MAX_TOKENS,
                                    temperature=FOLLOWUP_TEMPERATURE)
             follow = (follow or "").strip()
         except Exception as e:
             log.error("curiosity follow-up failed: %s", e)
+            self._note_curiosity(subject)
             return reply
         if not follow or _too_similar(follow, reply) or _echoes_persona(follow, self.identity):
+            self._note_curiosity(subject)
             return reply  # no stray / repeated / persona-reciting second line
         self._say_thought(f"(curious) {follow}")
+        self._note_curiosity(subject, follow, awaiting=True)
         return f"{reply}\n\n{follow}"
+
+    def _note_curiosity(self, subject, question=None, awaiting=False):
+        """Keep a wonder as a question to look up (Phase 8b). No-op without a queue."""
+        if self.inquiry is None or not subject:
+            return
+        try:
+            self.inquiry.curious(subject, question, awaiting=awaiting)
+        except Exception as e:
+            log.error("inquiry note failed: %s", e)
 
     def self_initiate(self, seed: str) -> str:
         """Compose a self-initiated line from an impulse seed, in persona and aware of
