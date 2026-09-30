@@ -39,3 +39,6 @@ Alpha.py.bak_*
 
 # Superpowers brainstorm mockups
 .superpowers/
+
+# Proving Ground: forked state (results.sqlite is covered by *.sqlite)
+ProvingGround/forks/

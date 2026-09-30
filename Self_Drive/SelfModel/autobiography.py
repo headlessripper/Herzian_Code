@@ -39,8 +39,23 @@ def _episode_text(e) -> str:
     return e.text if hasattr(e, "text") else str(e)
 
 
+from Core.config import setting
+
+MAX_CHAPTERS = setting("ALPHA_AUTOBIO_MAX_CHAPTERS", 100, "Diary chapters kept.")
+CHAPTER_MOMENTS = setting("ALPHA_AUTOBIO_CHAPTER_MOMENTS", 6, "Moments a chapter is written from.")
+CHAPTER_MAX_TOKENS = setting("ALPHA_AUTOBIO_CHAPTER_MAX_TOKENS", 80, "Token budget for a chapter.")
+CHAPTER_TEMPERATURE = setting("ALPHA_AUTOBIO_CHAPTER_TEMPERATURE", 0.7, "Temperature for a chapter.")
+STORY_CHAPTERS = setting("ALPHA_AUTOBIO_STORY_CHAPTERS", 3, "Recent chapters in Alpha's self-story.")
+NARRATIVE_CHAPTERS = setting("ALPHA_AUTOBIO_NARRATIVE_CHAPTERS", 8,
+                             "Recent chapters distilled into the self-narrative.")
+NARRATIVE_MAX_TOKENS = setting("ALPHA_AUTOBIO_NARRATIVE_MAX_TOKENS", 120,
+                               "Token budget for the self-narrative.")
+NARRATIVE_TEMPERATURE = setting("ALPHA_AUTOBIO_NARRATIVE_TEMPERATURE", 0.6,
+                                "Temperature for the self-narrative.")
+
+
 class Autobiography:
-    def __init__(self, path: str | None = None, max_chapters: int = 100):
+    def __init__(self, path: str | None = None, max_chapters: int = MAX_CHAPTERS):
         self.path = path
         self.max_chapters = max_chapters
         self._chapters: list[Chapter] = []
@@ -50,10 +65,10 @@ class Autobiography:
         if not moments or llm is None:
             return None
         try:
-            joined = "\n".join(f"- {m}" for m in moments[:6])
+            joined = "\n".join(f"- {m}" for m in moments[:CHAPTER_MOMENTS])
             felt = f"\nHow you felt: {feeling}" if feeling else ""
             text = llm.ask(f"Recent moments:\n{joined}{felt}", system=_CHAPTER_SYS,
-                           max_tokens=80, temperature=0.7)
+                           max_tokens=CHAPTER_MAX_TOKENS, temperature=CHAPTER_TEMPERATURE)
             text = (text or "").strip()
             if not text:
                 return None
@@ -67,7 +82,7 @@ class Autobiography:
             log.error("chapter writing failed: %s", e)
             return None
 
-    def self_story(self, k: int = 3) -> str:
+    def self_story(self, k: int = STORY_CHAPTERS) -> str:
         if not self._chapters:
             return ""
         return "\n".join(c.text for c in self._chapters[-k:])
@@ -76,9 +91,9 @@ class Autobiography:
         if not self._chapters or llm is None:
             return None
         try:
-            recent = "\n".join(f"- {c.text}" for c in self._chapters[-8:])
+            recent = "\n".join(f"- {c.text}" for c in self._chapters[-NARRATIVE_CHAPTERS:])
             text = llm.ask(f"Recent diary entries:\n{recent}", system=_NARRATIVE_SYS,
-                           max_tokens=120, temperature=0.6)
+                           max_tokens=NARRATIVE_MAX_TOKENS, temperature=NARRATIVE_TEMPERATURE)
             text = (text or "").strip()
             return text or None
         except Exception as e:
@@ -99,7 +114,7 @@ class Autobiography:
             log.error("autobiography save failed: %s", e)
 
     @classmethod
-    def load(cls, path: str, max_chapters: int = 100) -> "Autobiography":
+    def load(cls, path: str, max_chapters: int = MAX_CHAPTERS) -> "Autobiography":
         ab = cls(path=path, max_chapters=max_chapters)
         try:
             with open(path, encoding="utf-8") as f:

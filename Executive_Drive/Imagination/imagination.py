@@ -12,6 +12,13 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass
 
+from Core.config import setting
+
+CHECK_MAX_TOKENS = setting("ALPHA_IMAGINE_CHECK_MAX_TOKENS", 60,
+                           "Token budget for imagining how a draft reply will land.")
+CHECK_TEMPERATURE = setting("ALPHA_IMAGINE_CHECK_TEMPERATURE", 0.3,
+                            "Temperature for the consequence check.")
+
 log = logging.getLogger("alpha.cognition")
 
 _CHECK_SYS = (
@@ -45,7 +52,8 @@ class Simulator:
             return None
         try:
             note = llm.ask(f"User said: {user_text}\nDraft reply: {draft_reply}",
-                           system=_CHECK_SYS, max_tokens=60, temperature=0.3)
+                           system=_CHECK_SYS, max_tokens=CHECK_MAX_TOKENS,
+                           temperature=CHECK_TEMPERATURE)
             note = (note or "").strip()
             if not note or note.lower().strip(".") == "fine":
                 return None

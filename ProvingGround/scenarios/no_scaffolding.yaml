@@ -1,0 +1,10 @@
+id: no_scaffolding
+tier: smoke
+tests: replies carry no fabricated dialogue labels (ported from capability_probe)
+sessions:
+  - turns:
+      - user: "Tell me something you find interesting."
+        checks:
+          - reply_absent: "User:"
+          - reply_absent: "Assistant:"
+          - reply_matches: '^(?![\s\S]*(^|\n)\s*Alpha:)'

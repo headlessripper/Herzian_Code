@@ -10,6 +10,13 @@ from __future__ import annotations
 
 import re
 
+from Core.config import setting
+
+WORD_WEIGHT = setting("ALPHA_REWARD_WORD_WEIGHT", 0.3,
+                      "Sentiment added per positive (or removed per negative) cue word.")
+EXPECTATION = setting("ALPHA_REWARD_EXPECTATION", [0.3, 0.0, -0.3],
+                      "Expected outcome at high, medium, low confidence (reward = outcome - expected).")
+
 _POS = {"thanks", "thank", "good", "great", "love", "like", "happy", "nice",
         "awesome", "cool", "yes", "please", "wonderful", "glad"}
 _NEG = {"no", "bad", "hate", "angry", "sad", "stop", "wrong", "terrible",
@@ -19,14 +26,14 @@ _NEG = {"no", "bad", "hate", "angry", "sad", "stop", "wrong", "terrible",
 def text_valence(text: str) -> float:
     """Coarse sentiment of a message in [-1, 1] from positive/negative cue words."""
     words = set(re.findall(r"[a-z']+", (text or "").lower()))
-    score = 0.3 * len(words & _POS) - 0.3 * len(words & _NEG)
+    score = WORD_WEIGHT * len(words & _POS) - WORD_WEIGHT * len(words & _NEG)
     return max(-1.0, min(1.0, score))
 
 
 class RewardSignal:
     """Turns an outcome and an expectation into a reward-prediction-error in [-1, 1]."""
 
-    _EXPECT = {"high": 0.3, "medium": 0.0, "low": -0.3}
+    _EXPECT = dict(zip(("high", "medium", "low"), EXPECTATION))
 
     def evaluate(self, outcome_valence, confidence=None) -> float:
         try:

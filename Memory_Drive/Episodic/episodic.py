@@ -10,6 +10,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from Core.config import setting
+
+RECALL_K = setting("ALPHA_EPISODIC_RECALL_K", 3, "Episodes recalled per cue.")
+RECENT_K = setting("ALPHA_EPISODIC_RECENT_K", 3, "Default number of most recent episodes.")
+
 
 @dataclass
 class Episode:
@@ -40,7 +45,7 @@ class EpisodicMemory:
                 pass  # fall through to a plain insert
         return self.memory.remember(text, mentions=mentions or None, valence=valence, arousal=arousal)
 
-    def recall(self, cue: str, k: int = 3) -> list[Episode]:
+    def recall(self, cue: str, k: int = RECALL_K) -> list[Episode]:
         try:
             observations = self.memory.recall(cue).observations
         except Exception:
@@ -49,7 +54,7 @@ class EpisodicMemory:
         # spreading activation, so recalled episodes report created=0.0.
         return [Episode(text=o, created=0.0) for o in observations[:k]]
 
-    def recent(self, k: int = 3) -> list[Episode]:
+    def recent(self, k: int = RECENT_K) -> list[Episode]:
         obs = self.memory.storage.all_observations()  # insertion order (ascending id)
         latest = obs[-k:][::-1]                        # newest first, deterministic
         return [Episode(text=o.content, created=o.created) for o in latest]

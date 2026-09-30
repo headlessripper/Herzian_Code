@@ -18,6 +18,52 @@ from Memory_Drive.Episodic.episodic import EpisodicMemory
 from Memory_Drive.Working.salience import SalienceGate
 from Motivation_Drive.Reward.reward import text_valence as _valence
 from Motivation_Drive.Reward.reward import RewardSignal
+from Core import telemetry
+from Core.config import setting
+
+# ---- settings (.env) ----------------------------------------------------------
+REPLY_MAX_TOKENS = setting("ALPHA_WS_REPLY_MAX_TOKENS", 200, "Token budget for Alpha's reply.")
+REPLY_TEMPERATURE = setting("ALPHA_WS_REPLY_TEMPERATURE", 0.7, "Sampling temperature for Alpha's reply.")
+PROMPT_TOKEN_BUDGET = setting("ALPHA_WS_PROMPT_TOKEN_BUDGET", 1600,
+                              "Tokens the reply prompt (persona + recall + history) is trimmed to.")
+REASON_MAX_TOKENS = setting("ALPHA_WS_REASON_MAX_TOKENS", 120, "Token budget for the think-it-through pass.")
+REASON_TEMPERATURE = setting("ALPHA_WS_REASON_TEMPERATURE", 0.5, "Temperature for the think-it-through pass.")
+REASON_MAX_STEPS = setting("ALPHA_WS_REASON_MAX_STEPS", 5, "Reasoning steps kept from that pass.")
+REASON_MIN_WORDS = setting("ALPHA_WS_REASON_MIN_WORDS", 4,
+                           "Turns shorter than this never trigger reasoning (greetings, small talk).")
+REASON_LONG_QUESTION_WORDS = setting("ALPHA_WS_REASON_LONG_QUESTION_WORDS", 12,
+                                     "A question at least this long is worth reasoning through.")
+GIST_MAX_TOKENS = setting("ALPHA_WS_GIST_MAX_TOKENS", 40, "Token budget for an episode's one-line gist.")
+GIST_TEMPERATURE = setting("ALPHA_WS_GIST_TEMPERATURE", 0.3, "Temperature for an episode's gist.")
+FOLLOWUP_MAX_TOKENS = setting("ALPHA_WS_FOLLOWUP_MAX_TOKENS", 60, "Token budget for a same-turn curious follow-up.")
+FOLLOWUP_TEMPERATURE = setting("ALPHA_WS_FOLLOWUP_TEMPERATURE", 0.8, "Temperature for a curious follow-up.")
+FOLLOWUP_SIMILARITY = setting("ALPHA_WS_FOLLOWUP_SIMILARITY", 0.6,
+                              "A follow-up this word-similar to the reply is dropped as an echo.")
+INITIATE_MAX_TOKENS = setting("ALPHA_WS_INITIATE_MAX_TOKENS", 120, "Token budget for a self-initiated line.")
+INITIATE_TEMPERATURE = setting("ALPHA_WS_INITIATE_TEMPERATURE", 0.85, "Temperature for a self-initiated line.")
+KEYWORDS_PER_TURN = setting("ALPHA_WS_KEYWORDS_PER_TURN", 6, "Keyword cues extracted from a turn.")
+RECALL_K = setting("ALPHA_WS_RECALL_K", 5, "Memories surfaced per turn.")
+SEMANTIC_RECALL_K = setting("ALPHA_WS_SEMANTIC_RECALL_K", 4, "Observations from flat semantic recall.")
+EPISODIC_RECALL_K = setting("ALPHA_WS_EPISODIC_RECALL_K", 3, "Episodes from episodic recall.")
+SEED_SIMILAR_K = setting("ALPHA_WS_SEED_SIMILAR_K", 3, "Similar existing concepts linked to each new concept.")
+SEED_SIMILAR_FLOOR = setting("ALPHA_WS_SEED_SIMILAR_FLOOR", 0.5,
+                             "Cosine similarity needed to link a new concept to an existing one.")
+LEARN_MIN = setting("ALPHA_WS_LEARN_MIN", 0.1,
+                    "Learned reason-vs-answer preference needed before it overrides the heuristic.")
+USEFUL_RELEVANCE = setting("ALPHA_WS_USEFUL_RELEVANCE", 0.4,
+                           "Relevance of recalled memory for a turn to count it as useful.")
+ENCODE_SENTIMENT = setting("ALPHA_WS_ENCODE_SENTIMENT", 0.5,
+                           "Sentiment strength that alone makes a turn worth encoding.")
+NOVELTY_NO_RECALL = setting("ALPHA_WS_NOVELTY_NO_RECALL", 1.0,
+                            "Heuristic novelty when nothing was recalled (no predictive organ).")
+NOVELTY_RECALLED = setting("ALPHA_WS_NOVELTY_RECALLED", 0.3,
+                           "Heuristic novelty when something was recalled (no predictive organ).")
+THR_ENCODE = setting("ALPHA_WS_THRESHOLD_ENCODE", [0.5, 0.2, 0.9],
+                     "Adaptive encode threshold: initial, min, max.")
+THR_RECALL = setting("ALPHA_WS_THRESHOLD_RECALL", [0.5, 0.2, 0.9],
+                     "Adaptive recall threshold: initial, min, max.")
+THR_BRIDGE = setting("ALPHA_WS_THRESHOLD_BRIDGE", [0.35, 0.1, 0.7],
+                     "Adaptive cross-episode (bridge) threshold: initial, min, max.")
 
 log = logging.getLogger("alpha.cognition")
 
@@ -40,7 +86,7 @@ _STOPWORDS = {
 _HIGH_AROUSAL = {"excited", "alert", "distressed"}
 
 # Learned reasoning-arm signal below this leaves the heuristic in charge.
-_LEARN_MIN = 0.1
+_LEARN_MIN = LEARN_MIN
 
 # Turns that look like they need working-through. "how" is spelled out in specific
 # forms so it doesn't match "show". Bare "if " is caught only inside a long question.
@@ -52,7 +98,7 @@ _REASONING_CUES = (
 )
 
 
-def _keywords(text: str, k: int = 6) -> list[str]:
+def _keywords(text: str, k: int = KEYWORDS_PER_TURN) -> list[str]:
     seen: list[str] = []
     for w in re.findall(r"[a-zA-Z]{4,}", (text or "").lower()):
         if w not in _STOPWORDS and w not in seen:
@@ -78,7 +124,7 @@ def _words(text: str) -> list[str]:
     return re.findall(r"[a-z0-9']+", (text or "").lower())
 
 
-def _too_similar(a: str, b: str, thresh: float = 0.6) -> bool:
+def _too_similar(a: str, b: str, thresh: float = FOLLOWUP_SIMILARITY) -> bool:
     """Jaccard overlap of word sets >= thresh (a near-duplicate line)."""
     try:
         A, B = set(_words(a)), set(_words(b))
@@ -148,9 +194,9 @@ class GlobalWorkspace:
                 log.error("set_extractor failed: %s", e)
         # Adaptive encode/recall thresholds, if a ThresholdStore was supplied; else
         # None so every appraisal-guarded gate below falls back to its own default.
-        self._encode_thr = (self.thresholds.get("encode", 0.5, 0.2, 0.9)
+        self._encode_thr = (self.thresholds.get("encode", *THR_ENCODE)
                             if self.thresholds is not None else None)
-        self._recall_thr = (self.thresholds.get("recall", 0.5, 0.2, 0.9)
+        self._recall_thr = (self.thresholds.get("recall", *THR_RECALL)
                             if self.thresholds is not None else None)
         self._build_bridge_thr()
         self._reward = RewardSignal()
@@ -160,13 +206,14 @@ class GlobalWorkspace:
         self._prev_surprise = 1.0       # last turn's learned_surprise, for predictive-usefulness
         self._last_recall_acts = []     # activations of concepts recalled last turn
         self._last_bridge_acts = []     # activations of surviving *bridged* concepts, last turn
+        self._last_recalled = []        # what recall surfaced this turn (Proving Ground reads it)
 
     def _build_bridge_thr(self):
         """Adaptive gate for cross-episode (bridged) concept recall -- a higher-noise
         bar than direct recall, since bridged concepts arrived via is_a inference
         rather than a direct seed match. None (no gate) when no ThresholdStore was
         supplied, matching _encode_thr/_recall_thr's fallback."""
-        self._bridge_thr = (self.thresholds.get("bridge", 0.35, 0.1, 0.7)
+        self._bridge_thr = (self.thresholds.get("bridge", *THR_BRIDGE)
                             if getattr(self, "thresholds", None) else None)
 
     # ---- the turn ---------------------------------------------------------
@@ -197,7 +244,7 @@ class GlobalWorkspace:
             recalled = self._recall_concepts(user_text)
         elif self.controller is not None:
             try:
-                recalled = self.controller.retrieve_texts(user_text, k=5)
+                recalled = self.controller.retrieve_texts(user_text, k=RECALL_K)
             except Exception as e:
                 log.error("controller retrieve failed, using fallback: %s", e)
                 recalled = self._recall_semantic(user_text) + [e2.text for e2 in self._recall_episodes(user_text)]
@@ -209,6 +256,7 @@ class GlobalWorkspace:
             if r not in deduped:
                 deduped.append(r)
         recalled = deduped
+        self._last_recalled = list(recalled)
         if recalled:
             self._say_thought("recalling: " + "; ".join(recalled[:2]))
 
@@ -227,20 +275,21 @@ class GlobalWorkspace:
     # ---- recall -----------------------------------------------------------
     def _recall_semantic(self, text: str) -> list[str]:
         try:
-            return list(self.memory.recall(text, reinforce=False).observations[:4])
+            return list(self.memory.recall(text, reinforce=False).observations[:SEMANTIC_RECALL_K])
         except Exception as e:
             log.error("semantic recall failed: %s", e)
             return []
 
     def _recall_episodes(self, text: str):
         try:
-            return self.episodic.recall(text, k=3)
+            return self.episodic.recall(text, k=EPISODIC_RECALL_K)
         except Exception as e:
             log.error("episodic recall failed: %s", e)
             return []
 
     # ---- concept encode / concept-spread recall ---------------------------
-    def _seed_similar(self, concepts: list[str], k: int = 3, floor: float = 0.5) -> None:
+    def _seed_similar(self, concepts: list[str], k: int = SEED_SIMILAR_K,
+                      floor: float = SEED_SIMILAR_FLOOR) -> None:
         """For each concept, relate it to its top-k most cosine-similar existing
         graph nodes (>= floor). Fail-soft per concept one bad embed never stops
         the rest."""
@@ -303,18 +352,19 @@ class GlobalWorkspace:
             obs = rerank_by_recency_emotion(res, self.affect, memory=self.memory)
         except Exception:
             pass
-        return obs[:5]
+        return obs[:RECALL_K]
 
     # ---- reasoning --------------------------------------------------------
     def _needs_reasoning(self, user_text: str) -> bool:
         """True when a turn looks like it needs working-through: a reasoning cue, or a
         genuinely multi-clause / long question. Greetings and small-talk return False."""
         t = (user_text or "").strip().lower()
-        if len(t.split()) < 4:
+        if len(t.split()) < REASON_MIN_WORDS:
             return False
         if any(cue in t for cue in _REASONING_CUES):
             return True
-        return t.endswith("?") and (len(t.split()) >= 12 or " and " in t or " or " in t)
+        return t.endswith("?") and (len(t.split()) >= REASON_LONG_QUESTION_WORDS
+                                    or " and " in t or " or " in t)
 
     def _situation_bucket(self, user_text: str) -> str:
         t = (user_text or "").strip().lower()
@@ -346,7 +396,7 @@ class GlobalWorkspace:
         narrates each as a thought). Fails soft to [] the caller then answers directly."""
         parts = []
         if recalled:
-            parts.append("Relevant things you recall:\n" + "\n".join(f"- {r}" for r in recalled[:5]))
+            parts.append("Relevant things you recall:\n" + "\n".join(f"- {r}" for r in recalled[:RECALL_K]))
         if history:
             parts.append(history)
         parts.append("Question:\n" + user_text)
@@ -354,7 +404,7 @@ class GlobalWorkspace:
                      "Write ONE short step per line. Do not write the final answer yet.")
         try:
             raw = self.llm.ask("\n\n".join(parts), system=self._persona(),
-                               max_tokens=120, temperature=0.5)
+                               max_tokens=REASON_MAX_TOKENS, temperature=REASON_TEMPERATURE)
         except Exception as e:
             log.error("reasoning pass failed: %s", e)
             return []
@@ -363,12 +413,13 @@ class GlobalWorkspace:
             s = line.strip().lstrip("-*0123456789.) ").strip()
             if s:
                 steps.append(s)
-            if len(steps) >= 5:
+            if len(steps) >= REASON_MAX_STEPS:
                 break
         return steps
 
     # ---- integrate / respond ---------------------------------------------
-    def _chat(self, messages, stop=None, stream=False, max_tokens=200, temperature=0.7):
+    def _chat(self, messages, stop=None, stream=False, max_tokens=REPLY_MAX_TOKENS,
+              temperature=REPLY_TEMPERATURE):
         """Send chat-role messages to the model. Prefers real per-turn chat/chat_stream
         (the actual bugfix no more feeding a chat model one giant completion-style
         blob); falls back to legacy ask/ask_stream, flattening messages into a system
@@ -409,7 +460,7 @@ class GlobalWorkspace:
                 context_bits.append(you)
         if recalled:
             context_bits.append("Things you recall (context don't quote them):\n"
-                                + "\n".join(f"- {r}" for r in recalled[:5]))
+                                + "\n".join(f"- {r}" for r in recalled[:RECALL_K]))
 
         do_reason, _bucket = self._should_reason(user_text)
         self._reasoning_choice = (_bucket, "reason" if do_reason else "answer_directly")
@@ -442,7 +493,7 @@ class GlobalWorkspace:
         stop = ["\nUser:", "\nAlpha:", f"\n{name}:"]
         try:
             from Language_Drive.LLMRunner.llm import budget_messages
-            messages = budget_messages(messages, max_tokens=1600)
+            messages = budget_messages(messages, max_tokens=PROMPT_TOKEN_BUDGET)
         except Exception:
             pass
 
@@ -493,7 +544,8 @@ class GlobalWorkspace:
                   "not a quote. No dialogue markers.\n"
                   f"Person: {user_text}\nAlpha: {reply}")
         try:
-            g = self.llm.ask(prompt, system=None, max_tokens=40, temperature=0.3)
+            g = self.llm.ask(prompt, system=None, max_tokens=GIST_MAX_TOKENS,
+                             temperature=GIST_TEMPERATURE)
             g = (g or "").strip()
             if g:
                 return g.splitlines()[0].strip()
@@ -521,7 +573,7 @@ class GlobalWorkspace:
                     if self._last_cue is not None:
                         learned_surprise = self.predictor.learn(self._last_cue, cue)
                         self._say_thought(f"surprise {learned_surprise:.2f}")
-                    self._last_cue = cue
+                    self._last_cue = self._next_cue(cue, reply)
                     try:
                         self.predictor.save()
                     except Exception:
@@ -583,7 +635,7 @@ class GlobalWorkspace:
         if self.affect is not None:
             try:
                 novelty = learned_surprise if learned_surprise is not None \
-                    else (1.0 if not recalled else 0.3)
+                    else (NOVELTY_NO_RECALL if not recalled else NOVELTY_RECALLED)
                 new_feeling = self.affect.update(surprise=novelty,
                                                  rpe=_valence(user_text))
                 self.narrate("feeling", new_feeling)
@@ -593,7 +645,7 @@ class GlobalWorkspace:
         if self.drives is not None:
             try:
                 novelty = learned_surprise if learned_surprise is not None \
-                    else (1.0 if not recalled else 0.3)
+                    else (NOVELTY_NO_RECALL if not recalled else NOVELTY_RECALLED)
                 subject = cues[0] if cues else ""
                 if appraisal is not None:
                     # THE SEAM: only on an appraiser-wired turn does drives get
@@ -651,7 +703,7 @@ class GlobalWorkspace:
             # Recall was useful if what surfaced was relevant AND surprise
             # dropped vs last turn. learned_surprise is only compared once we
             # know it isn't None -- never compare a float threshold to None.
-            useful = (turn_relevance >= 0.4) and (learned_surprise < prev_surprise)
+            useful = (turn_relevance >= USEFUL_RELEVANCE) and (learned_surprise < prev_surprise)
             for c in getattr(self, "_last_recall_acts", []):
                 try:
                     recall_thr.observe(sample=c, useful=useful)
@@ -664,7 +716,7 @@ class GlobalWorkspace:
             # surprise-drop requirement (bridged concepts are noisier evidence).
             for a in getattr(self, "_last_bridge_acts", []):
                 try:
-                    bridge_thr.observe(sample=a, useful=(turn_relevance >= 0.4))
+                    bridge_thr.observe(sample=a, useful=(turn_relevance >= USEFUL_RELEVANCE))
                 except Exception as e:
                     log.error("bridge threshold observe failed: %s", e)
         if encode_thr is not None and appraisal is not None:
@@ -672,8 +724,8 @@ class GlobalWorkspace:
                 high_arousal = feeling in _HIGH_AROUSAL
                 encode_thr.observe(
                     sample=appraisal.worth_remembering,
-                    useful=(turn_relevance >= 0.4
-                            or abs(appraisal.sentiment) >= 0.5
+                    useful=(turn_relevance >= USEFUL_RELEVANCE
+                            or abs(appraisal.sentiment) >= ENCODE_SENTIMENT
                             or high_arousal))
             except Exception as e:
                 log.error("encode threshold observe failed: %s", e)
@@ -684,6 +736,59 @@ class GlobalWorkspace:
                 self.thresholds.save()
             except Exception:
                 pass
+        self._record_turn(user_text, learned_surprise, recalled, turn_relevance,
+                          prev_surprise, appraisal)
+
+    def _record_turn(self, user_text, learned_surprise, recalled, turn_relevance,
+                     prev_surprise, appraisal) -> None:
+        """One telemetry row per turn: the internal signals the Proving Ground
+        and the console chart. A no-op unless telemetry is configured. The
+        user's line is kept (local only) so the predictive organ can be
+        re-evaluated offline on the real conversation sequence."""
+        try:
+            fields = {
+                "user": user_text,
+                "surprise": learned_surprise,
+                "recalled": len(recalled or []),
+                "recall_acts": list(getattr(self, "_last_recall_acts", []) or []),
+                "bridge_acts": list(getattr(self, "_last_bridge_acts", []) or []),
+                "relevance": turn_relevance,
+                "useful": (bool(turn_relevance >= USEFUL_RELEVANCE
+                                and learned_surprise < prev_surprise)
+                           if (appraisal is not None and learned_surprise is not None)
+                           else None),
+            }
+            stats = getattr(self.predictor, "last_stats", None) if self.predictor else None
+            if isinstance(stats, dict):
+                fields["pc"] = dict(stats)
+                aw = getattr(self.predictor, "anchor_weight", None)
+                if aw is not None:
+                    fields["pc"]["anchor"] = aw
+            for name in ("_encode_thr", "_recall_thr", "_bridge_thr"):
+                thr = getattr(self, name, None)
+                if thr is not None:
+                    fields["thr_" + name.strip("_").replace("_thr", "")] = thr.value
+            if self.affect is not None:
+                fields["valence"] = getattr(self.affect, "valence", None)
+                fields["arousal"] = getattr(self.affect, "arousal", None)
+            if self.drives is not None and hasattr(self.drives, "to_dict"):
+                fields["drives"] = self.drives.to_dict().get("levels")
+            telemetry.record("turn", **fields)
+        except Exception as e:
+            log.error("turn telemetry failed: %s", e)
+
+    def _next_cue(self, user_vec, reply: str):
+        """What the organ predicts the NEXT turn from. A reply-aware organ (its
+        cue is twice the embedding width) gets this turn AND Alpha's reply,
+        since the next turn answers the reply; any other organ gets the turn
+        alone, exactly as before. A failed reply contributes zeros."""
+        width = getattr(self.predictor, "cue_dim", None)
+        if width != 2 * user_vec.size:
+            return user_vec
+        rv = self._embed_turn(reply) if reply and reply != _FAILED_REPLY else None
+        if rv is None or rv.size != user_vec.size:
+            rv = np.zeros_like(user_vec)
+        return np.concatenate([user_vec, rv]).astype(np.float32)
 
     def _embed_turn(self, text: str):
         """Embed a turn into the organ's cue space; None on any failure."""
@@ -713,7 +818,8 @@ class GlobalWorkspace:
         if imp is None:
             return reply
         try:
-            follow = self.llm.ask(imp.seed, system=self._persona(), max_tokens=60, temperature=0.8)
+            follow = self.llm.ask(imp.seed, system=self._persona(), max_tokens=FOLLOWUP_MAX_TOKENS,
+                                   temperature=FOLLOWUP_TEMPERATURE)
             follow = (follow or "").strip()
         except Exception as e:
             log.error("curiosity follow-up failed: %s", e)
@@ -736,12 +842,13 @@ class GlobalWorkspace:
         stop = ["\nUser:", "\nAlpha:", f"\n{name}:"]
         try:
             from Language_Drive.LLMRunner.llm import budget_messages
-            messages = budget_messages(messages, max_tokens=1600)
+            messages = budget_messages(messages, max_tokens=PROMPT_TOKEN_BUDGET)
         except Exception:
             pass
 
         try:
-            line = self._chat(messages, stop, stream=False, max_tokens=120, temperature=0.85)
+            line = self._chat(messages, stop, stream=False, max_tokens=INITIATE_MAX_TOKENS,
+                              temperature=INITIATE_TEMPERATURE)
             line = (line or "").strip()
         except Exception as e:
             log.error("self_initiate failed: %s", e)

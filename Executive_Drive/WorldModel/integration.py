@@ -18,13 +18,21 @@ from typing import Callable
 from Executive_Drive.CognitiveLoop.loop import CognitiveLoop
 from Executive_Drive.CognitiveLoop.reflection import Reflector
 
+from Core.config import setting
+
+from .planner import GAMMA as _PLAN_GAMMA
+from .planner import HORIZON as _PLAN_HORIZON
 from .planner import Planner
+from .value import ALPHA as _VALUE_ALPHA
+from Executive_Drive.CognitiveLoop.reflection import LEARNING_RATE as _REFLECT_RATE
+
+STEP_COST = setting("ALPHA_PLANNER_STEP_COST", -0.05, "Reward per step, discouraging dawdling plans.")
 from .value import ValueSystem
 from .world_model import WorldModel
 
 
 def make_reward_fn(
-    goal_tree, rewards: dict[str, float] | None = None, step_cost: float = -0.05
+    goal_tree, rewards: dict[str, float] | None = None, step_cost: float = STEP_COST
 ) -> Callable[[str], float]:
     """Single source of truth for reward, shared by planner and value learning.
 
@@ -50,7 +58,7 @@ class ValuedReflector(Reflector):
         value_system: ValueSystem,
         goal_tree,
         reward_fn: Callable[[str], float],
-        learning_rate: float = 1.0,
+        learning_rate: float = _REFLECT_RATE,
     ):
         super().__init__(memory, learning_rate=learning_rate)
         self.value = value_system
@@ -80,10 +88,10 @@ def build_pfc_loop(
     actions: list[str],
     goal_tree,
     rewards: dict[str, float] | None = None,
-    horizon: int = 3,
-    gamma: float = 0.9,
-    alpha: float = 0.3,
-    step_cost: float = -0.05,
+    horizon: int = _PLAN_HORIZON,
+    gamma: float = _PLAN_GAMMA,
+    alpha: float = _VALUE_ALPHA,
+    step_cost: float = STEP_COST,
 ):
     """Assemble a CognitiveLoop driven by the PFC layer.
 

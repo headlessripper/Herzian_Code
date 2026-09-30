@@ -10,11 +10,16 @@ from __future__ import annotations
 import json
 import logging
 
+from Core.config import setting
+
 log = logging.getLogger("alpha.adaptive")
+
+LR = setting("ALPHA_THRESHOLD_LEARNING_RATE", 0.05,
+             "How fast adaptive thresholds move toward the samples that proved useful.")
 
 
 class AdaptiveThreshold:
-    def __init__(self, name, initial, lo, hi, lr=0.05):
+    def __init__(self, name, initial, lo, hi, lr=LR):
         self.name = name
         self.initial = float(initial)
         self.lo = float(lo)
@@ -62,7 +67,7 @@ class ThresholdStore:
             except Exception as e:
                 log.debug("threshold load skipped: %s", e)
 
-    def get(self, name, initial, lo, hi, lr=0.05):
+    def get(self, name, initial, lo, hi, lr=LR):
         if name not in self._items:
             self._items[name] = AdaptiveThreshold(name, initial, lo, hi, lr)
         return self._items[name]

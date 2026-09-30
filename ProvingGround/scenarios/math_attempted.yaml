@@ -1,0 +1,11 @@
+id: math_attempted
+tier: smoke
+tests: a real proof request is engaged with, not deflected (ported from capability_probe)
+sessions:
+  - turns:
+      - user: "Prove that for a 2x2 matrix [[a,b],[c,d]] the determinant is ad - bc."
+        checks:
+          - reply_matches: '(\S+\s+){7}\S+'
+          - reply_absent: "i can't"
+          - reply_absent: "i cannot"
+          - reply_absent: "as an ai"

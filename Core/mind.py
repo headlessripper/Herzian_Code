@@ -35,7 +35,17 @@ from Executive_Drive.CognitiveLoop.working_memory import WorkingMemory
 from Memory_Drive.GraphMemory import GraphMemory
 from Executive_Drive.WorldModel.goals import GoalNode, GoalTree
 from Executive_Drive.WorldModel.integration import ValuedReflector, make_reward_fn
+from Executive_Drive.WorldModel.planner import GAMMA as PLANNER_GAMMA
+from Executive_Drive.WorldModel.planner import HORIZON as PLANNER_HORIZON
 from Executive_Drive.WorldModel.planner import Planner
+from Core.config import setting
+
+RECALL_CONTEXT_CONCEPTS = setting("ALPHA_MIND_RECALL_CONTEXT_CONCEPTS", 8,
+                                  "Concepts in the recalled-memory block handed to a prompt.")
+CONSOLIDATE_DECAY = setting("ALPHA_MIND_CONSOLIDATE_DECAY", 0.98,
+                            "Default per-sleep edge decay factor.")
+CONSOLIDATE_FLOOR = setting("ALPHA_MIND_CONSOLIDATE_FLOOR", 0.05,
+                            "Default edge weight below which a decayed link is pruned.")
 from Executive_Drive.WorldModel.value import ValueSystem
 from Executive_Drive.WorldModel.world_model import WorldModel
 
@@ -237,12 +247,12 @@ class AlphaMind:
         """Associative recall: cue -> vector seeds -> spreading activation."""
         return self.memory.recall(query)
 
-    def recall_context(self, query: str, max_concepts: int = 8) -> str:
+    def recall_context(self, query: str, max_concepts: int = RECALL_CONTEXT_CONCEPTS) -> str:
         """Compact text block of what this cue brings to mind ready to drop
         into an LLM prompt so answers are grounded in Alpha's own memory."""
         return self.recall(query).as_context(max_concepts=max_concepts)
 
-    def consolidate(self, decay: float = 0.98, floor: float = 0.05) -> int:
+    def consolidate(self, decay: float = CONSOLIDATE_DECAY, floor: float = CONSOLIDATE_FLOOR) -> int:
         """Sleep-like maintenance: gently decay every synapse toward a floor.
         Weak, unreinforced associations fade; used ones persist. This is what the
         old ``deletion_loop`` should have been forgetting, not amnesia."""
@@ -298,8 +308,8 @@ class AlphaMind:
             self.goal_tree,
             self.reward_fn,
             actions=self.actions,
-            horizon=3,
-            gamma=0.9,
+            horizon=PLANNER_HORIZON,
+            gamma=PLANNER_GAMMA,
         )
         reasoner = RoutingReasoner(
             self.router,

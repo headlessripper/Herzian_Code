@@ -14,10 +14,14 @@ import logging
 
 log = logging.getLogger("alpha.cognition")
 
-VALENCE_FLOOR = -0.5    # below this, reappraise
-AROUSAL_CEIL = 0.8      # above this, self-soothe
-REAPPRAISE_GAIN = 0.4   # fraction of the gap toward mood
-SOOTHE_GAIN = 0.4       # fraction of the gap toward arousal_baseline
+from Core.config import setting
+
+VALENCE_FLOOR = setting("ALPHA_REGULATE_VALENCE_FLOOR", -0.5, "Below this valence, Alpha reappraises.")
+AROUSAL_CEIL = setting("ALPHA_REGULATE_AROUSAL_CEILING", 0.8, "Above this arousal, Alpha self-soothes.")
+REAPPRAISE_GAIN = setting("ALPHA_REGULATE_REAPPRAISE_GAIN", 0.4,
+                          "Fraction of the gap to mood that reappraisal closes.")
+SOOTHE_GAIN = setting("ALPHA_REGULATE_SOOTHE_GAIN", 0.4,
+                      "Fraction of the gap to resting arousal that soothing closes.")
 
 
 class EmotionRegulator:

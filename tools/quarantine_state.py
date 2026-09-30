@@ -4,9 +4,16 @@ data. Reversible: nothing is deleted without a timestamped backup first."""
 
 from __future__ import annotations
 
-import json, os, re, shutil, time
+import json, os, re, shutil, sys, time
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from Core.config import setting  # noqa: E402
 
 _STATE = ["alpha_autobiography.json", "alpha_identity.json"]
+
+MIN_WORDS = setting("ALPHA_QUARANTINE_MIN_WORDS", 3, "Word-shaped tokens a text needs to count as prose.")
+MIN_WORD_FRACTION = setting("ALPHA_QUARANTINE_MIN_WORD_FRACTION", 0.55,
+                            "Share of word-shaped tokens below which text counts as corrupt.")
 
 
 _ALPHA_RUN = re.compile(r"[A-Za-z]{2,}")
@@ -29,10 +36,10 @@ def is_corrupt(text) -> bool:
     if not tokens:
         return True
     word_shaped = [t for t in tokens if _ALPHA_RUN.search(t)]
-    if len(word_shaped) < 3:
+    if len(word_shaped) < MIN_WORDS:
         return True
     fraction = len(word_shaped) / len(tokens)
-    return fraction < 0.55                 # too much punctuation/symbol/fragment noise
+    return fraction < MIN_WORD_FRACTION    # too much punctuation/symbol/fragment noise
 
 
 def clean_autobiography(path) -> int:

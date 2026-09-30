@@ -9,6 +9,11 @@ prove the loop and the prediction-error learning that drives it.
 
 from __future__ import annotations
 
+from Core.config import setting
+
+SURPRISE_THRESHOLD = setting("ALPHA_LOOP_SURPRISE_THRESHOLD", 0.5,
+                             "Prediction error at which an outcome counts as surprising.")
+
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -65,7 +70,7 @@ class PredictionError:
     actual: str
     kind: str = "outcome"                # "outcome" or "perception"
 
-    def surprising(self, threshold: float = 0.5) -> bool:
+    def surprising(self, threshold: float = SURPRISE_THRESHOLD) -> bool:
         return self.magnitude >= threshold
 
 

@@ -15,17 +15,24 @@ import threading
 from flask import Flask, Response, request, render_template
 
 from Core import Alpha
+from Core.config import setting
+
+HOST = setting("ALPHA_WEB_HOST", "127.0.0.1", "Address the web interface listens on.")
+PORT = setting("ALPHA_WEB_PORT", 5005, "Port of the web interface (chat at /, console at /console).")
 
 log = logging.getLogger("alpha.web")
 
 app = Flask(__name__)
 
+from Interface.WebUI.console import bp as _console_bp  # noqa: E402  (the Mind Console)
+app.register_blueprint(_console_bp)
+
 # ---- pub/sub: one bounded queue per connected browser --------------------
 _subscribers: set[queue.Queue] = set()
 _sub_lock = threading.Lock()
-_MAX_Q = 1000
-_MAX_MSG = 8000
-_HEARTBEAT_S = 15.0
+_MAX_Q = setting("ALPHA_WEB_EVENT_QUEUE", 1000, "Events buffered per connected browser.")
+_MAX_MSG = setting("ALPHA_WEB_MAX_MESSAGE_CHARS", 8000, "Longest message accepted from the browser.")
+_HEARTBEAT_S = setting("ALPHA_WEB_HEARTBEAT_S", 15.0, "Seconds between keep-alive pings on the stream.")
 _turn_lock = threading.Lock()
 
 
@@ -136,4 +143,4 @@ def send():
 
 if __name__ == "__main__":
     get_brain()  # boot the mind eagerly so its inner life streams right away
-    app.run(host="127.0.0.1", port=5005, threaded=True, debug=False)
+    app.run(host=HOST, port=PORT, threaded=True, debug=False)

@@ -9,7 +9,14 @@ step that lets Alpha `remember(text)` and have it become nodes and edges.
 
 from __future__ import annotations
 
+from Core.config import setting
+
 from .llm import LocalLLM
+
+CONCEPT_MAX_TOKENS = setting("ALPHA_EXTRACT_CONCEPT_MAX_TOKENS", 128,
+                             "Token budget for extracting concepts from a sentence.")
+GRAPH_MAX_TOKENS = setting("ALPHA_EXTRACT_GRAPH_MAX_TOKENS", 256,
+                           "Token budget for extracting a small knowledge graph from text.")
 
 _CONCEPT_SYS = (
     "You extract the key entities and concepts from a sentence for a knowledge "
@@ -30,7 +37,7 @@ class LLMExtractor:
         self.llm = llm
 
     def extract_concepts(self, text: str) -> list[str]:
-        data = self.llm.json(f"Text: {text}", system=_CONCEPT_SYS, max_tokens=128)
+        data = self.llm.json(f"Text: {text}", system=_CONCEPT_SYS, max_tokens=CONCEPT_MAX_TOKENS)
         if isinstance(data, list):
             return [str(x).strip().lower() for x in data if str(x).strip()]
         # Some models wrap it, e.g. {"concepts": [...]}
@@ -41,7 +48,7 @@ class LLMExtractor:
         return []
 
     def extract_graph(self, text: str) -> tuple[list[str], list[tuple[str, str, str]]]:
-        data = self.llm.json(f"Text: {text}", system=_GRAPH_SYS, max_tokens=256)
+        data = self.llm.json(f"Text: {text}", system=_GRAPH_SYS, max_tokens=GRAPH_MAX_TOKENS)
         entities: list[str] = []
         relations: list[tuple[str, str, str]] = []
         if isinstance(data, dict):

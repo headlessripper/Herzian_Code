@@ -10,6 +10,11 @@ from __future__ import annotations
 
 import logging
 
+from Core.config import setting
+
+MAX_TOKENS = setting("ALPHA_SELF_CONCEPT_MAX_TOKENS", 300,
+                     "Token budget for a newborn Alpha's self-concept.")
+
 log = logging.getLogger("alpha.identity")
 
 _SYS = (
@@ -29,7 +34,7 @@ def unfold(identity, llm) -> dict:
         return {}
     try:
         prompt = f"Personality profile:\n{identity.describe()}\n\nGive this individual their inner self."
-        data = llm.json(prompt, system=_SYS, max_tokens=300)
+        data = llm.json(prompt, system=_SYS, max_tokens=MAX_TOKENS)
         if not isinstance(data, dict):
             return {}
         return {

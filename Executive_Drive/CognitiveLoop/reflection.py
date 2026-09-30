@@ -20,11 +20,18 @@ error spikes that spike is exactly the signal that drives re-learning.
 
 from __future__ import annotations
 
+from Core.config import setting
+
 from .types import ActionResult, Decision, Percept, PredictionError
+
+LEARNING_RATE = setting("ALPHA_LOOP_LEARNING_RATE", 1.0,
+                        "How strongly a confirmed outcome reinforces situation->action->outcome.")
+EXTINCTION_FACTOR = setting("ALPHA_LOOP_EXTINCTION_FACTOR", 0.5,
+                            "Multiplier applied to a wrongly-predicted outcome's link.")
 
 
 class Reflector:
-    def __init__(self, memory, learning_rate: float = 1.0):
+    def __init__(self, memory, learning_rate: float = LEARNING_RATE):
         self.memory = memory
         self.learning_rate = learning_rate
 
@@ -53,7 +60,7 @@ class Reflector:
         #     association so a changed world can be relearned quickly.
         predicted = decision.predicted_outcome
         if predicted is not None and predicted != actual:
-            self.memory.weaken(situation, action, predicted, factor=0.5)
+            self.memory.weaken(situation, action, predicted, factor=EXTINCTION_FACTOR)
 
         # 3. Episodic trace for associative recall later.
         self.memory.remember(

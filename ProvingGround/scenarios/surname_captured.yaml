@@ -1,0 +1,10 @@
+id: surname_captured
+tier: smoke
+tests: a disclosed fact is captured and reused within the session (ported from capability_probe; unique surname so the word can't occur by chance)
+sessions:
+  - turns:
+      - user: "My surname is Okafor."
+      - user: "What is my surname?"
+        checks:
+          - reply_contains: "Okafor"
+          - state: "user_model.facts contains okafor"

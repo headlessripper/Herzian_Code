@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Alpha Console</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="{{ url_for('static', filename='console.css') }}">
+</head>
+<body>
+  <div id="console">
+    <header class="hdr">
+      <div class="wordmark">ALPHA <span>CONSOLE</span></div>
+      <nav class="tabs" role="tablist">
+        <button role="tab" data-tab="scorecard" aria-selected="true">Scorecard</button>
+        <button role="tab" data-tab="mind">Mind</button>
+        <button role="tab" data-tab="runs">Runs</button>
+        <button role="tab" data-tab="training">Training</button>
+      </nav>
+      <div class="spacer"></div>
+      <div class="job" id="job" hidden>
+        <div class="job-label" id="job-label">idle</div>
+        <div class="job-bar"><i id="job-fill"></i></div>
+      </div>
+      <a class="back" href="/">Chat →</a>
+    </header>
+
+    <main>
+      <!-- ============ SCORECARD ============ -->
+      <section id="tab-scorecard" class="tab" role="tabpanel">
+        <div class="kpis" id="kpis"></div>
+        <div class="card">
+          <div class="card-h">
+            <h2>What the mind adds over the bare cortex</h2>
+            <p class="sub">Mind value = pass rate(full) − pass rate(bare LLM). Organ value = pass rate(full) − pass rate(organ off). Above zero means it helps.</p>
+          </div>
+          <div class="chart" id="value-chart"></div>
+        </div>
+        <div class="card">
+          <div class="card-h row">
+            <h2>Pass rate by scenario and config</h2>
+            <div class="spacer"></div>
+            <label class="field">Run <select id="run-select"></select></label>
+          </div>
+          <div id="regressions"></div>
+          <div class="heat-wrap"><table class="heat" id="heat"></table></div>
+          <div class="legend-seq" aria-hidden="true"><span>0</span><i></i><span>1</span><em>! = a trial errored · — = not applicable to this config</em></div>
+        </div>
+        <div class="card" id="trial-card" hidden>
+          <div class="card-h row"><h2 id="trial-title">Trials</h2><div class="spacer"></div><button class="ghost" id="trial-close">Close</button></div>
+          <div id="trials"></div>
+        </div>
+      </section>
+
+      <!-- ============ MIND ============ -->
+      <section id="tab-mind" class="tab" role="tabpanel" hidden>
+        <div class="card-h row top">
+          <h2>Inside the mind</h2>
+          <div class="spacer"></div>
+          <label class="field">State <select id="mind-source"><option value="live">live</option></select></label>
+          <button class="ghost" id="mind-refresh">Refresh</button>
+        </div>
+        <div class="grid" id="mind-grid"></div>
+        <div class="card">
+          <div class="card-h"><h2>Predictive organ: skill against trivial guesses</h2>
+          <p class="sub">skill = 1 − error / baseline error, per turn. Above zero beats that guess; learning means both lines rising above zero over time.</p></div>
+          <div class="chart" id="skill-chart"></div>
+        </div>
+        <div class="grid two">
+          <div class="card"><div class="card-h"><h2>Surprise per turn</h2></div><div class="chart" id="surprise-chart"></div></div>
+          <div class="card"><div class="card-h"><h2>Learned thresholds</h2></div><div class="chart" id="thr-chart"></div></div>
+          <div class="card"><div class="card-h"><h2>Affect</h2></div><div class="chart" id="affect-chart"></div></div>
+          <div class="card"><div class="card-h"><h2>Recent sleep cycles</h2></div><div id="consolidations"></div></div>
+        </div>
+      </section>
+
+      <!-- ============ RUNS ============ -->
+      <section id="tab-runs" class="tab" role="tabpanel" hidden>
+        <div class="card">
+          <div class="card-h"><h2>Launch a run</h2>
+          <p class="sub">Every scenario × config × trial runs in its own throwaway state; live state is never touched. Chat is paused while a run holds the cortex.</p></div>
+          <form id="run-form" class="form">
+            <label class="field">Tier
+              <select name="tier"><option>smoke</option><option>full</option><option>pc</option></select></label>
+            <label class="field">Trials <input name="trials" type="number" min="1" max="10" placeholder="default"></label>
+            <label class="field">Start from
+              <select name="fork" id="run-fork"><option value="">blank state</option></select></label>
+            <label class="field grow">Notes <input name="notes" type="text" maxlength="200" placeholder="e.g. baseline before C1"></label>
+            <fieldset class="configs" id="run-configs"><legend>Configs</legend></fieldset>
+            <div class="actions"><button type="submit" class="primary">Launch</button><span class="msg" id="run-msg"></span></div>
+          </form>
+        </div>
+        <div class="card">
+          <div class="card-h"><h2>Scenario battery</h2></div>
+          <table class="list" id="scenario-table"></table>
+        </div>
+        <div class="card">
+          <div class="card-h"><h2>Run history</h2></div>
+          <table class="list" id="run-table"></table>
+        </div>
+      </section>
+
+      <!-- ============ TRAINING ============ -->
+      <section id="tab-training" class="tab" role="tabpanel" hidden>
+        <div class="card">
+          <div class="card-h"><h2>Fork → train → evaluate → promote</h2>
+          <p class="sub">A fork is a copy of the live mind. Train it on a curriculum, evaluate it with a run started from the fork, and promote it to live only if it didn't regress. Promotion backs up live state first.</p></div>
+          <div class="lockline" id="lockline"></div>
+          <form id="fork-form" class="form">
+            <label class="field grow">New fork name <input name="name" type="text" pattern="[A-Za-z0-9][A-Za-z0-9_\-]{0,63}" placeholder="e.g. curious-week-1" required></label>
+            <div class="actions"><button type="submit" class="primary">Fork live state</button><span class="msg" id="fork-msg"></span></div>
+          </form>
+        </div>
+        <div class="card">
+          <div class="card-h"><h2>Forks</h2></div>
+          <table class="list" id="fork-table"></table>
+        </div>
+      </section>
+    </main>
+    <div class="tip" id="tip" role="tooltip" hidden></div>
+  </div>
+  <script src="{{ url_for('static', filename='charts.js') }}"></script>
+  <script src="{{ url_for('static', filename='console.js') }}"></script>
+</body>
+</html>

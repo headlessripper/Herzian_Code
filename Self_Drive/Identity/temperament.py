@@ -28,7 +28,25 @@ from __future__ import annotations
 
 from dataclasses import asdict, dataclass
 
+from Core.config import setting
+
 from .traits import BigFive
+
+# Personality -> temperament. Each is "base, weight(s) on the named traits..., min, max".
+_EXPLORATION = setting("ALPHA_TEMPERAMENT_EXPLORATION", [0.05, 0.45, 0.20, 0.03, 0.75],
+                       "Exploration: base, +openness, +extraversion, min, max.")
+_REWARD = setting("ALPHA_TEMPERAMENT_REWARD_SENSITIVITY", [0.5, 0.5, 0.4, 1.0],
+                  "Reward sensitivity: base, +extraversion, min, max.")
+_THREAT = setting("ALPHA_TEMPERAMENT_THREAT_SENSITIVITY", [0.5, 0.6, 0.4, 1.1],
+                  "Threat sensitivity: base, +neuroticism, min, max.")
+_LEARNING = setting("ALPHA_TEMPERAMENT_LEARNING_RATE", [0.15, 0.30, 0.15, 0.05, 0.6],
+                    "Value learning rate: base, +neuroticism, +openness, min, max.")
+_DISCOUNT = setting("ALPHA_TEMPERAMENT_DISCOUNT", [0.80, 0.15, 0.80, 0.97],
+                    "Future discount: base, +conscientiousness, min, max.")
+_HORIZON = setting("ALPHA_TEMPERAMENT_PLANNING_HORIZON", [2.0, 3.0],
+                   "Planning horizon: base, +conscientiousness (rounded).")
+_RETENTION = setting("ALPHA_TEMPERAMENT_MEMORY_RETENTION", [0.95, 0.04, 0.95, 0.995],
+                     "Memory retention per sleep: base, +conscientiousness, min, max.")
 
 
 def _clamp(x: float, lo: float, hi: float) -> float:
@@ -56,16 +74,22 @@ class Temperament:
         O, C, E, A, N = (u["openness"], u["conscientiousness"], u["extraversion"],
                          u["agreeableness"], u["neuroticism"])
 
-        exploration = _clamp(0.05 + 0.45 * O + 0.20 * E, 0.03, 0.75)
-        reward_sensitivity = _clamp(0.5 + 0.5 * E, 0.4, 1.0)
-        threat_sensitivity = _clamp(0.5 + 0.6 * N, 0.4, 1.1)
+        b, wo, we, lo, hi = _EXPLORATION
+        exploration = _clamp(b + wo * O + we * E, lo, hi)
+        b, w, lo, hi = _REWARD
+        reward_sensitivity = _clamp(b + w * E, lo, hi)
+        b, w, lo, hi = _THREAT
+        threat_sensitivity = _clamp(b + w * N, lo, hi)
         # Neurotic/open minds re-estimate value faster (more reactive).
-        learning_rate = _clamp(0.15 + 0.30 * N + 0.15 * O, 0.05, 0.6)
+        b, wn, wo, lo, hi = _LEARNING
+        learning_rate = _clamp(b + wn * N + wo * O, lo, hi)
         # Conscientious minds value the future more and plan further.
-        discount = _clamp(0.80 + 0.15 * C, 0.80, 0.97)
-        planning_horizon = int(round(2 + 3 * C))  # 2..5
+        b, w, lo, hi = _DISCOUNT
+        discount = _clamp(b + w * C, lo, hi)
+        planning_horizon = int(round(_HORIZON[0] + _HORIZON[1] * C))  # 2..5 by default
         # Conscientious minds retain more (slower decay toward the floor).
-        memory_retention = _clamp(0.95 + 0.04 * C, 0.95, 0.995)
+        b, w, lo, hi = _RETENTION
+        memory_retention = _clamp(b + w * C, lo, hi)
 
         return cls(
             exploration=round(exploration, 3),

@@ -15,16 +15,23 @@ from __future__ import annotations
 
 import networkx as nx
 
+from Core.config import setting
+
+HOPS = setting("ALPHA_SPREAD_HOPS", 2, "Hops activation spreads through the memory graph.")
+HOP_DECAY = setting("ALPHA_SPREAD_HOP_DECAY", 0.5, "Activation kept per hop.")
+BRIDGE_DECAY = setting("ALPHA_SPREAD_BRIDGE_DECAY", 0.5,
+                       "Extra damping when activation crosses a category (is_a) link.")
+
 
 def spread_activation(
     graph: nx.DiGraph,
     seeds: dict[int, float],
-    hops: int = 2,
-    hop_decay: float = 0.5,
+    hops: int = HOPS,
+    hop_decay: float = HOP_DECAY,
     bidirectional: bool = True,
     *,
     category_relation: str = "is_a",
-    bridge_decay: float = 0.5,
+    bridge_decay: float = BRIDGE_DECAY,
     fan_out_cap: int | None = None,
     track_bridged: bool = False,
 ) -> dict[int, float] | tuple[dict[int, float], set[int]]:

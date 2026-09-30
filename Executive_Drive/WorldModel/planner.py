@@ -18,7 +18,12 @@ from typing import Callable
 from Executive_Drive.CognitiveLoop.types import Decision, Percept
 from Executive_Drive.CognitiveLoop.working_memory import WorkingMemory
 
+from Core.config import setting
+
 from .value import ValueSystem
+
+HORIZON = setting("ALPHA_PLANNER_HORIZON", 3, "Steps the planner looks ahead.")
+GAMMA = setting("ALPHA_PLANNER_DISCOUNT", 0.9, "Discount on rewards further ahead in a plan.")
 from .world_model import WorldModel
 
 
@@ -30,8 +35,8 @@ class Planner:
         goal_tree,
         reward_fn: Callable[[str], float],
         actions: list[str] | None = None,
-        horizon: int = 3,
-        gamma: float = 0.9,
+        horizon: int = HORIZON,
+        gamma: float = GAMMA,
     ):
         self.world_model = world_model
         self.value = value_system

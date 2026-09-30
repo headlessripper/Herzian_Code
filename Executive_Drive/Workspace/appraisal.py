@@ -11,9 +11,19 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass, field
 
+from Core.config import setting
+
 log = logging.getLogger("alpha.appraisal")
 
-_MAX_CONCEPTS = 8
+_MAX_CONCEPTS = setting("ALPHA_APPRAISAL_MAX_CONCEPTS", 8, "Concepts an appraisal may name per turn.")
+_MAX_FACTS = setting("ALPHA_APPRAISAL_MAX_FACTS", 6, "Salient facts an appraisal may extract per turn.")
+MAX_TOKENS = setting("ALPHA_APPRAISAL_MAX_TOKENS", 200, "Token budget for the per-turn appraisal.")
+ENCODE_BASE_MEANINGFUL = setting("ALPHA_APPRAISAL_ENCODE_BASE_MEANINGFUL", 0.6,
+                                 "Encode pressure for a problem, request or self-disclosure.")
+ENCODE_BASE_CHAT = setting("ALPHA_APPRAISAL_ENCODE_BASE_CHAT", 0.3,
+                           "Encode pressure for ordinary chat.")
+RELEVANCE_RECALLED = setting("ALPHA_APPRAISAL_RELEVANCE_RECALLED", 5,
+                             "Recalled memories compared against the turn for relevance.")
 _VALID_INTENTS = {"chat", "question", "problem", "request", "self_disclosure"}
 
 _SYS = (
@@ -59,7 +69,7 @@ class Appraisal:
 
 
 class Appraiser:
-    def __init__(self, llm, embedder, *, max_tokens: int = 200):
+    def __init__(self, llm, embedder, *, max_tokens: int = MAX_TOKENS):
         self.llm = llm
         self.embedder = embedder
         self.max_tokens = max_tokens
@@ -96,11 +106,12 @@ class Appraiser:
         emotion = emotion if isinstance(emotion, str) and emotion else None
         concepts = _str_list(data.get("concepts"), _MAX_CONCEPTS)
         sentiment = _clamp(data.get("sentiment", 0.0), -1.0, 1.0)
-        salient = _str_list(data.get("salient_facts"), 6)
+        salient = _str_list(data.get("salient_facts"), _MAX_FACTS)
         needs_reasoning = bool(data.get("needs_reasoning", False))
 
         # Encode pressure fuses the model's judgment with novelty and relevance.
-        base = 0.6 if intent in {"problem", "self_disclosure", "request"} else 0.3
+        base = (ENCODE_BASE_MEANINGFUL if intent in {"problem", "self_disclosure", "request"}
+                else ENCODE_BASE_CHAT)
         worth = _clamp(max(base, novelty, abs(sentiment)), 0.0, 1.0)
 
         return Appraisal(
@@ -137,7 +148,7 @@ class Appraiser:
             if qn == 0:
                 return 0.0
             best = 0.0
-            for r in recalled[:5]:
+            for r in recalled[:RELEVANCE_RECALLED]:
                 v = self.embedder.embed(r)
                 vn = np.linalg.norm(v)
                 if vn:

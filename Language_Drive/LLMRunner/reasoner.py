@@ -12,7 +12,14 @@ from __future__ import annotations
 from Executive_Drive.CognitiveLoop.types import Decision, Percept
 from Executive_Drive.CognitiveLoop.working_memory import WorkingMemory
 
+from Core.config import setting
+
 from .llm import LocalLLM
+
+MAX_TOKENS = setting("ALPHA_REASONER_MAX_TOKENS", 128,
+                     "Token budget for the cognitive loop's action choice.")
+CONFIDENCE = setting("ALPHA_REASONER_CONFIDENCE", 0.5,
+                     "Confidence the cognitive loop assigns to a model-chosen action.")
 
 _SYS = (
     "You are Alpha's reasoning cortex. Given the situation, recalled memory, the "
@@ -56,7 +63,7 @@ class LLMReasoner:
             f"Allowed actions: {actions}\n"
             "Choose one allowed action and predict the outcome."
         )
-        data = self.llm.json(prompt, system=self._system(), max_tokens=128)
+        data = self.llm.json(prompt, system=self._system(), max_tokens=MAX_TOKENS)
 
         action = data.get("action") if isinstance(data, dict) else None
         if action not in actions:
@@ -67,6 +74,6 @@ class LLMReasoner:
         return Decision(
             action=action,
             predicted_outcome=(str(predicted) if predicted else None),
-            confidence=0.5,
+            confidence=CONFIDENCE,
             rationale=str(rationale),
         )

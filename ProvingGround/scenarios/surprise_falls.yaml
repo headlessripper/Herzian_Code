@@ -1,0 +1,15 @@
+id: surprise_falls
+tier: full
+tests: the predictive-coding organ's surprise falls as a conversational pattern repeats
+sessions:
+  - turns:
+      - user: "Good morning! What's the weather like for a walk today?"
+      - user: "Thanks, I'll grab a coat. Talk later."
+      - user: "Good morning! Is it a good day for a walk?"
+      - user: "Thanks, I'll take a jacket. Talk later."
+      - user: "Good morning! Should I go for a walk today?"
+      - user: "Thanks, I'll bring a coat. Talk later."
+      - user: "Good morning! Nice weather for a walk?"
+        checks:
+          - metric: "surprise.slope < 0"
+          - metric: "surprise.count >= 6"

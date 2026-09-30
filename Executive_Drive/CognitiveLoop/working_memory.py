@@ -14,8 +14,13 @@ from typing import Any
 from .types import Goal
 
 
+from Core.config import setting
+
+CAPACITY = setting("ALPHA_LOOP_WORKING_MEMORY", 7, "Items the cognitive loop holds in working memory.")
+
+
 class WorkingMemory:
-    def __init__(self, capacity: int = 7):
+    def __init__(self, capacity: int = CAPACITY):
         # ~7 items: a nod to the classic span of working memory.
         self.capacity = capacity
         self._items: deque[Any] = deque(maxlen=capacity)

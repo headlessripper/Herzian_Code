@@ -12,6 +12,11 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
+from Core.config import setting
+
+MATCH_CONFIDENCE = setting("ALPHA_INTENT_MATCH_CONFIDENCE", 0.9,
+                           "Confidence of an action intent matched by the gate's rules.")
+
 
 @dataclass
 class Intent:
@@ -84,7 +89,7 @@ class IntentGate:
                     if args.lower() not in _KNOWN_APPS:
                         # Not a known app; treat as conversation to avoid phrasal verb false positives
                         continue
-                return Intent(True, action, args, 0.9)
+                return Intent(True, action, args, MATCH_CONFIDENCE)
         return Intent(False, None, "", 0.0)
 
 
