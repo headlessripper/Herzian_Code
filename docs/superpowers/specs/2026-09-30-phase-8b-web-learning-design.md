@@ -15,7 +15,7 @@ Web access is Alpha's first outward-facing action and breaks the offline-by-defa
 
 1. **Backend:** Wikipedia's public API (no key, clean text, small injection surface) behind a `Searcher` seam, so a general web backend (e.g. SearXNG) can be added later.
 2. **Switch:** `ALPHA_LOOKUP_ENABLED=false` by default; a live toggle in the chat header and the Mind Console, persisted in `state/web_learning.json`.
-3. **Queries:** the cortex writes a short search query; a privacy filter rejects any query containing the user's name or a distinctive word from facts Alpha holds about them. Every query is narrated as a thought before it is sent.
+3. **Queries:** the cortex writes a short search query; a privacy filter rejects any query containing the user's name or a proper noun from facts Alpha holds about them. Every query is narrated as a thought before it is sent.
 4. **After a lookup:** ground the facts into memory and, if the user is around, share one short line in Alpha's voice, rate-limited.
 5. **Architecture:** a persisted inquiry queue worked through in idle moments (never inside a turn).
 
@@ -34,7 +34,7 @@ Web access is Alpha's first outward-facing action and breaks the offline-by-defa
 - `allow_query(query, private_terms) -> (bool, reason)`: rejects empty queries and any query containing a private term as a whole word (case-insensitive).
 - `begin_lookup(now) -> bool`: false once `ALPHA_LOOKUP_MAX_PER_HOUR` (10) lookups started in the past hour.
 - `fetch_json(url, params) -> dict`: raises `EgressDenied` unless enabled and the URL's host ends with `.wikipedia.org` (`ALPHA_LOOKUP_HOSTS`); `httpx.get` with `ALPHA_LOOKUP_TIMEOUT_S` (10), a descriptive User-Agent (`ALPHA_LOOKUP_USER_AGENT`, naming the project URL as Wikimedia asks), redirects off, and a response larger than `ALPHA_LOOKUP_MAX_BYTES` (2,000,000) rejected.
-- `private_terms(user_model) -> set[str]`: the user's name(s) and the words of 4+ letters in their live facts, minus a small stopword list. Fail-soft to an empty set.
+- `private_terms(user_model) -> set[str]`: the user's name(s) (whole and each word) and the proper nouns (capitalized words after the first) in their live facts, e.g. "Enugu", "Okafor". Topic words stay searchable: blocking "beehives" because the user keeps bees would stop Alpha ever looking up what it was curious about. Fail-soft to an empty set.
 
 ### 3.3 `Executive_Drive/Inquiry/queue.py`
 `InquiryQueue(path, enabled=lambda: True)`: SQLite `inquiries(id, subject, question, origin, depth, status, not_before, tries, created, updated, note)`; `origin` in `curiosity | unanswered | follow_up`; `status` in `open | done | dropped | cancelled`.
