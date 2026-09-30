@@ -45,9 +45,7 @@ KEYWORDS_PER_TURN = setting("ALPHA_WS_KEYWORDS_PER_TURN", 6, "Keyword cues extra
 RECALL_K = setting("ALPHA_WS_RECALL_K", 5, "Memories surfaced per turn.")
 SEMANTIC_RECALL_K = setting("ALPHA_WS_SEMANTIC_RECALL_K", 4, "Observations from flat semantic recall.")
 EPISODIC_RECALL_K = setting("ALPHA_WS_EPISODIC_RECALL_K", 3, "Episodes from episodic recall.")
-SEED_SIMILAR_K = setting("ALPHA_WS_SEED_SIMILAR_K", 3, "Similar existing concepts linked to each new concept.")
-SEED_SIMILAR_FLOOR = setting("ALPHA_WS_SEED_SIMILAR_FLOOR", 0.5,
-                             "Cosine similarity needed to link a new concept to an existing one.")
+from Memory_Drive.GraphMemory.graph_memory import SEED_SIMILAR_FLOOR, SEED_SIMILAR_K  # noqa: E402
 LEARN_MIN = setting("ALPHA_WS_LEARN_MIN", 0.1,
                     "Learned reason-vs-answer preference needed before it overrides the heuristic.")
 USEFUL_RELEVANCE = setting("ALPHA_WS_USEFUL_RELEVANCE", 0.4,
@@ -294,31 +292,8 @@ class GlobalWorkspace:
     # ---- concept encode / concept-spread recall ---------------------------
     def _seed_similar(self, concepts: list[str], k: int = SEED_SIMILAR_K,
                       floor: float = SEED_SIMILAR_FLOOR) -> None:
-        """For each concept, relate it to its top-k most cosine-similar existing
-        graph nodes (>= floor). Fail-soft per concept one bad embed never stops
-        the rest."""
-        if not concepts:
-            return
-        import numpy as np
-        emb = self.memory.embedder
-        for c in concepts:
-            try:
-                cv = emb.embed(c); cn = np.linalg.norm(cv)
-                if cn == 0:
-                    continue
-                sims = []
-                for nid, data in self.memory.graph.nodes(data=True):
-                    nm = data.get("name"); ev = data.get("embedding")
-                    if not nm or nm == c or ev is None:
-                        continue
-                    en = np.linalg.norm(ev)
-                    if en:
-                        sims.append((nm, float(np.dot(cv, ev) / (cn * en))))
-                for nm, s in sorted(sims, key=lambda x: x[1], reverse=True)[:k]:
-                    if s >= floor:
-                        self.memory.relate(c, "similar_to", nm, weight_delta=s)
-            except Exception:
-                continue
+        """Semantic seeding edges for this turn's concepts (shared with reading)."""
+        self.memory.seed_similar(concepts, k, floor)
 
     def _recall_concepts(self, user_text: str) -> list[str]:
         """Concept-spread recall: cue -> vector seeds -> spreading activation ->
