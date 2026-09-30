@@ -7,6 +7,7 @@ fork), ALPHA_STATE_DIR pointed at it, and the cortex reseeded from
 """
 from __future__ import annotations
 
+import json
 import logging
 import os
 import shutil
@@ -65,6 +66,7 @@ def run_trial(scenario: Scenario, config: str, trial: int, store: ResultStore,
     prev_env = os.environ.get("ALPHA_STATE_DIR")
     prev_seed = os.environ.get("ALPHA_IDENTITY_SEED")
     prev_lib = os.environ.get("ALPHA_LIBRARY_DIR")
+    prev_fixture = os.environ.get("ALPHA_LOOKUP_FIXTURE")
     sandbox = None
     adapter = None
 
@@ -86,6 +88,13 @@ def run_trial(scenario: Scenario, config: str, trial: int, store: ResultStore,
             with open(os.path.join(library, name), "w", encoding="utf-8", newline="\n") as f:
                 f.write(text)
         os.environ["ALPHA_LIBRARY_DIR"] = library   # never the live library
+        fixture = os.path.join(sandbox, "web_fixture.json")
+        with open(fixture, "w", encoding="utf-8", newline="\n") as f:
+            json.dump({"pages": scenario.web}, f)
+        os.environ["ALPHA_LOOKUP_FIXTURE"] = fixture   # a sandbox never reaches the network
+        if scenario.web:
+            with open(os.path.join(sandbox, "web_learning.json"), "w", encoding="utf-8") as f:
+                json.dump({"enabled": True}, f)
         seed = stable_seed(scenario.id, trial)
         # A fresh sandbox is born with this genome: every config meets the same
         # personality, so a mood check never turns on a random temperament.
@@ -95,11 +104,19 @@ def run_trial(scenario: Scenario, config: str, trial: int, store: ResultStore,
         for si, session in enumerate(scenario.sessions):
             if si > 0:
                 adapter.new_session()
+            wonder = getattr(adapter, "wonder", None)
+            for subject in session.wonder:
+                if wonder is not None:
+                    wonder(subject)
             for action in session.between:
                 if action == "sleep":
                     adapter.sleep()
                 elif action == "restart":
                     adapter.restart()
+                elif action == "idle":
+                    idle = getattr(adapter, "idle", None)
+                    if idle is not None:
+                        idle()
             for turn in session.turns:
                 rec = adapter.turn(turn.user)
                 ctx = CheckContext(turn=rec,
@@ -120,7 +137,7 @@ def run_trial(scenario: Scenario, config: str, trial: int, store: ResultStore,
             except Exception:
                 pass
         for key, prev in (("ALPHA_STATE_DIR", prev_env), ("ALPHA_IDENTITY_SEED", prev_seed),
-                          ("ALPHA_LIBRARY_DIR", prev_lib)):
+                          ("ALPHA_LIBRARY_DIR", prev_lib), ("ALPHA_LOOKUP_FIXTURE", prev_fixture)):
             if prev is None:
                 os.environ.pop(key, None)
             else:

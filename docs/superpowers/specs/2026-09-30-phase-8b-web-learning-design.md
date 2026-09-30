@@ -80,7 +80,7 @@ Model-free and network-free (fake cortex, `FixtureSearcher`, a fake `fetch_json`
 - Queue: curiosity due now; unanswered delayed; `user_spoke` cancels only unanswered; dedup window; retry backoff then drop; disabled → no-op.
 - Inquirer: off / private / rate_limited / no_results / learned paths; facts land as `(read in Wikipedia: T) ...`; follow-ups added at depth + 1 and not beyond the max; a raising searcher → retry.
 - Wiring: workspace records curiosity for all three reflex outcomes and cancels on the next turn; `idle_once` prefers a due inquiry over reading; ablation `lookup` builds nothing; the `/api/lookup` toggle.
-- Proving Ground: session key `wonder:` (subjects queued via `curious`), a new between action `idle` (one `idle_once` with the clock an hour ahead), a scenario `web:` fixture (pages written to the sandbox and enabled there). Scenario `looked_it_up`: Alpha wonders about tidal locking, idles, restarts, and is asked why we always see the same side of the Moon; checks `recalled_contains: "tidally locked"`. Config `-lookup` is the control.
+- Proving Ground: session key `wonder:` (subjects queued via `curious`), a new between action `idle` (an idle hour: `idle_once` with the clock an hour ahead, repeated until nothing is left to look up, at most `ALPHA_PG_IDLE_MOMENTS` = 5, because curiosity from earlier turns may already be queued ahead of the scenario's wonder), a scenario `web:` fixture (pages written to the sandbox and enabled there). Scenario `looked_it_up`: Alpha wonders about tidal locking, idles, restarts, and is asked why we always see the same side of the Moon; checks `recalled_contains: "tidally locked"`. Config `-lookup` is the control.
 
 ## 7. Out of scope
 
