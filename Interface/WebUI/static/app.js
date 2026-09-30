@@ -144,5 +144,23 @@ if (typeof document !== "undefined") {
       setTimeout(() => form.classList.remove("busy"), 800);
     }
   });
+
+  // Give Alpha a document: it lands in the library and is read in Alpha's own time.
+  const attach = document.getElementById("attach");
+  document.getElementById("attach-btn").addEventListener("click", () => attach.click());
+  attach.addEventListener("change", async () => {
+    const f = attach.files[0];
+    if (!f) return;
+    const body = new FormData();
+    body.append("file", f);
+    const resp = await fetch("/upload", { method: "POST", body });
+    attach.value = "";
+    if (resp.ok) {
+      youSaid("(shared a document: " + (await resp.json()).saved + ")");
+    } else {
+      input.placeholder = "Could not share that: " + await resp.text();
+      setTimeout(() => { input.placeholder = "Say something to Alpha…"; }, 4000);
+    }
+  });
 })();
 }
