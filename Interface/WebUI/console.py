@@ -253,10 +253,12 @@ def launch_run():
     from ProvingGround.scenario import load_dir
     data = request.get_json(silent=True) or {}
     tier = data.get("tier", "smoke")
-    if tier not in ("smoke", "full", "pc"):
+    if tier not in ("smoke", "full", "pc", "cog"):
         return ("unknown tier", 400)
     if tier == "pc":
         return _launch_pc(data)
+    if tier == "cog":
+        return _launch_cog(data)
     configs = data.get("configs") or DEFAULT_CONFIGS
     bad = [c for c in configs if c not in CONFIGS]
     if bad:
@@ -298,6 +300,22 @@ def _launch_pc(data):
             store.close()
 
     return _start_job("run", fn, tier="pc", configs=configs, trials=1, fork=None)
+
+
+def _launch_cog(data):
+    """Phase 9a: classic cognitive tasks, organs vs bare model vs full mind."""
+    from ProvingGround.cognition.tier import COG_CONFIGS, run_cog_tier
+    configs = [c for c in (data.get("configs") or []) if c in COG_CONFIGS] or COG_CONFIGS
+    notes = str(data.get("notes") or "")[:200]
+
+    def fn():
+        store = _store()
+        try:
+            return {"run_id": run_cog_tier(store, configs=configs, progress=_progress, notes=notes)}
+        finally:
+            store.close()
+
+    return _start_job("run", fn, tier="cog", configs=configs, trials=1, fork=None)
 
 
 # ---- forks --------------------------------------------------------------------
