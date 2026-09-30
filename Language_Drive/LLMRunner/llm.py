@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import threading
 from typing import Any, Callable
 
 from Core.config import setting
@@ -55,6 +56,13 @@ def _strip_think(text: str) -> str:
     if "<think>" in text:                  # unterminated open: nothing usable follows
         text = text.split("<think>", 1)[0]
     return text.strip()
+
+
+# One generation at a time. A llama.cpp context is not thread-safe, and its CUDA
+# memory pool asserts (GGML_ASSERT(ptr == pool_addr + pool_used)) when two
+# threads generate at once, e.g. the sleep thread naming categories while a turn
+# streams. Reentrant, so a callback that generates again on the same thread is fine.
+_GENERATION_LOCK = threading.RLock()
 
 
 class LocalLLM:
@@ -121,15 +129,16 @@ class LocalLLM:
         curb the verbatim repetition observed from the small local chat model.
         On a reasoning model the budget is floored so the <think> block can
         complete, and that block is stripped from the returned answer."""
-        out = self._llm.create_chat_completion(
-            messages=messages,
-            max_tokens=self._floor(max_tokens),
-            temperature=temperature,
-            stop=stop or [],
-            repeat_penalty=repeat_penalty,
-            top_p=top_p,
-            top_k=top_k,
-        )
+        with _GENERATION_LOCK:
+            out = self._llm.create_chat_completion(
+                messages=messages,
+                max_tokens=self._floor(max_tokens),
+                temperature=temperature,
+                stop=stop or [],
+                repeat_penalty=repeat_penalty,
+                top_p=top_p,
+                top_k=top_k,
+            )
         return _strip_think(out["choices"][0]["message"]["content"])
 
     def chat_stream(
@@ -150,6 +159,12 @@ class LocalLLM:
         the <think> block completes; its chain-of-thought is routed to on_think
         (for a live inner-monologue view) instead of on_token, and stripped from
         the return so the reply and stored history stay clean."""
+        with _GENERATION_LOCK:     # held until the stream is fully drained
+            return self._chat_stream(messages, max_tokens, temperature, stop, repeat_penalty,
+                                     top_p, top_k, on_token, on_think)
+
+    def _chat_stream(self, messages, max_tokens, temperature, stop, repeat_penalty,
+                     top_p, top_k, on_token, on_think) -> str:
         parts: list[str] = []
         # On a reasoning model the stream opens inside the (implicit) think block.
         # Route think text to on_think until </think>, then answer to on_token.
