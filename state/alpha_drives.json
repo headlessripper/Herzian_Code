@@ -1,13 +1,13 @@
 {
   "levels": {
-    "curiosity": 0.3,
+    "curiosity": 0.8,
     "boredom": 1.0,
-    "social": 0.6
+    "social": 1.0
   },
   "cooldowns": {
     "curiosity": 1788503182.012355,
-    "boredom": 1788722961.8640132,
-    "social": 1788901329.229682
+    "boredom": 1790784310.080092,
+    "social": 1790784845.2386286
   },
-  "updated": 1788973035.722901
+  "updated": 1790784487.788195
 }

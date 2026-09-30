@@ -35,7 +35,13 @@
       "kind": "fact",
       "ts": 1789408259.9337797,
       "count": 1
+    },
+    {
+      "text": "assistant is focused on math",
+      "kind": "fact",
+      "ts": 1790781566.9988914,
+      "count": 1
     }
   ],
-  "updated": 1790761645.6915185
+  "updated": 1790781870.92262
 }
