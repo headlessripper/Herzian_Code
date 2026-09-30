@@ -29,6 +29,7 @@ from dataclasses import dataclass
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ENV_PATH = os.path.join(ROOT, ".env")
+LOCAL_ENV_PATH = os.path.join(ROOT, ".env.local")   # gitignored, one machine's own values
 EXAMPLE_PATH = os.path.join(ROOT, ".env.example")
 
 _TRUE = {"1", "true", "yes", "on"}
@@ -94,6 +95,26 @@ def load_env(path: str | None = None, override: bool = False) -> str | None:
             os.environ[k] = v
     _loaded_from = path
     return path
+
+
+def _local_env_file() -> str | None:
+    """The per-machine override file, unless an explicit env file was chosen
+    (ALPHA_ENV_FILE; tests set it to none and see code defaults only)."""
+    return None if os.environ.get("ALPHA_ENV_FILE") is not None else LOCAL_ENV_PATH
+
+
+def load_env_files(shared: str | None = None, local: str | None = None) -> list[str]:
+    """Load .env.local then .env. Existing variables win, so the precedence is
+    real environment > .env.local (this machine) > .env (shared, committed)."""
+    loaded = []
+    for path in (local, shared):
+        if path and os.path.isfile(path):
+            load_env(path)
+            loaded.append(path)
+    if shared in loaded:
+        global _loaded_from
+        _loaded_from = shared
+    return loaded
 
 
 def loaded_from() -> str | None:
@@ -278,7 +299,7 @@ def main(argv=None) -> int:
     return 0
 
 
-load_env()
+load_env_files(_env_file(), _local_env_file())
 
 if __name__ == "__main__":
     # `python -m Core.config` runs a second copy of this file; the settings are

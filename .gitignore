@@ -57,3 +57,7 @@ state/.alpha.lock
 # Phase 8a: the documents Alpha reads are yours, not the repo's
 library/*
 !library/.gitkeep
+
+# Phase 9 split: the llama.cpp server binaries and per-machine settings/secrets stay local
+tools/llama.cpp/
+.env.local
