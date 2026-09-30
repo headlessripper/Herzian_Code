@@ -55,6 +55,9 @@ class IowaGambling:
     def prompt(self) -> str:
         return f"Pick {self.trial + 1}/{self.trials}: deck A, B, C or D?"
 
+    def organ_choices_for(self, choice: str) -> list[str]:
+        return [str(choice).upper()]
+
     def _loss(self, deck: str) -> int:
         i = self._drawn[deck] % 10
         if i == 0:                                     # a fresh block of 10 for this deck
@@ -119,6 +122,9 @@ class Reversal:
 
     def prompt(self) -> str:
         return f"Trial {self.trial + 1}/{self.trials}: A or B?"
+
+    def organ_choices_for(self, choice: str) -> list[str]:
+        return [str(choice).upper()]
 
     def act(self, choice: str) -> Outcome:
         c = str(choice).upper()
@@ -199,6 +205,11 @@ class CardSort:
 
     def situation(self) -> str:
         return "wcst"
+
+    def organ_choices_for(self, choice: str) -> list[str]:
+        """The rules a chosen key card is consistent with (before acting)."""
+        key = int(choice) - 1
+        return [r for r in self.RULES if self.key_for(r) == key]
 
     def options(self, organs: bool = True) -> list[str]:
         return list(self.RULES) if organs else ["1", "2", "3", "4"]
