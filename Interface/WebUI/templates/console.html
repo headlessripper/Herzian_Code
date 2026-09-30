@@ -18,6 +18,7 @@
         <button role="tab" data-tab="mind">Mind</button>
         <button role="tab" data-tab="runs">Runs</button>
         <button role="tab" data-tab="training">Training</button>
+        <button role="tab" data-tab="library">Library</button>
       </nav>
       <div class="spacer"></div>
       <div class="job" id="job" hidden>
@@ -117,6 +118,22 @@
           <div class="card-h"><h2>Forks</h2></div>
           <table class="list" id="fork-table"></table>
         </div>
+      </section>
+
+      <!-- ============ LIBRARY ============ -->
+      <section id="tab-library" class="tab" role="tabpanel" hidden>
+        <div class="card">
+          <div class="card-h row">
+            <div>
+              <h2>Command library</h2>
+              <p class="sub">Everything you can run on Alpha from a terminal opened in the project folder. Copy a command and paste it into the terminal. Commands that start with <span class="mono">NAME=value</span> use Git Bash syntax; the PowerShell form is shown under them.</p>
+            </div>
+          </div>
+          <div class="form">
+            <label class="field grow">Search <input id="lib-search" type="search" placeholder="e.g. smoke, pc_eval, settings, fork"></label>
+          </div>
+        </div>
+        <div id="library"></div>
       </section>
     </main>
     <div class="tip" id="tip" role="tooltip" hidden></div>

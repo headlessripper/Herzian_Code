@@ -133,6 +133,12 @@ def _curricula_dir() -> str:
     return os.path.join(HERE, "curricula")
 
 
+@bp.route("/api/console/commands")
+def commands():
+    from Interface.WebUI.commands import library
+    return jsonify(library())
+
+
 # ---- mind ---------------------------------------------------------------------
 @bp.route("/api/console/mind")
 def mind():

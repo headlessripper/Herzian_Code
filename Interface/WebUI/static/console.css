@@ -166,6 +166,23 @@ button.danger { background: none; color: var(--critical); border-color: rgba(208
 .trial pre { white-space: pre-wrap; background: var(--bg-surface); border-radius: 8px; padding: 8px 10px;
   margin: 6px 0 0; font: 12px/1.5 var(--font-mono); color: var(--ink-dim); max-height: 220px; overflow: auto; }
 
+/* library */
+.lib-group h2 { margin-bottom: 4px; }
+.cmd { border-top: 1px solid var(--line); padding: 12px 0; }
+.cmd:first-of-type { border-top: 0; }
+.cmd-h { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.cmd-h b { font-size: 13.5px; }
+.cmd-line { display: flex; align-items: stretch; gap: 8px; margin-top: 8px; }
+.cmd-line code { flex: 1; min-width: 0; background: var(--bg-surface); border: 1px solid var(--line);
+  border-radius: 8px; padding: 8px 10px; font: 12.5px/1.5 var(--font-mono); color: var(--ink);
+  overflow-x: auto; white-space: nowrap; }
+.cmd-line button { padding: 6px 12px; font-size: 12px; }
+.cmd .alt { font-size: 11.5px; color: var(--ink-muted); margin-top: 6px; }
+.tag { font-size: 11px; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--line-strong);
+  color: var(--ink-dim); }
+.tag.warn { border-color: rgba(250,178,25,0.7); background: rgba(250,178,25,0.12); color: #6b4b00; }
+.tag.safe { border-color: rgba(12,163,12,0.5); background: rgba(12,163,12,0.08); color: var(--good-text); }
+
 @media (max-width: 700px) {
   .hdr { padding: 12px 16px; gap: 10px; }
   main { padding: 16px 16px 48px; }

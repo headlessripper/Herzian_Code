@@ -168,7 +168,7 @@ def _fmt_value(v) -> str:
 PACKAGES = ["Core", "Emotion_Drive", "Executive_Drive", "Language_Drive", "Memory_Drive",
             "Motivation_Drive", "Self_Drive", "Interface", "ProvingGround"]
 TOOL_MODULES = ["tools.pc_eval", "tools.capability_probe", "tools.plasticity_probe",
-                "tools.quarantine_state"]
+                "tools.quarantine_state", "Main"]
 _SKIP = ("tests", "demo", "__main__", "conftest")
 
 
@@ -238,7 +238,7 @@ def sync_env(path: str = ENV_PATH) -> list[str]:
             if s.doc:
                 chunk.append(f"# {s.doc}")
             chunk.append(f"{s.key}={_fmt_value(s.default)}")
-    with open(path, "a", encoding="utf-8") as f:
+    with open(path, "a", encoding="utf-8", newline="\n") as f:
         f.write("\n".join(chunk) + "\n")
     return [s.key for s in missing]
 
@@ -259,7 +259,7 @@ def main(argv=None) -> int:
     if failed:
         print("could not import (their settings are not listed): " + ", ".join(failed))
     if cmd == "example":
-        with open(EXAMPLE_PATH, "w", encoding="utf-8") as f:
+        with open(EXAMPLE_PATH, "w", encoding="utf-8", newline="\n") as f:
             f.write(render_example())
         print(f"wrote {len(_REGISTRY)} settings to {EXAMPLE_PATH}")
     elif cmd == "sync":

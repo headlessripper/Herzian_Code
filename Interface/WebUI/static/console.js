@@ -260,6 +260,46 @@
     catch (e) { setMsg("#fork-msg", e.message, true); }
   });
 
+  // ---------------------------------------------------------------- library
+  let libCache = [];
+  async function loadLibrary() {
+    libCache = await api("/api/console/commands");
+    renderLibrary();
+  }
+  function tagClass(t) {
+    if (t === "read-only") return "tag safe";
+    if (/live state|slow|language model/.test(t)) return "tag warn";
+    return "tag";
+  }
+  function renderLibrary() {
+    const q = ($("#lib-search").value || "").trim().toLowerCase();
+    const hits = libCache.filter(c => !q || [c.group, c.title, c.cmd, c.desc, (c.tags || []).join(" ")]
+      .join(" ").toLowerCase().includes(q));
+    const groups = [];
+    hits.forEach(c => { let g = groups.find(x => x.name === c.group);
+      if (!g) groups.push(g = { name: c.group, items: [] }); g.items.push(c); });
+    $("#library").innerHTML = groups.map(g => `<div class="card lib-group"><div class="card-h"><h2>${esc(g.name)}</h2></div>` +
+      g.items.map(c => `<div class="cmd">
+        <div class="cmd-h"><b>${esc(c.title)}</b>${(c.tags || []).map(t => `<span class="${tagClass(t)}">${esc(t)}</span>`).join("")}</div>
+        <div class="prose">${esc(c.desc)}</div>
+        <div class="cmd-line"><code>${esc(c.cmd)}</code><button class="ghost" data-copy="${esc(c.cmd)}">Copy</button></div>
+        ${c.ps ? `<div class="alt">PowerShell:</div><div class="cmd-line"><code>${esc(c.ps)}</code><button class="ghost" data-copy="${esc(c.ps)}">Copy</button></div>` : ""}
+      </div>`).join("") + "</div>").join("")
+      || '<div class="card"><div class="empty">No command matches that search.</div></div>';
+  }
+  $("#lib-search").addEventListener("input", renderLibrary);
+  $("#library").addEventListener("click", async ev => {
+    const b = ev.target.closest("button[data-copy]");
+    if (!b) return;
+    const text = b.dataset.copy;
+    try { await navigator.clipboard.writeText(text); }
+    catch (e) {                                   // clipboard API blocked: select-and-copy fallback
+      const ta = document.createElement("textarea"); ta.value = text; document.body.appendChild(ta);
+      ta.select(); try { document.execCommand("copy"); } catch (e2) {} ta.remove();
+    }
+    const was = b.textContent; b.textContent = "Copied"; setTimeout(() => { b.textContent = was; }, 1200);
+  });
+
   // ---------------------------------------------------------------- job + stream
   function setMsg(sel, text, err) { const m = $(sel); m.textContent = text; m.classList.toggle("err", !!err); }
   function showErr(e) { console.error(e); }
@@ -301,6 +341,7 @@
     mind: () => loadTraining().then(loadMind).catch(showErr),
     runs: () => loadRuns().catch(showErr),
     training: () => loadTraining().catch(showErr),
+    library: () => loadLibrary().catch(showErr),
   };
   let start = "scorecard";
   try { start = localStorage.getItem("alpha.console.tab") || "scorecard"; } catch (e) {}

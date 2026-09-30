@@ -6,8 +6,7 @@ Llama-3-Groq-8B-Tool-Use-Q4_K_M.gguf
 all-MiniLM-L12-v2/
 models/
 
-# An individual's live state + runtime logs
-state/
+# Runtime logs (Alpha's state/ IS committed; see the end of this file)
 logs/
 
 # Python
@@ -34,11 +33,23 @@ alpha_thresholds.json
 *.bak_*
 Alpha.py.bak_*
 
-# Secrets
-.env
-
 # Superpowers brainstorm mockups
 .superpowers/
 
 # Proving Ground: forked state (results.sqlite is covered by *.sqlite)
 ProvingGround/forks/
+
+# Alpha's state and settings are committed (not confidential). These rules come
+# last so they win over the *.json / *.sqlite / *.pt / name patterns above;
+# only transient runtime files stay out.
+!.env
+!state/*.json
+!state/*.sqlite
+!state/*.pt
+!state/*.npy
+!state/*.npz
+state/*.sqlite-wal
+state/*.sqlite-shm
+state/*.tmp
+state/*.tmp.npz
+state/.alpha.lock
