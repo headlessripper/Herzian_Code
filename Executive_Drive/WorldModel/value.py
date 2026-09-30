@@ -16,6 +16,8 @@ value of each choice, which is what lets the planner prefer good actions.
 
 from __future__ import annotations
 
+import math
+
 from Core.config import setting
 
 ALPHA = setting("ALPHA_VALUE_LEARNING_RATE", 0.3, "Temporal-difference learning rate of action values.")
@@ -54,3 +56,18 @@ class ValueSystem:
         scored = [(a, self.q(state, a)) for a in actions]
         scored.sort(key=lambda x: x[1], reverse=True)
         return scored[0]
+
+    def choose(self, state: str, actions: list[str], temperature: float, rng, bonus=None):
+        """Softmax choice over learned value (+ an optional per-action bonus, e.g.
+        habit strength): the exploration best_action lacks. temperature <= 0 is
+        greedy, ties broken by rng."""
+        if not actions:
+            return None
+        bonus = bonus or {}
+        scores = [self.q(state, a) + bonus.get(a, 0.0) for a in actions]
+        if temperature <= 0:
+            top = max(scores)
+            return rng.choice([a for a, s in zip(actions, scores) if s == top])
+        m = max(scores)
+        weights = [math.exp((s - m) / temperature) for s in scores]
+        return rng.choices(actions, weights=weights, k=1)[0]
