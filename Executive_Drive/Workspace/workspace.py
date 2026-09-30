@@ -62,7 +62,9 @@ THR_ENCODE = setting("ALPHA_WS_THRESHOLD_ENCODE", [0.5, 0.2, 0.9],
                      "Adaptive encode threshold: initial, min, max.")
 THR_RECALL = setting("ALPHA_WS_THRESHOLD_RECALL", [0.5, 0.2, 0.9],
                      "Adaptive recall threshold: initial, min, max.")
-THR_BRIDGE = setting("ALPHA_WS_THRESHOLD_BRIDGE", [0.35, 0.1, 0.7],
+# Bridged activation is damped by hop decay x bridge decay on every is_a hop, so it
+# lands around 0.01-0.1, an order of magnitude below direct recall.
+THR_BRIDGE = setting("ALPHA_WS_THRESHOLD_BRIDGE", [0.02, 0.002, 0.2],
                      "Adaptive cross-episode (bridge) threshold: initial, min, max.")
 
 log = logging.getLogger("alpha.cognition")
@@ -205,7 +207,9 @@ class GlobalWorkspace:
         self._appraisal = None          # this turn's Appraisal, or None (computed in process())
         self._prev_surprise = 1.0       # last turn's learned_surprise, for predictive-usefulness
         self._last_recall_acts = []     # activations of concepts recalled last turn
+        self._last_recall_cands = []    # activations of every direct candidate, gated or not
         self._last_bridge_acts = []     # activations of surviving *bridged* concepts, last turn
+        self._last_bridge_cands = []    # activations of every bridged candidate, gated or not
         self._last_recalled = []        # what recall surfaced this turn (Proving Ground reads it)
 
     def _build_bridge_thr(self):
@@ -325,7 +329,9 @@ class GlobalWorkspace:
         except Exception as e:
             log.error("concept recall failed: %s", e)
             self._last_recall_acts = []     # no stale activations for _reflect to train on
+            self._last_recall_cands = []
             self._last_bridge_acts = []
+            self._last_bridge_cands = []
             return []
         thr = self._recall_thr.value if self._recall_thr else 0.0
         # Bridged concepts (reached via is_a inference, not a direct seed) clear a
@@ -335,17 +341,23 @@ class GlobalWorkspace:
         bthr = self._bridge_thr.value if getattr(self, "_bridge_thr", None) else thr
         concepts = []
         bridge_acts = []
+        bridge_cands = []
+        recall_cands = []
         for c in res.concepts:
-            bar = bthr if getattr(c, "bridged", False) else thr
+            bridged = getattr(c, "bridged", False)
+            (bridge_cands if bridged else recall_cands).append(c.activation)
+            bar = bthr if bridged else thr
             if c.activation >= bar:
                 concepts.append(c)
-                if getattr(c, "bridged", False):
+                if bridged:
                     bridge_acts.append(c.activation)
         # Remembered for predictive-usefulness learning in _reflect: the recall
         # threshold is credited/debited based on whether this turn's surfaced
         # activations actually paid off (see _reflect).
         self._last_recall_acts = [c.activation for c in concepts]
+        self._last_recall_cands = recall_cands
         self._last_bridge_acts = bridge_acts
+        self._last_bridge_cands = bridge_cands
         obs = res.observations
         try:
             from Memory_Drive.Engine.memory_engine import rerank_by_recency_emotion
@@ -459,7 +471,13 @@ class GlobalWorkspace:
                 # as-is so the model treats it as a loose impression, not a dossier.
                 context_bits.append(you)
         if recalled:
-            context_bits.append("Things you recall (context don't quote them):\n"
+            # Provenance, not just content: say these are memories of this person
+            # (their facts are theirs, not Alpha's) and that they may answer the
+            # question. "Don't quote them" made the cortex ignore a recalled fact.
+            context_bits.append("What you remember from earlier conversations with this "
+                                "person. Facts about them are theirs, not yours; lines marked "
+                                "as a daydream are your own musings. When these hold what "
+                                "they are asking about, answer from them, in your own words:\n"
                                 + "\n".join(f"- {r}" for r in recalled[:RECALL_K]))
 
         do_reason, _bucket = self._should_reason(user_text)
@@ -540,8 +558,9 @@ class GlobalWorkspace:
     def _gist(self, user_text, reply, feeling):
         """One short third-person gist of the exchange what it was ABOUT, not its words.
         Fails soft to a stripped, non-dialogue summary (never the [user]/[alpha] markers)."""
-        prompt = ("Summarize this exchange in ONE short third-person sentence what it was about, "
-                  "not a quote. No dialogue markers.\n"
+        prompt = ("Summarize this exchange in ONE short third-person sentence about what the "
+                  "user said or shared, starting with 'The user'. Keep names, places, numbers "
+                  "and other specifics. Not a quote. No dialogue markers.\n"
                   f"Person: {user_text}\nAlpha: {reply}")
         try:
             g = self.llm.ask(prompt, system=None, max_tokens=GIST_MAX_TOKENS,
@@ -636,8 +655,11 @@ class GlobalWorkspace:
             try:
                 novelty = learned_surprise if learned_surprise is not None \
                     else (NOVELTY_NO_RECALL if not recalled else NOVELTY_RECALLED)
-                new_feeling = self.affect.update(surprise=novelty,
-                                                 rpe=_valence(user_text))
+                # The appraised sentiment (as reward uses below) reads tone far
+                # better than the lexical scorer, which gives harsh abuse -0.3.
+                rpe = (appraisal.sentiment if appraisal is not None
+                       else _valence(user_text))
+                new_feeling = self.affect.update(surprise=novelty, rpe=rpe)
                 self.narrate("feeling", new_feeling)
             except Exception as e:
                 log.error("affect update failed: %s", e)
@@ -704,7 +726,8 @@ class GlobalWorkspace:
             # dropped vs last turn. learned_surprise is only compared once we
             # know it isn't None -- never compare a float threshold to None.
             useful = (turn_relevance >= USEFUL_RELEVANCE) and (learned_surprise < prev_surprise)
-            for c in getattr(self, "_last_recall_acts", []):
+            # Every candidate, not just the survivors (see the bridge gate below).
+            for c in getattr(self, "_last_recall_cands", []):
                 try:
                     recall_thr.observe(sample=c, useful=useful)
                 except Exception as e:
@@ -714,7 +737,9 @@ class GlobalWorkspace:
             # Bridged (cross-episode, is_a-inferred) concepts are credited on
             # relevance alone -- same rule as recall's relevance leg, without the
             # surprise-drop requirement (bridged concepts are noisier evidence).
-            for a in getattr(self, "_last_bridge_acts", []):
+            # Every candidate is observed, not just the survivors: a useful one
+            # below the bar is the only evidence that can pull the bar down.
+            for a in getattr(self, "_last_bridge_cands", []):
                 try:
                     bridge_thr.observe(sample=a, useful=(turn_relevance >= USEFUL_RELEVANCE))
                 except Exception as e:

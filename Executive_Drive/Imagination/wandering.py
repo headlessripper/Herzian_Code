@@ -24,6 +24,8 @@ DREAM_PAIR_ATTEMPTS = setting("ALPHA_DREAM_PAIR_ATTEMPTS", 12,
 
 log = logging.getLogger("alpha.cognition")
 
+DREAM_PREFIX = "A daydream of mine: "
+
 _SYS = (
     "You are a mind quietly wandering. Given two unrelated ideas, have ONE short, "
     "genuine first-person thought that connects them in a fresh or surprising way. "
@@ -86,6 +88,8 @@ class Wanderer:
         mem = memory or self.memory
         try:
             mem.relate(dream.a, "wondered", dream.b, weight_delta=DREAM_EDGE_WEIGHT)
-            mem.remember(dream.text, mentions=[dream.a, dream.b])
+            # Marked as Alpha's own so a recalled dream is never read as a fact
+            # about the person (it is first-person: "It reminds me of...").
+            mem.remember(DREAM_PREFIX + dream.text, mentions=[dream.a, dream.b])
         except Exception as e:
             log.error("dream integrate failed: %s", e)

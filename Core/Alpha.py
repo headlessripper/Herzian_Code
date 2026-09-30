@@ -474,7 +474,11 @@ class Brain:
         self.identity = None
         try:
             from Self_Drive.Identity import Identity
-            self.identity = Identity.load_or_create(state_path("alpha_identity.json"), llm=LazyLLM())
+            # The Proving Ground pins the genome so every config meets the same person.
+            seed = os.environ.get("ALPHA_IDENTITY_SEED")
+            self.identity = Identity.load_or_create(state_path("alpha_identity.json"),
+                                                    seed=int(seed) if seed else None,
+                                                    llm=LazyLLM())
             logging.info(f"I am {self.identity.name}. {self.identity.tagline}")
         except Exception as e:
             logging.warning(f"Identity unavailable, running without a persona: {e}")

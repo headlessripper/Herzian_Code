@@ -151,7 +151,7 @@ def test_recall_threshold_uses_live_turn_relevance_not_stranded_field(tmp_path):
     # useless, exactly the described monotonic ratchet).
     ws._appraisal = ws.appraiser.appraise("what is 2+2-5", recalled=[], history="")
     ws._prev_surprise = 0.9
-    ws._last_recall_acts = [0.3, 0.6]
+    ws._last_recall_cands = [0.3, 0.6]   # every candidate; 0.3 was gated out
     ws._last_cue = ws._embed_turn("prove this matrix identity")   # seed "previous" cue
 
     ws._reflect("what is 2+2-5", "some reply", recalled=["earlier matrix note"], cues=["matrix"])

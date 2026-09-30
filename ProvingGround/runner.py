@@ -63,6 +63,7 @@ def run_trial(scenario: Scenario, config: str, trial: int, store: ResultStore,
     pending = scenario.checks()
     done = 0
     prev_env = os.environ.get("ALPHA_STATE_DIR")
+    prev_seed = os.environ.get("ALPHA_IDENTITY_SEED")
     sandbox = None
     adapter = None
 
@@ -78,7 +79,11 @@ def run_trial(scenario: Scenario, config: str, trial: int, store: ResultStore,
     try:
         sandbox = _prepare_sandbox(scenario, config, trial, sandbox_root, forks_dir, fork)
         os.environ["ALPHA_STATE_DIR"] = sandbox
-        seed_fn(stable_seed(scenario.id, trial))
+        seed = stable_seed(scenario.id, trial)
+        # A fresh sandbox is born with this genome: every config meets the same
+        # personality, so a mood check never turns on a random temperament.
+        os.environ["ALPHA_IDENTITY_SEED"] = str(seed)
+        seed_fn(seed)
         adapter = adapter_factory(config, sandbox)
         for si, session in enumerate(scenario.sessions):
             if si > 0:
@@ -107,10 +112,11 @@ def run_trial(scenario: Scenario, config: str, trial: int, store: ResultStore,
                 adapter.close()
             except Exception:
                 pass
-        if prev_env is None:
-            os.environ.pop("ALPHA_STATE_DIR", None)
-        else:
-            os.environ["ALPHA_STATE_DIR"] = prev_env
+        for key, prev in (("ALPHA_STATE_DIR", prev_env), ("ALPHA_IDENTITY_SEED", prev_seed)):
+            if prev is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = prev
         if sandbox and not keep:
             shutil.rmtree(sandbox, ignore_errors=True)
     return counts

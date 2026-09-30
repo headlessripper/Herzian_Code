@@ -68,9 +68,17 @@ class ThresholdStore:
                 log.debug("threshold load skipped: %s", e)
 
     def get(self, name, initial, lo, hi, lr=LR):
-        if name not in self._items:
-            self._items[name] = AdaptiveThreshold(name, initial, lo, hi, lr)
-        return self._items[name]
+        t = self._items.get(name)
+        if t is None:
+            t = self._items[name] = AdaptiveThreshold(name, initial, lo, hi, lr)
+        elif (t.initial, t.lo, t.hi) != (float(initial), float(lo), float(hi)):
+            # Persisted under older bounds: the declared ones win. A learned value
+            # still inside them is kept; one outside restarts at the new initial.
+            keep = float(lo) <= t.value <= float(hi)
+            t.initial, t.lo, t.hi = float(initial), float(lo), float(hi)
+            if not keep:
+                t._value = t.initial
+        return t
 
     def save(self):
         if not self.path:

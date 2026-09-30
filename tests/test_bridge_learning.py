@@ -11,7 +11,7 @@ gate and the reflect learning behave exactly as before this task.
 
 from Memory_Drive.GraphMemory import GraphMemory
 from Memory_Drive.Engine.adaptive import ThresholdStore
-from Executive_Drive.Workspace.workspace import GlobalWorkspace
+from Executive_Drive.Workspace.workspace import GlobalWorkspace, THR_BRIDGE
 from Executive_Drive.Workspace.appraisal import Appraisal
 
 
@@ -20,7 +20,7 @@ def test_bridge_threshold_is_built_when_thresholds_present():
     ws = GlobalWorkspace.__new__(GlobalWorkspace)   # bypass full init
     ws.thresholds = ts
     ws._build_bridge_thr()                           # tiny helper we add
-    assert ws._bridge_thr is ts.get("bridge", 0.35, 0.1, 0.7)
+    assert ws._bridge_thr is ts.get("bridge", *THR_BRIDGE)
 
 
 def test_no_thresholds_means_no_bridge_gate():
@@ -66,10 +66,11 @@ def test_useful_bridged_recall_pulls_bridge_threshold_down(tmp_path):
                          appraiser=RelevantAppraiser(), thresholds=store)
 
     start = ws._bridge_thr.value
-    assert start == 0.35   # sanity: the documented default initial value
+    assert start == THR_BRIDGE[0]   # sanity: the documented default initial value
 
     ws._appraisal = ws.appraiser.appraise("what orbits the sun", recalled=[], history="")
-    ws._last_bridge_acts = [0.2]   # below the bar -> pulls down when credited useful
+    ws._last_bridge_acts = []
+    ws._last_bridge_cands = [start / 2]   # gated out, credited useful -> pulls down
     ws._last_recall_acts = []
 
     ws._reflect("what orbits the sun", "some reply",

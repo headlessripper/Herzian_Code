@@ -230,6 +230,10 @@ def snapshot_brain(brain) -> dict:
     except Exception:
         pass
     try:
+        # Mood is reported only when the workspace feels: with affect ablated,
+        # mind.affect sits untouched at its baseline and would read as a result.
+        if ws is not None and getattr(ws, "affect", None) is None:
+            raise AttributeError("affect ablated")
         a = mind.affect
         snap.update({"affect.valence": a.valence, "affect.arousal": a.arousal,
                      "affect.mood": a.mood, "affect.emotion": a.emotion()})
