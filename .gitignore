@@ -58,6 +58,5 @@ state/.alpha.lock
 library/*
 !library/.gitkeep
 
-# Phase 9 split: the llama.cpp server binaries and per-machine settings/secrets stay local
+# The llama.cpp server binaries stay local (.env.local is committed, by choice: private repo)
 tools/llama.cpp/
-.env.local
