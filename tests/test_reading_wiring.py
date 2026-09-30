@@ -60,10 +60,18 @@ def test_ablated_reading_builds_no_organ():
     assert b.reading is None
 
 
+class CaptureLLM:
+    def __init__(self):
+        self.systems = []
+
+    def ask(self, prompt, system=None, max_tokens=200, temperature=0.7):
+        self.systems.append(system or "")
+        return "noted"
+
+
 def test_reply_prompt_explains_read_facts(tmp_path):
     from Memory_Drive.GraphMemory import GraphMemory
     from Executive_Drive.Workspace.workspace import GlobalWorkspace
-    from tests.test_recall_provenance import CaptureLLM
     llm = CaptureLLM()
     ws = GlobalWorkspace(llm=llm, memory=GraphMemory(str(tmp_path / "m.sqlite")))
     ws._respond("capital of Veloria?", ["(read in atlas) The capital of Veloria is Marnhollow."])

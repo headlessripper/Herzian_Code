@@ -179,13 +179,22 @@ design spec in [`docs/superpowers/specs/`](docs/superpowers/specs).
 | | **Conversation, CoT, RL** | Chain-of-thought reasoning, conversation competence tied to identity, and a reinforcement-learning signal. |
 | | **WebUI** | A local Flask interface that streams Alpha's reply *and its inner monologue*. |
 | **7.2** | **Plasticity** | A Hebbian fast-weight memory (PoC) and a GPU-capable Rao–Ballard **predictive-coding** network organs whose weights change with experience. |
-| **7.3** | **Semantic Cognition** | **(current)** One model-driven **Appraisal** per turn replaces scattered word-lists/thresholds; **concept/association recall** where retrieval traverses linked ideas; **adaptive thresholds** that learn from a predictive-usefulness signal all behind an injectable seam that is byte-identical when no appraiser is wired. Also fixes the chat-prompt structure, a long-paste decode crash, and repetition. |
+| **7.3** | **Semantic Cognition** | One model-driven **Appraisal** per turn replaces scattered word-lists/thresholds; **concept/association recall** where retrieval traverses linked ideas; **adaptive thresholds** that learn from a predictive-usefulness signal all behind an injectable seam that is byte-identical when no appraiser is wired. Also fixes the chat-prompt structure, a long-paste decode crash, and repetition. |
+| **7.4** | **Hierarchical concepts** | Sleep merges duplicate concepts and grows cortex-named category parents; recall can bridge between sibling concepts through them. |
+| **7.5** | **Proving Ground** | Scripted multi-session scenarios scored per commit against an ablation matrix (full mind, each organ off, bare model), the Mind Console, and predictive-coding v2. |
+| **8a** | **Reading** | **(current)** Alpha reads documents on its own: drop `.txt`/`.md`/`.pdf` files into `library/` (or attach one in the chat) and it reads them in sleep and idle moments, keeping source-tagged facts ("read in …") in its concept graph. First part of Phase 8, autonomous learning; web lookups (8b) come next. |
 
 ---
 
 ## Where we are now
 
-**Phase 7.3 (Semantic Cognition) is complete and merged.** The mind now has:
+**Phase 8a (Reading) is merged**, the first step of Phase 8, autonomous
+learning: Alpha reads its `library/` folder by itself and learns facts from it
+into the concept graph. Phases 7.4 (hierarchical concepts) and 7.5 (the Proving
+Ground) came before it. The notes below describe Phase 7.3, whose foundation all
+of this builds on.
+
+**Phase 7.3 (Semantic Cognition)** gave the mind:
 
 - A single **comprehension per turn** feeding every judgment gate (salience,
   user-model, reward, intent, drives), instead of hardcoded cue lists.
