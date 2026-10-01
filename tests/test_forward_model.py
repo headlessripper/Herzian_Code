@@ -3,7 +3,7 @@ import random
 import pytest
 
 from Executive_Drive.WorldModel.cognitive_map import Cell
-from Executive_Drive.WorldModel.forward_model import ForwardModel, category
+from Executive_Drive.WorldModel.forward_model import CAUTION, ForwardModel, category
 
 EMPTY, WALL, KEY = Cell("empty"), Cell("wall"), Cell("key", "yellow")
 LOCKED, CLOSED, OPEN = Cell("door", "yellow", "locked"), Cell("door", "yellow", "closed"), Cell("door", "yellow", "open")
@@ -36,8 +36,9 @@ def _train(model, steps=1500, seed=0):
                     turned=a if a in ("left", "right") else "none")
 
 
-def test_it_learns_what_blocks_and_how_to_use_things():
-    m = ForwardModel()
+@pytest.mark.parametrize("features", [True, False])
+def test_it_learns_what_blocks_and_how_to_use_things(features):
+    m = ForwardModel(features=features)
     assert m.uncertainty(EMPTY, None, "forward") == 1.0       # nothing known yet
     _train(m)
     assert m.can_enter(EMPTY) and m.can_enter(OPEN)
@@ -100,7 +101,7 @@ def test_one_touch_of_pain_is_enough():
     _train(m)
     assert m.can_enter(EMPTY)
     m.learn(LAVA, None, "forward", True, LAVA, None, hurt=True)
-    assert ("lava", "nothing", "forward") in m.pain
+    assert m.pain and m.hurts(LAVA, None, "forward")
     assert not m.can_enter(LAVA)
 
 
@@ -123,3 +124,75 @@ def test_a_frozen_model_keeps_its_bookkeeping_but_never_learns():
     after = [w for net in m.nets.values() for w in net.W[1:]]
     assert all((a == b).all() for a, b in zip(before, after))
     assert m.errors and not m.can_enter(EMPTY)                 # it tallies, but it never learns to move
+
+
+def test_the_fused_control_keeps_one_label_per_kind_of_thing():
+    m = ForwardModel(features=False)
+    _train(m)
+    m.learn(LAVA, None, "forward", True, LAVA, None, hurt=True)
+    assert ("lava", "nothing", "forward") in m.pain
+    assert m.uncertainty(Cell("door", "blue", "closed"), None, "toggle") <= 0.25   # colour is invisible to it
+
+
+def _world3(cell, carrying, action):
+    """Normal physics, with colour: lava hurts and a key opens only its own colour's door."""
+    if action in ("left", "right"):
+        return False, action, cell, carrying, False
+    if action == "forward":
+        moved = cell.kind in ("empty", "floor", "goal", "lava") or (cell.kind == "door" and cell.state == "open")
+        return moved, "none", cell, carrying, moved and cell.kind == "lava"
+    if action == "pickup" and cell.kind == "key" and carrying is None:
+        return False, "none", EMPTY, cell, False
+    if action == "toggle" and cell.kind == "door":
+        if cell.state != "locked":
+            return False, "none", Cell("door", cell.colour, "closed" if cell.state == "open" else "open"), carrying, False
+        if carrying is not None and carrying.kind == "key" and carrying.colour == cell.colour:
+            return False, "none", Cell("door", cell.colour, "open"), carrying, False
+    return False, "none", cell, carrying, False
+
+
+def _lesson(model, steps=3000, seed=0):
+    """Lava (red) hurts; yellow and purple keys and doors. No floor tiles, and no
+    red, blue or grey key or locked door."""
+    rng = random.Random(seed)
+    cells = [EMPTY, WALL, Cell("goal", "green"), Cell("lava", "red"), Cell("key", "yellow"), Cell("key", "purple"),
+             Cell("door", "yellow", "locked"), Cell("door", "purple", "locked"), Cell("door", "yellow", "closed"),
+             Cell("door", "blue", "closed"), Cell("door", "yellow", "open"), Cell("door", "green", "open"),
+             Cell("ball", "blue"), Cell("box", "grey")]
+    keys = [None, Cell("key", "yellow"), Cell("key", "purple")]
+    for _ in range(steps):
+        cell = rng.choice(cells)
+        carrying = None if cell.kind == "key" else rng.choice(keys)
+        a = rng.choice(["left", "right", "forward", "pickup", "toggle"])
+        moved, turned, after, carried, hurt = _world3(cell, carrying, a)
+        model.learn(cell, carrying, a, moved, after, carried, turned=turned, hurt=hurt)
+
+
+def test_a_lesson_about_lava_carries_to_red_tiles():
+    m = ForwardModel()
+    _lesson(m)
+    red, blue = Cell("floor", "red"), Cell("floor", "blue")
+    assert m.predict(red, None, "forward").hurt >= CAUTION > m.predict(blue, None, "forward").hurt
+    assert m.hurts(red, None, "forward") and not m.hurts(blue, None, "forward")
+    assert not m.pain - {k for k in m.pain if k[0] == "lava"}        # never touched a tile
+
+
+@pytest.mark.parametrize("door,key,opens", [("blue", "blue", True), ("red", "red", True), ("grey", "grey", True),
+                                            ("blue", "red", False), ("yellow", "purple", False)])
+def test_a_lesson_about_one_door_colour_carries_to_another(door, key, opens):
+    m = ForwardModel()
+    _lesson(m)
+    p = m.predict(Cell("door", door, "locked"), Cell("key", key), "toggle")
+    assert (p.cell == "door:open") == opens
+
+
+def test_familiar_parts_make_a_new_situation_trusted_but_a_new_colour_does_not():
+    m = ForwardModel()
+    for _ in range(40):
+        for cell, carrying in ((Cell("door", "yellow", "closed"), None), (Cell("door", "blue", "closed"), KEY)):
+            m.learn(cell, carrying, "toggle", False, Cell("door", cell.colour, "open"), carrying)
+    blue = Cell("door", "blue", "closed")                    # never met with empty hands, every part known
+    assert m._key(blue, None, "toggle") not in m.errors
+    assert m.uncertainty(blue, None, "toggle") <= 0.25
+    assert m.use_action(blue, None) == "toggle"
+    assert m.uncertainty(Cell("door", "green", "closed"), None, "toggle") == 1.0   # green: never seen

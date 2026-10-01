@@ -70,3 +70,24 @@ def test_it_relearns_when_the_actions_are_shuffled():
     c.close()
     assert _mean([e["solved"] for e in eps[10:]]) >= 0.8
     assert c.model.motor() == {"forward": "left", "left": "right", "right": "forward"}
+
+
+def test_it_skips_a_door_its_key_does_not_fit():
+    from Executive_Drive.WorldModel.cognitive_map import Cell, Target
+    c = PredictiveOrganContestant(TEMP, 0)
+    try:
+        key = Cell("key", "yellow")
+        for _ in range(40):
+            for colour in ("yellow", "purple"):
+                door = Cell("door", colour, "locked")
+                for a in ACTIONS:
+                    opens = a == "toggle" and colour == "yellow"
+                    c.model.learn(door, key, a, False, Cell("door", colour, "open") if opens else door, key,
+                                  turned=a if a in ("left", "right") else "none")
+        c.map.carrying = key
+        c.map.cells[(1, 0)], c.map.cells[(2, 0)] = Cell("door", "yellow", "locked"), Cell("door", "purple", "locked")
+        assert c._wanted(Target("door", (1, 0), "yellow", "locked"))
+        assert not c._wanted(Target("door", (2, 0), "purple", "locked"))
+        assert c._wanted(Target("goal", (3, 0)))
+    finally:
+        c.close()

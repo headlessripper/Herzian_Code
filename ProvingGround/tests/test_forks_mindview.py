@@ -94,6 +94,7 @@ def test_stale_lock_is_ignored(tmp_path):
     with open(os.path.join(d, statelock.LOCK_NAME), "w") as f:
         f.write("999999999")                          # no such process
     assert statelock.lock_holder(d) is None
+    assert not os.path.exists(os.path.join(d, statelock.LOCK_NAME))   # and cleaned up
 
 
 def test_train_plays_a_curriculum_into_the_fork(tmp_path):

@@ -52,18 +52,21 @@ def from_obs(obs) -> View:
 
 
 class GridEnv:
-    def __init__(self, env_id: str, seed: int = 0, watch: bool = False, rules=None):
+    def __init__(self, env_id: str, seed: int = 0, watch: bool = False, rules=None, hazard_rate=None):
         import gymnasium as gym
         import minigrid  # noqa: F401  (registers the environments)
         from .mazes import register
+        from .transfer import register as register_transfer
         register()
+        register_transfer()
         kw = {"render_mode": "human"} if watch else {}
         self.env = gym.make(env_id, **kw)
         if watch:
             self.env.unwrapped.metadata["render_fps"] = WATCH_FPS
         if rules is not None:
             from .physics import PhysicsEnv
-            self.env = PhysicsEnv(self.env, rules)
+            self.env = (PhysicsEnv(self.env, rules) if hazard_rate is None
+                        else PhysicsEnv(self.env, rules, hazard_rate=hazard_rate))
         self.env_id, self.seed = env_id, seed
         self.caption = ""                   # shown in the watch window's title
 

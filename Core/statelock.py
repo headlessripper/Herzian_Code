@@ -30,7 +30,8 @@ def clear_lock(state_dir: str) -> None:
 
 def lock_holder(state_dir: str) -> int | None:
     """PID of a live mind using state_dir, or None. A lock whose process is
-    gone is stale and ignored. Without psutil, any lock counts (conservative)."""
+    gone (a mind that crashed or was killed) is stale: it is removed, so it
+    stops looking held. Without psutil, any lock counts (conservative)."""
     path = os.path.join(state_dir, LOCK_NAME)
     if not os.path.exists(path):
         return None
@@ -41,6 +42,12 @@ def lock_holder(state_dir: str) -> int | None:
         return -1
     try:
         import psutil
-        return pid if psutil.pid_exists(pid) else None
     except ImportError:
         return pid or -1
+    if pid and psutil.pid_exists(pid):
+        return pid
+    try:
+        os.remove(path)                              # stale: its process is gone
+    except OSError:
+        pass
+    return None
