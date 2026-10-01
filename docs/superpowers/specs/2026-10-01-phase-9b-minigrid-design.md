@@ -33,13 +33,13 @@ Alpha's organs have no sense of place. 9b adds one: a hippocampus-like **cogniti
 `CognitiveMap()`, cleared at the start of every episode.
 - `observe(view)`: path integration. Position starts at (0, 0). Turns change the heading; a `forward` moves one cell only if the cell ahead in the previous view could be entered (floor, goal, open door). Every cell of the 7×7 view is written into an allocentric dictionary `{(x, y): Cell(kind, colour, state)}`; MiniGrid's occlusion marks hidden cells unseen, which the map leaves as they were.
 - `note_action(action)`: tells the map the action taken, so `observe` can integrate it.
-- `targets() -> list[Target]`: everything worth going to: each seen object (goal, key, door, ball, box) and the **frontier** (known floor cells next to unseen cells), as one target kind, `frontier`.
-- `route(target) -> list[str]`: the shortest action sequence (turns and forwards, breadth-first over known passable cells) to stand facing the target (or, for frontier and goal, onto it); empty list if unreachable.
+- `targets() -> list[Target]`: everything worth going to: each seen object (goal, key, closed or locked door, ball, box) and the **frontier** (unknown cells next to known open floor; facing one reveals it), as one target kind, `frontier`.
+- `route(target) -> list[str] | None`: the shortest action sequence (turns and forwards, breadth-first over known passable cells) onto the goal, or to stand facing anything else; `None` if unreachable, `[]` if already in place.
 - `render() -> str`: the remembered map as text (same legend), for the full mind.
 
 ### 3.3 Map organ contestant (`ProvingGround/embodied/contestants.py`, `MapOrganContestant`)
 Choice is over **subgoals**, not single steps.
-- **Schema state:** what the agent carries plus the state of each known door kind, e.g. `carry=key:yellow|door:yellow=locked|goal=seen`.
+- **Schema state:** what the agent carries, the states of the doors it knows, and whether it has seen the goal, e.g. `carry key; doors locked; goal unseen` (colours left out so the schema transfers across layouts).
 - **Options:** one per available target kind (`goal`, `key`, `door`, `ball`, `box`, `frontier`). The interaction at the end of a route is fixed by kind: key/ball/box → `pickup`, door → `toggle`, goal/frontier → arrive.
 - **Choosing:** `ValueSystem.choose(schema_state, options, temperature, rng, bonus=habits)`, the 9a softmax, temperature from Openness, habit bonus from `ProceduralMemory`, `HabitOverride` as in 9a.
 - **Learning:** when an option ends (target reached and used, or its route became unreachable), the value system updates `Q(state, option)` toward the reward collected during the option minus `ALPHA_GRID_STEP_COST` per step, plus `ALPHA_GRID_GAMMA` × the best value of the new state (TD over subgoals). Reward gains and losses are weighted by the temperament as in 9a. Values and habits persist across the episodes of a run; the map does not.
@@ -67,23 +67,23 @@ Checks:
 The random walker is the floor and gets no checks. An error in one pairing records `error` and moves on, as in 9a.
 
 ### 3.6 Entry points
-- CLI: `python -m ProvingGround run --tier grid [--configs ...] [--envs empty,doorkey,multiroom] [--episodes N]`.
+- CLI: `python -m ProvingGround run --tier grid [--configs ...] [--envs empty,doorkey,multiroom] [--episodes N] [--watch]`. `--watch` opens MiniGrid's own window (pygame) to watch a run step by step.
 - Console: `grid` joins the tiers in the Runs tab; checks show like any other tier.
 - Prompts: `System_MSG/grid.yaml` (`instructions`, `mind_turn`), guarded by the System_MSG tests.
 
 ## 4. Settings
 
-`ALPHA_GRID_EPISODES` (20), `ALPHA_GRID_CHAT_EPISODES` (10), `ALPHA_GRID_GAMMA` (0.9), `ALPHA_GRID_STEP_COST` (0.01), `ALPHA_GRID_IMPROVE_MARGIN` (0.05). Short env names map to ids in the tier: `empty`, `doorkey`, `multiroom`.
+`ALPHA_GRID_EPISODES` (20), `ALPHA_GRID_CHAT_EPISODES` (10), `ALPHA_GRID_GAMMA` (0.9), `ALPHA_GRID_STEP_COST` (0.01), `ALPHA_GRID_IMPROVE_MARGIN` (0.05), `ALPHA_GRID_CEILING` (0.9), `ALPHA_GRID_WATCH_FPS` (4). Short env names map to ids in the tier: `empty`, `doorkey`, `multiroom`.
 
 ## 5. Dependencies
 
-`minigrid` and `gymnasium` (and `pygame`, which `minigrid` requires) pinned in `requirements.txt`; about 15 MB from PyPI. Installed only with the user's OK. The tier imports them lazily, so the rest of Alpha runs without them.
+`minigrid` 3.1.0, `gymnasium` 1.3.0 and `pygame-ce` 2.5.8 (the watch window), pinned in `requirements.txt`; installed with the user's OK on 2026-10-01. The tier imports them lazily, so the rest of Alpha runs without them.
 
 ## 6. Testing
 
 Model-free:
 - Wrapper: the same seed and episode give the same layout; the action mapping; `render_view` legend and orientation.
-- Map: after random walks in each environment, the integrated position equals the environment's true `agent_pos` relative to the start, and every seen cell matches the true grid; frontier detection; `route` reaches a target in BFS-shortest steps; unreachable target gives an empty route.
+- Map: after random walks in each environment, the integrated position equals the environment's true `agent_pos` relative to the start, and every seen cell matches the true grid; frontier detection; `route` reaches a target in BFS-shortest steps; an unreachable target gives `None`.
 - Map organ: with oracle values (goal high; key, then door, then goal), it solves seeded DoorKey-5x5 layouts; from zero values it learns to solve Empty-6x6 within the episode budget and its last-5 reward beats its first-5 on DoorKey over several seeds.
 - Raw organs and random walker play to the end without error; the map organ beats both on DoorKey.
 - Chat contestant with a fake cortex: parsing, invalid fallback, history window, the System_MSG prompts used.
