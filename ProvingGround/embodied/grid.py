@@ -54,6 +54,8 @@ class GridEnv:
     def __init__(self, env_id: str, seed: int = 0, watch: bool = False):
         import gymnasium as gym
         import minigrid  # noqa: F401  (registers the environments)
+        from .mazes import register
+        register()
         kw = {"render_mode": "human"} if watch else {}
         self.env = gym.make(env_id, **kw)
         if watch:
