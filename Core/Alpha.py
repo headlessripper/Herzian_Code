@@ -570,17 +570,20 @@ class Brain:
             logging.error(f"Embed failed: {e}")
             return None
 
-    def _read_teaches(self, item, idx, passages):
+    def _read_teaches(self, item, idx, passages, n_facts=0):
         """Phase 12-A: every passage read is also a lesson for the predictor:
         from this passage, predict the next (in its own lane, aside from the
-        conversation)."""
+        conversation). Phase 12-B: and a `read` event for the console."""
         pc = self._predictor()
-        if pc is None or idx + 1 >= len(passages):
+        surprise = None
+        if pc is not None and idx + 1 < len(passages):
+            a, b = self._embed(passages[idx]), self._embed(passages[idx + 1])
+            if a is not None and b is not None:
+                surprise = pc.learn_aside(a, b, source="reading")
+        telemetry.record("read", book=item.title, passage=idx + 1, of=len(passages),
+                         facts=n_facts, surprise=surprise)
+        if surprise is None:
             return
-        a, b = self._embed(passages[idx]), self._embed(passages[idx + 1])
-        if a is None or b is None:
-            return
-        pc.learn_aside(a, b, source="reading")
         n = pc.lessons.get("reading", 0)
         if n % max(1, int(PC_ASIDE_SAVE_EVERY)) == 0:
             pc.save()
@@ -722,6 +725,9 @@ class Brain:
             r = self.inquirer.resolve(inq, terms, now=now,
                                       on_query=lambda q: _ui("thought", f"looking up: {q}"))
         r = dict(r, subject=inq.subject, origin=inq.origin)
+        telemetry.record("lookup", question=inq.question, origin=inq.origin, subject=inq.subject,
+                         status=r.get("status"), query=r.get("query"), title=r.get("title"),
+                         url=r.get("url", ""), facts=list(r.get("facts") or []))
         note = {"learned": f"learned from Wikipedia: {r.get('title')} ({len(r.get('facts') or [])} facts)",
                 "private": "skipped a search: it mentioned something personal",
                 "no_results": f"found nothing useful for: {r.get('query')}",
@@ -1155,6 +1161,10 @@ class Brain:
             except Exception as e:
                 logging.error(f"Wandering error: {e}")
 
+        try:
+            stats["memory"] = self.mind.memory.stats()
+        except Exception:
+            pass
         telemetry.record("consolidation", skipped=sorted(skip), **stats)
         return stats
 

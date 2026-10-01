@@ -122,7 +122,7 @@ class ReadingOrgan:
                 stats["facts"] += len(facts)
                 if self.on_passage is not None:
                     try:
-                        self.on_passage(item, idx, passages)
+                        self.on_passage(item, idx, passages, len(facts))
                     except Exception as e:
                         log.error("reading: on_passage failed: %s", e)
             else:

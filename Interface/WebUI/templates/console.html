@@ -16,6 +16,7 @@
       <nav class="tabs" role="tablist">
         <button role="tab" data-tab="scorecard" aria-selected="true">Scorecard</button>
         <button role="tab" data-tab="mind">Mind</button>
+        <button role="tab" data-tab="brain">Brain</button>
         <button role="tab" data-tab="runs">Runs</button>
         <button role="tab" data-tab="training">Training</button>
         <button role="tab" data-tab="library">Library</button>
@@ -83,6 +84,31 @@
           <div class="card"><div class="card-h"><h2>Affect</h2></div><div class="chart" id="affect-chart"></div></div>
           <div class="card"><div class="card-h"><h2>Recent sleep cycles</h2></div><div id="consolidations"></div></div>
         </div>
+      </section>
+
+      <!-- ============ BRAIN ============ -->
+      <section id="tab-brain" class="tab" role="tabpanel" hidden>
+        <div class="card-h row top">
+          <h2>What each part of the brain is doing</h2>
+          <div class="spacer"></div>
+          <label class="field">State <select id="brain-source"><option value="live">live</option></select></label>
+          <label class="field">Window <select id="brain-hours"><option value="12">12 h</option><option value="48" selected>48 h</option><option value="168">7 days</option><option value="720">30 days</option></select></label>
+          <button class="ghost" id="brain-refresh">Refresh</button>
+        </div>
+        <div class="card">
+          <div class="card-h"><h2>Activity</h2><p class="sub">What the mind spent each hour on.</p></div>
+          <div class="chart" id="activity-chart"></div>
+        </div>
+        <div class="grid two">
+          <div class="card"><div class="card-h"><h2>Feeling</h2><p class="sub">Valence and arousal per turn, the slow mood, and volatility (it rises when something about the person seems to have changed).</p></div><div class="chart" id="feeling-chart"></div></div>
+          <div class="card"><div class="card-h"><h2>Drives and curiosity</h2><p class="sub" id="curious-now"></p></div><div class="chart" id="drives-chart"></div></div>
+          <div class="card"><div class="card-h"><h2>Predictor: lessons learned</h2><p class="sub">Cumulative lessons from conversation, reading and sleep replay.</p></div><div class="chart" id="lessons-chart"></div></div>
+          <div class="card"><div class="card-h"><h2>Predictor: surprise and skill</h2><p class="sub">Surprise while reading (it falls as the predictor learns); skill against "same as last" (above zero beats it).</p></div><div class="chart" id="pcskill-chart"></div></div>
+          <div class="card"><div class="card-h"><h2>Memory growth</h2><p class="sub">Size of memory after each sleep.</p></div><div class="chart" id="memory-chart"></div></div>
+          <div class="card"><div class="card-h"><h2>Fear marks</h2><p class="sub">Topics that hurt once, fading each time they come back safely.</p></div><div id="fear-bars"></div></div>
+        </div>
+        <div class="card"><div class="card-h"><h2>Reading progress</h2></div><div id="reading-bars"></div></div>
+        <div class="card"><div class="card-h"><h2>Learned from the web</h2><p class="sub">Each search: the question, the query it wrote, the article it read, and the facts it kept.</p></div><div id="lookups"></div></div>
       </section>
 
       <!-- ============ RUNS ============ -->

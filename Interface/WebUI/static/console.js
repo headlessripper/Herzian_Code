@@ -256,9 +256,11 @@
         <td><div class="rowactions"><input class="confirm" placeholder="type name to confirm" size="16"><button class="danger" data-act="promote" ${locked ? "disabled" : ""}>Promote</button></div></td>
         <td><div class="rowactions"><button class="ghost" data-act="view">Inspect</button><button class="ghost" data-act="delete">Delete</button></div></td></tr>`).join("")
         || '<tr><td colspan="7" class="empty">No forks yet.</td></tr>');
-    const src = $("#mind-source"), keep = src.value;
-    src.innerHTML = '<option value="live">live</option>' + forks.forks.map(f => `<option value="${esc(f.name)}">fork: ${esc(f.name)}</option>`).join("");
-    if ([...src.options].some(o => o.value === keep)) src.value = keep;
+    for (const sel of ["#mind-source", "#brain-source"]) {
+      const src = $(sel), keep = src.value;
+      src.innerHTML = '<option value="live">live</option>' + forks.forks.map(f => `<option value="${esc(f.name)}">fork: ${esc(f.name)}</option>`).join("");
+      if ([...src.options].some(o => o.value === keep)) src.value = keep;
+    }
   }
   $("#fork-table").addEventListener("click", async ev => {
     const btn = ev.target.closest("button[data-act]");
@@ -372,9 +374,89 @@
     });
   } catch (e) { /* no stream: polling still works */ }
 
+  // ---------------------------------------------------------------- brain
+  function stackBars(host, hours, series) {
+    host.innerHTML = "";
+    const n = hours.length;
+    const total = hours.map((_, i) => series.reduce((a, s) => a + (s.values[i] || 0), 0));
+    if (!total.some(v => v > 0)) { host.innerHTML = '<div class="empty">No activity in this window yet.</div>'; return; }
+    const max = Math.max(1, ...total);
+    const lg = document.createElement("div");
+    lg.className = "legend";
+    lg.innerHTML = series.map((s, i) => `<span><i style="background:${C.seriesColor(i)}"></i>${esc(s.name)}</span>`).join("");
+    host.appendChild(lg);
+    const W = Math.max(320, host.clientWidth || 640), H = 170, M = { l: 30, r: 8, t: 8, b: 22 };
+    const bw = (W - M.l - M.r) / n;
+    let svg = `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="activity per hour">`;
+    hours.forEach((h, i) => {
+      let y = H - M.b;
+      series.forEach((s, k) => {
+        const v = s.values[i] || 0;
+        if (!v) return;
+        const hh = (H - M.t - M.b) * v / max;
+        y -= hh;
+        svg += `<rect x="${(M.l + i * bw + 1).toFixed(1)}" y="${y.toFixed(1)}" width="${Math.max(1, bw - 2).toFixed(1)}" height="${hh.toFixed(1)}" fill="${C.seriesColor(k)}"><title>${esc(new Date(h * 1000).toLocaleString())} · ${esc(s.name)}: ${v}</title></rect>`;
+      });
+    });
+    const step = Math.max(1, Math.round(n / 8));
+    hours.forEach((h, i) => {
+      if (i % step === 0) svg += `<text x="${(M.l + i * bw).toFixed(1)}" y="${H - 6}" font-size="10" fill="currentColor" opacity="0.6">${esc(new Date(h * 1000).toLocaleString([], { weekday: "short", hour: "2-digit" }))}</text>`;
+    });
+    svg += `<text x="2" y="${M.t + 10}" font-size="10" fill="currentColor" opacity="0.6">${max}</text></svg>`;
+    host.insertAdjacentHTML("beforeend", svg);
+  }
+  const barRows = (rows, label, value, right) => rows.length
+    ? `<div class="bars wide">${rows.map(r => `<div class="barrow"><span title="${esc(label(r))}">${esc(label(r))}</span><span class="track"><i style="width:${Math.round(Math.max(0, Math.min(1, value(r))) * 100)}%"></i></span><span>${esc(right(r))}</span></div>`).join("")}</div>`
+    : "";
+  async function loadBrain() {
+    const src = $("#brain-source").value || "live", hours = $("#brain-hours").value || 48;
+    const b = await api(`/api/console/brain?source=${encodeURIComponent(src)}&hours=${encodeURIComponent(hours)}`);
+    const t = b.timeline;
+    stackBars($("#activity-chart"), t.hour, [
+      { name: "talking", values: t.talk }, { name: "reading", values: t.read }, { name: "searching", values: t.search },
+      { name: "sleeping", values: t.sleep }, { name: "dreaming", values: t.dream }]);
+    const opts = (ts, extra) => Object.assign({
+      labels: (ts || []).map(x => new Date(x * 1000).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })), tipTitle: i => (ts && ts[i]) ? when(ts[i]) : "" }, extra);
+    const f = b.feeling;
+    C.lineChart($("#feeling-chart"), [{ name: "valence", values: f.valence }, { name: "arousal", values: f.arousal },
+      { name: "mood", values: f.mood }, { name: "volatility", values: f.volatility }],
+      opts(f.ts, { yMin: -1, yMax: 1, empty: "No conversation in this window." }));
+    const d = b.drives;
+    C.lineChart($("#drives-chart"), [{ name: "curiosity", values: d.curiosity }, { name: "boredom", values: d.boredom },
+      { name: "social", values: d.social }, { name: "interest", values: d.interest }],
+      opts(d.ts, { yMin: 0, yMax: 1, empty: "No conversation in this window." }));
+    $("#curious-now").textContent = b.curious_about
+      ? `Curious now about: ${b.curious_about.subject} (interest ${C.fmt(b.curious_about.interest)}).`
+      : "Not curious about any topic yet (it needs a few turns on one).";
+    const p = b.predictor;
+    C.lineChart($("#lessons-chart"), [{ name: "conversation", values: p.lessons_talk }, { name: "reading", values: p.lessons_reading },
+      { name: "sleep replay", values: p.lessons_replay }], opts(p.ts, { yMin: 0, empty: "No predictor activity logged yet: it is logged as Alpha reads and sleeps." }));
+    C.lineChart($("#pcskill-chart"), [{ name: "reading surprise", values: p.surprise_reading }, { name: "skill vs same-as-last", values: p.skill_copy }],
+      opts(p.ts, { yMin: -0.5, yMax: 1, empty: "No predictor activity logged yet." }));
+    const m = b.memory;
+    C.lineChart($("#memory-chart"), [{ name: "moments", values: m.observations }, { name: "concepts", values: m.entities },
+      { name: "links", values: m.relations }], opts(m.ts, { yMin: 0, empty: "No sleep in this window." }));
+    $("#fear-bars").innerHTML = barRows(b.fear, r => r.concept, r => r.fear, r => r.fear > 0 ? C.fmt(r.fear) : "faded")
+      || '<div class="empty">Nothing has hurt yet.</div>';
+    $("#reading-bars").innerHTML = barRows(b.reading, r => r.book, r => r.of ? r.read / r.of : 0,
+      r => `${r.read}/${r.of ?? "?"}${r.status === "skipped" ? " skipped" : r.status === "done" ? " done" : ""}`)
+      || '<div class="empty">Nothing in the library yet.</div>';
+    $("#lookups").innerHTML = b.lookups.length
+      ? `<table class="list"><tr><th>when</th><th>question</th><th>query</th><th>article</th><th>facts kept</th></tr>` +
+        b.lookups.map(l => `<tr><td>${when(l.ts)}</td><td>${esc(l.question)}<div class="sub">${esc(l.origin)}${l.status && l.status !== "learned" ? " · " + esc(l.status) : ""}</div></td>
+          <td class="mono">${esc(l.query)}</td>
+          <td>${l.url ? `<a href="${esc(l.url)}" target="_blank" rel="noopener">${esc(l.title)}</a>` : esc(l.title || "—")}</td>
+          <td>${(l.facts || []).length ? `<details class="lookup"><summary>${l.facts.length} facts</summary><ul class="lookup-facts">${l.facts.map(x => `<li>${esc(x)}</li>`).join("")}</ul></details>` : "—"}</td></tr>`).join("") + "</table>"
+      : '<div class="empty">No web searches in this window. With web learning on, what Alpha looks up shows here.</div>';
+  }
+  $("#brain-refresh").onclick = () => loadBrain().catch(showErr);
+  $("#brain-source").onchange = () => loadBrain().catch(showErr);
+  $("#brain-hours").onchange = () => loadBrain().catch(showErr);
+
   const LOADERS = {
     scorecard: () => loadScorecard().catch(showErr),
     mind: () => loadTraining().then(loadMind).catch(showErr),
+    brain: () => loadTraining().then(loadBrain).catch(showErr),
     runs: () => loadRuns().catch(showErr),
     training: () => loadTraining().catch(showErr),
     library: () => loadLibrary().catch(showErr),
@@ -385,6 +467,6 @@
   pollJob();
   window.addEventListener("resize", () => { clearTimeout(window.__rz); window.__rz = setTimeout(() => {
     const active = document.querySelector(".tabs button[aria-selected=true]").dataset.tab;
-    if (active === "scorecard" || active === "mind") LOADERS[active]();
+    if (active === "scorecard" || active === "mind" || active === "brain") LOADERS[active]();
   }, 250); });
 })();

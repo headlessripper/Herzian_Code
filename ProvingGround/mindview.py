@@ -172,3 +172,91 @@ def inspect_state(state_dir: str) -> dict:
         except Exception as e:
             view[name] = {"error": str(e)}
     return view
+
+
+BRAIN_HOURS = setting("ALPHA_CONSOLE_BRAIN_HOURS", 48, "Hours of activity the Brain tab shows by default.")
+LOOKUPS = setting("ALPHA_CONSOLE_LOOKUPS", 50, "Latest web searches the Brain tab lists.")
+
+
+def _num(v):
+    return v if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+
+
+def brain_view(state_dir: str, hours: float = BRAIN_HOURS, now: float | None = None) -> dict:
+    """Everything the console's Brain tab shows (Phase 12-B): what each organ
+    did over the last `hours`, and where each stands now. Never raises."""
+    import time
+    from Core import telemetry
+    now = time.time() if now is None else now
+    since = now - float(hours) * 3600.0
+    path = os.path.join(state_dir, "telemetry.sqlite")
+    ev = {k: telemetry.read(k, since=since, path=path) for k in ("turn", "read", "lookup", "consolidation", "pc")}
+
+    start = int(since // 3600) * 3600
+    n_hours = max(1, int((now - start) // 3600) + 1)
+    timeline = {"hour": [start + 3600 * i for i in range(n_hours)],
+                **{k: [0] * n_hours for k in ("talk", "read", "search", "sleep", "dream")}}
+
+    def bump(kind, ts):
+        i = int((ts - start) // 3600)
+        if 0 <= i < n_hours:
+            timeline[kind][i] += 1
+    for e in ev["turn"]:
+        bump("talk", e["ts"])
+    for e in ev["read"]:
+        bump("read", e["ts"])
+    for e in ev["lookup"]:
+        bump("search", e["ts"])
+    for e in ev["consolidation"]:
+        bump("sleep", e["ts"])
+        if e.get("dreamed"):
+            bump("dream", e["ts"])
+
+    turns = ev["turn"]
+    drive = lambda e, k: _num((e.get("drives") or {}).get(k)) if isinstance(e.get("drives"), dict) else None
+    view = {
+        "hours": hours,
+        "timeline": timeline,
+        "feeling": {"ts": [e["ts"] for e in turns],
+                    **{k: [_num(e.get(k)) for e in turns] for k in ("valence", "arousal", "mood", "volatility")}},
+        "drives": {"ts": [e["ts"] for e in turns],
+                   **{k: [drive(e, k) for e in turns] for k in ("curiosity", "boredom", "social")},
+                   "interest": [_num(e.get("interest")) for e in turns]},
+        "memory": {"ts": [e["ts"] for e in ev["consolidation"]],
+                   **{k: [_num((e.get("memory") or {}).get(k)) if isinstance(e.get("memory"), dict) else None
+                          for e in ev["consolidation"]] for k in ("observations", "entities", "relations")}},
+        "predictor": {"ts": [e["ts"] for e in ev["pc"]],
+                      **{k: [_num(e.get(k)) for e in ev["pc"]]
+                         for k in ("lessons_talk", "lessons_reading", "lessons_replay",
+                                   "surprise_reading", "skill_copy")}},
+        "lookups": [{k: e.get(k) for k in ("ts", "question", "origin", "subject", "status", "query", "title",
+                                           "url", "facts")} for e in reversed(ev["lookup"][-int(LOOKUPS):])],
+    }
+
+    av = _json(os.path.join(state_dir, "alpha_aversion.json")) or {}
+    marks = av.get("marks", av) if isinstance(av, dict) else {}
+    ever = av.get("ever", list(marks)) if isinstance(av, dict) else []
+    view["fear"] = sorted(({"concept": c, "fear": float(marks.get(c, 0.0))} for c in set(ever) | set(marks)),
+                          key=lambda m: -m["fear"])
+    try:
+        from Motivation_Drive.Drives.progress import LearningProgress
+        best = LearningProgress.load(os.path.join(state_dir, "alpha_progress.json")).best(
+            exclude=lambda s: float(marks.get(s, 0.0)) >= 0.2)
+        view["curious_about"] = {"subject": best[0], "interest": best[1]} if best else None
+    except Exception:
+        view["curious_about"] = None
+    rows = []
+    db = os.path.join(state_dir, "reading.sqlite")
+    if os.path.exists(db):
+        try:
+            conn = _ro(db)
+            try:
+                for title, n, nxt, status in conn.execute(
+                        "SELECT title, n_passages, next_passage, status FROM items ORDER BY title"):
+                    rows.append({"book": title, "read": nxt or 0, "of": n, "status": status})
+            finally:
+                conn.close()
+        except Exception:
+            pass
+    view["reading"] = rows
+    return view

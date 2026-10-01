@@ -69,6 +69,7 @@ class Inquirer:
                 return out
             item = results[0]
             out["title"] = item.title
+            out["url"] = getattr(item, "url", "") or ""
             text = self.searcher.text(item)
         except Exception as e:
             log.error("lookup failed: %s", e)
