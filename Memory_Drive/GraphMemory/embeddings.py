@@ -102,6 +102,10 @@ class SentenceTransformerEmbedder:
         vec = self._model.encode(text, normalize_embeddings=True)
         return np.asarray(vec, dtype=np.float32)
 
+    def embed_many(self, texts: list[str], batch: int = 64) -> np.ndarray:
+        vecs = self._model.encode(list(texts), batch_size=batch, normalize_embeddings=True)
+        return np.asarray(vecs, dtype=np.float32)
+
 
 class LocalTransformerEmbedder:
     """Load a sentence-transformers model folder using only `transformers` +
@@ -133,9 +137,17 @@ class LocalTransformerEmbedder:
         return summed / counts
 
     def embed(self, text: str) -> np.ndarray:
+        return self.embed_many([text])[0]
+
+    def embed_many(self, texts: list[str], batch: int = 64) -> np.ndarray:
+        """Embed many texts in padded batches (same vectors as `embed`)."""
+        out = [self._embed_batch(list(texts[i:i + batch])) for i in range(0, len(texts), batch)]
+        return np.concatenate(out) if out else np.zeros((0, self.dim), dtype=np.float32)
+
+    def _embed_batch(self, texts: list[str]) -> np.ndarray:
         torch = self._torch
         enc = self.tokenizer(
-            text,
+            texts,
             padding=True,
             truncation=True,
             max_length=self.max_length,
@@ -145,7 +157,7 @@ class LocalTransformerEmbedder:
             out = self.model(**enc)
         pooled = self._mean_pool(out.last_hidden_state, enc["attention_mask"])
         pooled = torch.nn.functional.normalize(pooled, p=2, dim=1)
-        return pooled[0].detach().cpu().numpy().astype(np.float32)
+        return pooled.detach().cpu().numpy().astype(np.float32)
 
 
 def find_local_st_model(search_dirs: list[str] | None = None) -> str | None:

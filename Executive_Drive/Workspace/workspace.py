@@ -9,7 +9,9 @@ encoding are reflexes around it, not chosen actions.
 from __future__ import annotations
 
 import logging
+import math
 import re
+import time
 
 import numpy as np
 
@@ -65,6 +67,8 @@ THR_RECALL = setting("ALPHA_WS_THRESHOLD_RECALL", [0.5, 0.2, 0.9],
 # lands around 0.01-0.1, an order of magnitude below direct recall.
 THR_BRIDGE = setting("ALPHA_WS_THRESHOLD_BRIDGE", [0.02, 0.002, 0.2],
                      "Adaptive cross-episode (bridge) threshold: initial, min, max.")
+PC_GAP_SCALE_S = setting("ALPHA_WS_PC_GAP_SCALE_S", 86400.0,
+                         "Reply gap (seconds) that reads as 1.0 in the predictive organ's context.")
 
 log = logging.getLogger("alpha.cognition")
 
@@ -194,6 +198,7 @@ class GlobalWorkspace:
         self._reward = RewardSignal()
         self._reasoning_choice = None   # (bucket, arm) chosen this turn, or None
         self._last_cue = None           # previous turn's embedding, for the predictor
+        self._last_ctx = None           # (mind state, clock) when _last_cue was made
         self._appraisal = None          # this turn's Appraisal, or None (computed in process())
         self._prev_surprise = 1.0       # last turn's learned_surprise, for predictive-usefulness
         self._last_recall_acts = []     # activations of concepts recalled last turn
@@ -554,9 +559,13 @@ class GlobalWorkspace:
                 cue = self._embed_turn(user_text)
                 if cue is not None:
                     if self._last_cue is not None:
-                        learned_surprise = self.predictor.learn(self._last_cue, cue)
+                        ctx = self._predictor_context()
+                        learned_surprise = (self.predictor.learn(self._last_cue, cue, context=ctx)
+                                            if ctx is not None
+                                            else self.predictor.learn(self._last_cue, cue))
                         self._say_thought(f"surprise {learned_surprise:.2f}")
                     self._last_cue = self._next_cue(cue, reply)
+                    self._last_ctx = (self._mind_state(), time.time())
                     try:
                         self.predictor.save()
                     except Exception:
@@ -778,6 +787,31 @@ class GlobalWorkspace:
         if rv is None or rv.size != user_vec.size:
             rv = np.zeros_like(user_vec)
         return np.concatenate([user_vec, rv]).astype(np.float32)
+
+    def _mind_state(self) -> list[float]:
+        """Drive levels (sorted by name), then valence and arousal; 0 when absent."""
+        out = []
+        try:
+            levels = self.drives.to_dict().get("levels", {}) if self.drives is not None else {}
+            out += [float(levels[k]) for k in sorted(levels)]
+        except Exception:
+            pass
+        for name in ("valence", "arousal"):
+            try:
+                out.append(float(getattr(self.affect, name, 0.0) or 0.0))
+            except Exception:
+                out.append(0.0)
+        return out
+
+    def _predictor_context(self):
+        """Context for a context-aware organ: the mind's state when the last
+        turn was made, plus how long the user took to answer (log-scaled to
+        0..1 over a day). None for organs that take no context."""
+        if not getattr(self.predictor, "context_dim", 0) or self._last_ctx is None:
+            return None
+        state, t0 = self._last_ctx
+        gap = max(0.0, time.time() - t0)
+        return state + [min(1.0, math.log1p(gap) / math.log1p(PC_GAP_SCALE_S))]
 
     def _embed_turn(self, text: str):
         """Embed a turn into the organ's cue space; None on any failure."""

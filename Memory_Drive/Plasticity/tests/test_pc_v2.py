@@ -78,7 +78,8 @@ def test_replay_improves_heldout_skill_on_planted_structure():
     stats = pc.replay(budget_s=60)          # the defaults sleep uses
     after = pc.heldout_skill()
     assert stats["steps"] > 0 and not stats["rolled_back"]
-    assert after["skill_copy"] > before["skill_copy"]
+    assert after["net_copy"] > before["net_copy"]          # replay trains the net
+    assert after["net_copy"] > 0.3 and after["net_mean"] > 0.0
     assert after["skill_copy"] > 0.3 and after["skill_mean"] > 0.0
 
 
@@ -123,7 +124,7 @@ def test_v1_checkpoint_is_archived_not_reused(tmp_path):
     torch.save(data, p)
     new = _pc(path=p, sizes=[768, 256, 128, 384])
     assert os.path.exists(str(tmp_path / "alpha_pc_net.v1.pt"))
-    assert new.W[1].shape == (256, 768)
+    assert new.W[1].shape == (256, new.in_dim)
     new.save()
     assert torch.load(p, weights_only=False)["version"] == VERSION
 

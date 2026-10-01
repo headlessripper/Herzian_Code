@@ -89,8 +89,11 @@ class Prediction:
 class ForwardModel:
     def __init__(self, hidden: int = HIDDEN, eta: float = ETA, heldout: float = HELDOUT, plastic: bool = True):
         self.plastic = plastic              # False: the ablation; the network's weights never change
-        from Memory_Drive.Plasticity.predictive_coding import PredictiveCodingMemory
-        self.nets = {a: PredictiveCodingMemory(sizes=[_IN, hidden, _OUT], eta=eta, delta=False, center=False,
+        from Memory_Drive.Plasticity.predictive_coding import PredictiveCodingMemory, V2_PROFILE
+        # the v2 organ: grid states need none of v3's conversation machinery
+        # (history, topics, episodic mixture, standardising)
+        self.nets = {a: PredictiveCodingMemory(sizes=[_IN, hidden, _OUT],
+                                               **{**V2_PROFILE, "eta": eta}, delta=False, center=False,
                                                heldout_frac=heldout, device="cpu") for a in ACTIONS}
         self.errors: dict[tuple, float] = {}
         self.pain: set = set()

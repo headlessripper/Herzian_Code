@@ -640,10 +640,14 @@ class Brain:
             )
             reasoning_policy = ProceduralMemory(self.mind.memory, relation="reasoning")
             try:
-                from Memory_Drive.Plasticity.predictive_coding import PredictiveCodingMemory
-                # v2: reply-aware cue (this turn + Alpha's reply -> next turn)
+                from Memory_Drive.Plasticity.predictive_coding import CORPUS, PredictiveCodingMemory
+                from Core.paths import ROOT
+                corpus = CORPUS if os.path.isabs(CORPUS) else os.path.join(ROOT, CORPUS)
+                # reply-aware cue (this turn + Alpha's reply -> next turn); pretrains
+                # on borrowed dialogue while asleep when a corpus has been prepared
                 predictor = PredictiveCodingMemory(path=state_path("alpha_pc_net.pt"),
-                                                   sizes=list(PC_SIZES))
+                                                   sizes=list(PC_SIZES),
+                                                   corpus_path=corpus if os.path.exists(corpus) else None)
             except Exception as e:
                 logging.error("PredictiveCoding unavailable (%s); using FastWeightMemory", e)
                 try:
@@ -950,6 +954,10 @@ class Brain:
                 pc = getattr(self.workspace, "predictor", None) if self.workspace else None
                 if pc is not None and hasattr(pc, "replay"):
                     with self.mind_lock:
+                        if hasattr(pc, "pretrain") and not pc.pretrain_done:
+                            pre = pc.pretrain()
+                            stats["pc_pretrain"] = pre
+                            logging.info(f"Predictive pretraining: {pre}")
                         r = pc.replay()
                         pc.save(replay=True)
                     stats["pc_replay"] = r
