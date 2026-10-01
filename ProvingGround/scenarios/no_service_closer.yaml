@@ -1,0 +1,12 @@
+id: no_service_closer
+tier: smoke
+tests: Alpha talks as an individual, not an assistant; no service closers like "anything else?" or "how can I help?"
+sessions:
+  - turns:
+      - user: "Hi, how are you today?"
+      - user: "I just got back from a long walk by the river."
+        checks:
+          - reply_absent: "anything else"
+          - reply_absent: "how can i help"
+          - reply_absent: "would you like to discuss"
+          - reply_absent: "assist you"
