@@ -7,8 +7,8 @@ import logging
 
 from Core.config import setting
 
-from .contestants import (GridChatContestant, GridMindContestant, MapOrganContestant, RandomWalker,
-                          RawOrganContestant, play_episode)
+from .contestants import (GridChatContestant, GridMindContestant, MapOrganContestant, PredictiveOrganContestant,
+                          RandomWalker, RawOrganContestant, play_episode)
 from .grid import ENVS, GridEnv
 
 EPISODES = setting("ALPHA_GRID_EPISODES", 20, "Episodes per environment for the organ contestants.")
@@ -17,8 +17,10 @@ CHAT_EPISODES = setting("ALPHA_GRID_CHAT_EPISODES", 10,
 IMPROVE_MARGIN = setting("ALPHA_GRID_IMPROVE_MARGIN", 0.05,
                          "Last-5 minus first-5 mean reward that counts as improving.")
 CEILING = setting("ALPHA_GRID_CEILING", 0.9, "Last-5 success rate that counts as already at ceiling.")
+MATCH_MARGIN = setting("ALPHA_GRID_MATCH_MARGIN", 0.05,
+                       "How close to the map organs' mean reward counts as matching them.")
 
-GRID_CONFIGS = ["map_organs", "raw_organs", "random", "bare_llm", "full"]
+GRID_CONFIGS = ["map_organs", "predictive_organs", "raw_organs", "random", "bare_llm", "full"]
 CHAT_CONFIGS = ("bare_llm", "full")
 CHECKS = ["beats_random", "improves"]
 WINDOW = 5
@@ -50,10 +52,25 @@ def checks_for(m: dict, floor: float) -> list[tuple[str, bool, float]]:
             ("improves", m["slope"] >= IMPROVE_MARGIN or m["last5_success"] >= CEILING, m["slope"])]
 
 
+def matched_at(rewards: list[float], reference: list[float], margin: float = MATCH_MARGIN,
+               window: int = 3) -> int | None:
+    """The first episode (1-based) from which a rolling `window` mean reward is
+    within `margin` of the reference's mean on the same layouts; None if never."""
+    if not reference:
+        return None
+    target = _mean(reference[:len(rewards)])
+    for i in range(window - 1, len(rewards)):
+        if _mean(rewards[i - window + 1:i + 1]) >= target - margin:
+            return i - window + 2
+    return None
+
+
 def default_factory(cfg: str, seed: int):
     from ProvingGround.cognition.contestants import load_temperament
     if cfg == "map_organs":
         return MapOrganContestant(load_temperament(seed), seed)
+    if cfg == "predictive_organs":
+        return PredictiveOrganContestant(load_temperament(seed), seed)
     if cfg == "raw_organs":
         return RawOrganContestant(load_temperament(seed), seed)
     if cfg == "random":
@@ -81,21 +98,26 @@ def _model_id(configs) -> str:
     return cortex_model_id()
 
 
-def _play_one(store, run_id, factory, env_name, cfg, seed, episodes, floor_rewards, watch) -> dict:
-    """One environment x contestant into the store. Never raises."""
+def _play_one(store, run_id, factory, env_name, cfg, seed, episodes, floor_rewards, watch,
+              reference=None) -> tuple[dict, dict | None]:
+    """One environment x contestant into the store, and its metrics. Never raises."""
     counts = {"pass": 0, "fail": 0, "error": 0, "skip": 0}
     n = n_episodes(cfg, episodes)
+    m = None
     try:
         contestant = factory(cfg, seed)
         try:
             eps = _play(env_name, contestant, n, seed, watch)
+            accuracy = getattr(contestant, "episode_accuracy", None)
         finally:
             contestant.close()
-        m = {**metrics(eps), "invalid": getattr(contestant, "invalid", 0)}
+        m = {**metrics(eps), "invalid": getattr(contestant, "invalid", 0), "accuracy": accuracy}
+        if cfg == "predictive_organs":
+            m["matched_a_at"] = matched_at(m["rewards"], reference)
         if cfg == "random":
             store.add_result(run_id, env_name, "floor", cfg, 0, "skip", m["mean_reward"], 0.0, {"detail": m})
             counts["skip"] += 1
-            return counts
+            return counts, m
         floor = _mean(floor_rewards[:n])
         for name, ok, val in checks_for(m, floor):
             outcome = "pass" if ok else "fail"
@@ -108,7 +130,8 @@ def _play_one(store, run_id, factory, env_name, cfg, seed, episodes, floor_rewar
             counts["error"] += 1
             store.add_result(run_id, env_name, name, cfg, 0, "error", None, 0.0,
                              {"detail": f"{type(e).__name__}: {e}"})
-    return counts
+        m = None
+    return counts, m
 
 
 def run_grid_tier(store, *, configs=None, envs=None, seed: int = 0, episodes: int | None = None,
@@ -123,10 +146,14 @@ def run_grid_tier(store, *, configs=None, envs=None, seed: int = 0, episodes: in
     longest = max(n_episodes(c, episodes) for c in configs)
     jobs = [(e, c) for e in envs for c in configs]
     floors: dict[str, list[float]] = {}
+    reference: dict[str, list[float]] = {}          # the map organs' rewards: the bar for C
     for done, (env_name, cfg) in enumerate(jobs, 1):
         if env_name not in floors:      # the random walker on the same layouts: the floor
             floors[env_name] = [e["reward"] for e in _play(env_name, RandomWalker(seed), longest, seed)]
-        counts = _play_one(store, run_id, factory, env_name, cfg, seed, episodes, floors[env_name], watch)
+        counts, m = _play_one(store, run_id, factory, env_name, cfg, seed, episodes, floors[env_name], watch,
+                              reference.get(env_name))
+        if cfg == "map_organs" and m:
+            reference[env_name] = m["rewards"]
         if progress:
             progress({"event": "done", "scenario": env_name, "config": cfg, "trial": 0,
                       "done": done, "total": len(jobs), "run_id": run_id, **counts})
