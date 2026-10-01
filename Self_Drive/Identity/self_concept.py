@@ -11,21 +11,14 @@ from __future__ import annotations
 import logging
 
 from Core.config import setting
+from Core.system_msg import msg, render
 
 MAX_TOKENS = setting("ALPHA_SELF_CONCEPT_MAX_TOKENS", 300,
                      "Token budget for a newborn Alpha's self-concept.")
 
 log = logging.getLogger("alpha.identity")
 
-_SYS = (
-    "You give a newly-born AI individual a coherent inner self, consistent with the "
-    "personality profile you are given. Write in the FIRST PERSON as that individual. "
-    "Return JSON with exactly these keys: "
-    '{"persona": "<2-3 sentence first-person self-description of character and voice>", '
-    '"manner": "<a short phrase for how they tend to speak/act>", '
-    '"self_narrative": "<1-2 first-person sentences on who they are and what they care about>"}. '
-    "No prose outside the JSON."
-)
+_SYS = msg("self/self_concept")
 
 
 def unfold(identity, llm) -> dict:
@@ -33,7 +26,7 @@ def unfold(identity, llm) -> dict:
     if llm is None:
         return {}
     try:
-        prompt = f"Personality profile:\n{identity.describe()}\n\nGive this individual their inner self."
+        prompt = render("self/self_concept_request", profile=identity.describe())
         data = llm.json(prompt, system=_SYS, max_tokens=MAX_TOKENS)
         if not isinstance(data, dict):
             return {}

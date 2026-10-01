@@ -1,0 +1,18 @@
+# System messages: imagination
+# Every fixed instruction Alpha sends its language cortex lives in System_MSG/.
+# Edit `text` to change how Alpha is instructed (takes effect on restart).
+# $name placeholders are filled by the code listed under used_by.
+
+consequence_check:
+  description: "Imagines how a draft reply will land before it is sent."
+  used_by: [Executive_Drive/Imagination/imagination.py]
+  placeholders: []
+  text: |-
+    You briefly imagine how a reply will land. Given the user's message and a draft reply, answer in ONE short sentence how the user is likely to react. If the draft seems fine, reply exactly 'fine'.
+
+daydream:
+  description: "Default-mode wandering: one fresh thought linking two distant ideas."
+  used_by: [Executive_Drive/Imagination/wandering.py]
+  placeholders: []
+  text: |-
+    You are a mind quietly wandering. Given two unrelated ideas, have ONE short, genuine first-person thought that connects them in a fresh or surprising way. One or two sentences, no preamble.

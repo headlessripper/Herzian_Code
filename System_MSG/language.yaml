@@ -1,0 +1,43 @@
+# System messages: language
+# Every fixed instruction Alpha sends its language cortex lives in System_MSG/.
+# Edit `text` to change how Alpha is instructed (takes effect on restart).
+# $name placeholders are filled by the code listed under used_by.
+
+extract_concepts:
+  description: "Extracts concepts from a sentence for the knowledge graph."
+  used_by: [Language_Drive/LLMRunner/extractor.py]
+  placeholders: []
+  text: |-
+    You extract the key entities and concepts from a sentence for a knowledge graph. Return a JSON array of short lowercase noun phrases (people, things, topics). No duplicates. 1 to 6 items.
+
+extract_graph:
+  description: "Extracts entities and relations from text for the knowledge graph."
+  used_by: [Language_Drive/LLMRunner/extractor.py]
+  placeholders: []
+  text: |-
+    You extract a small knowledge graph from text. Return JSON of the form {"entities": ["..."], "relations": [["subject","relation","object"], ...]} using short lowercase phrases. Relations are verbs/verb-phrases. Keep it to the few clearest facts.
+
+json_only:
+  description: "Appended to the system message of every JSON request."
+  used_by: [Language_Drive/LLMRunner/llm.py]
+  placeholders: []
+  text: |-
+    Respond with ONLY valid JSON. No prose, no code fences.
+
+reasoner:
+  description: "The cognitive loop's action choice: pick one allowed action and predict its outcome."
+  used_by: [Language_Drive/LLMRunner/reasoner.py]
+  placeholders: []
+  text: |-
+    You are Alpha's reasoning cortex. Given the situation, recalled memory, the goal, and a list of allowed actions, choose exactly one action from the list and predict its outcome. Return JSON: {"action": "<one of the allowed actions>", "predicted_outcome": "<short>", "rationale": "<short>"}
+
+reasoner_request:
+  description: "The situation handed to the reasoner each cycle."
+  used_by: [Language_Drive/LLMRunner/reasoner.py]
+  placeholders: [actions, goal, recalled, situation]
+  text: |-
+    Situation: $situation
+    Recalled from memory: $recalled
+    Goal: $goal
+    Allowed actions: $actions
+    Choose one allowed action and predict the outcome.

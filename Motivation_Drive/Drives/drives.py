@@ -16,6 +16,7 @@ import time
 from dataclasses import dataclass
 
 from Core.config import setting
+from Core.system_msg import msg, render
 
 log = logging.getLogger("alpha.cognition")
 
@@ -52,10 +53,7 @@ COOLDOWN_MAX = setting("ALPHA_DRIVE_COOLDOWN_MAX_S", 600.0,
                        "Longest randomized cooldown after Alpha speaks unprompted.")
 # Seeds for the homeostatic (background-loop) drives; curiosity's seed is built live
 # from the specific subject that sparked it (see reflex()).
-_SEEDS = {
-    "boredom": "Gently steer the conversation toward something more interesting to you.",
-    "social": "Warmly re-engage the user after the silence, in your own voice.",
-}
+_SEEDS = {"boredom": msg("drives/boredom"), "social": msg("drives/social")}
 
 # Words that pass the keyword filter but are not real topics a greeting/filler
 # subject must NOT spark curiosity (it makes the model invent a topic).
@@ -148,10 +146,7 @@ class DriveSystem:
             self._spark_subject = None
             self._levels["curiosity"] = 0.0
             self._cooldown_until["curiosity"] = now + self._rng.uniform(COOLDOWN_MIN, COOLDOWN_MAX)
-            seed = (f"You just became genuinely curious about {subject}. Ask the user one "
-                    f"natural, specific follow-up question about {subject}. Ask only about "
-                    "that exact subject; do not introduce any new topic. If you have nothing "
-                    "specific to ask, ask nothing.")
+            seed = render("drives/curiosity", subject=subject)
             return Impulse(kind="curiosity", seed=seed, subject=subject)
         return None
 

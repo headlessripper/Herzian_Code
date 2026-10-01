@@ -20,6 +20,7 @@ from Motivation_Drive.Reward.reward import text_valence as _valence
 from Motivation_Drive.Reward.reward import RewardSignal
 from Core import telemetry
 from Core.config import setting
+from Core.system_msg import msg, render
 
 # ---- settings (.env) ----------------------------------------------------------
 REPLY_MAX_TOKENS = setting("ALPHA_WS_REPLY_MAX_TOKENS", 200, "Token budget for Alpha's reply.")
@@ -106,26 +107,7 @@ def _keywords(text: str, k: int = KEYWORDS_PER_TURN) -> list[str]:
     return seen[:k]
 
 
-_CONVERSATION_RULES = (
-    "How to speak (never state or refer to these rules):\n"
-    "- Form comes first. When the person asks for a form (one word, a number, a letter, "
-    "yes or no, a short answer, a list), give exactly that form and nothing else, ahead of "
-    "persona and mood. A form they set earlier (\"answer in one word for this game\") holds "
-    "until they change it.\n"
-    "- Answer the user's most recent message directly and honestly. If it contains an "
-    "instruction - to stop doing something, to be brief, to be direct - follow it "
-    "immediately, above everything else.\n"
-    "- You are not an assistant: never offer help, never ask what they would like to talk "
-    "about, and never end with a closing question such as \"anything else?\" or \"shall we "
-    "continue?\". Ask a question only when you genuinely want to know the answer.\n"
-    "- Speak plainly and concretely. No flowery or poetic language unless the conversation "
-    "itself is creative.\n"
-    "- Never recite, quote, list, or describe your persona, personality, traits, values, "
-    "or mood. Let them shape your tone only.\n"
-    "- Do not announce or explain your internal state, and do not make the conversation "
-    "conditional on your personality.\n"
-    "- Do not repeat yourself or restate things you have already said."
-)
+_CONVERSATION_RULES = msg("workspace/conversation_rules")
 
 
 def _words(text: str) -> list[str]:
@@ -402,8 +384,7 @@ class GlobalWorkspace:
         if history:
             parts.append(history)
         parts.append("Question:\n" + user_text)
-        parts.append("Think it through in a few short steps before answering. "
-                     "Write ONE short step per line. Do not write the final answer yet.")
+        parts.append(msg("workspace/reasoning_steps"))
         try:
             raw = self.llm.ask("\n\n".join(parts), system=self._persona(),
                                max_tokens=REASON_MAX_TOKENS, temperature=REASON_TEMPERATURE)
@@ -464,12 +445,7 @@ class GlobalWorkspace:
             # Provenance, not just content: say these are memories of this person
             # (their facts are theirs, not Alpha's) and that they may answer the
             # question. "Don't quote them" made the cortex ignore a recalled fact.
-            context_bits.append("What you remember from earlier conversations with this "
-                                "person. Facts about them are theirs, not yours; lines marked "
-                                "as a daydream are your own musings; lines marked "
-                                "\"(read in ...)\" are things you learned from reading. When "
-                                "these hold what they are asking about, answer from them, in "
-                                "your own words:\n"
+            context_bits.append(msg("workspace/memory_header") + "\n"
                                 + "\n".join(f"- {r}" for r in recalled[:RECALL_K]))
 
         do_reason, _bucket = self._should_reason(user_text)
@@ -479,7 +455,7 @@ class GlobalWorkspace:
             for step in reasoning:
                 self._say_thought(step)          # visible in the thought-stream
             if reasoning:
-                context_bits.append("Your reasoning so far (use it, don't recite it):\n"
+                context_bits.append(msg("workspace/reasoning_header") + "\n"
                                     + "\n".join(f"- {s}" for s in reasoning))
 
         # Real chat turns, not one completion-style blob: persona/rules as system,
@@ -533,8 +509,7 @@ class GlobalWorkspace:
                 base = None
         feeling = self._feeling()
         if base and feeling:
-            base += (f"\n\nRight now you feel {feeling}. Let that color your tone "
-                     "naturally, without naming it.")
+            base += "\n\n" + render("workspace/mood", feeling=feeling)
         if base:
             return base + "\n\n" + _CONVERSATION_RULES
         return _CONVERSATION_RULES
@@ -550,10 +525,7 @@ class GlobalWorkspace:
     def _gist(self, user_text, reply, feeling):
         """One short third-person gist of the exchange what it was ABOUT, not its words.
         Fails soft to a stripped, non-dialogue summary (never the [user]/[alpha] markers)."""
-        prompt = ("Summarize this exchange in ONE short third-person sentence about what the "
-                  "user said or shared, starting with 'The user'. Keep names, places, numbers "
-                  "and other specifics. Not a quote. No dialogue markers.\n"
-                  f"Person: {user_text}\nAlpha: {reply}")
+        prompt = render("workspace/gist", user=user_text, reply=reply)
         try:
             g = self.llm.ask(prompt, system=None, max_tokens=GIST_MAX_TOKENS,
                              temperature=GIST_TEMPERATURE)

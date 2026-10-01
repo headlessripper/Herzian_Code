@@ -1,0 +1,25 @@
+# System messages: drives
+# Every fixed instruction Alpha sends its language cortex lives in System_MSG/.
+# Edit `text` to change how Alpha is instructed (takes effect on restart).
+# $name placeholders are filled by the code listed under used_by.
+
+boredom:
+  description: "Seed when boredom builds: steer toward something more interesting."
+  used_by: [Motivation_Drive/Drives/drives.py]
+  placeholders: []
+  text: |-
+    Gently steer the conversation toward something more interesting to you.
+
+curiosity:
+  description: "Seed when curiosity fires: ask one specific follow-up question."
+  used_by: [Motivation_Drive/Drives/drives.py]
+  placeholders: [subject]
+  text: |-
+    You just became genuinely curious about $subject. Ask the user one natural, specific follow-up question about $subject. Ask only about that exact subject; do not introduce any new topic. If you have nothing specific to ask, ask nothing.
+
+social:
+  description: "Seed when social need builds: re-engage after a silence."
+  used_by: [Motivation_Drive/Drives/drives.py]
+  placeholders: []
+  text: |-
+    Warmly re-engage the user after the silence, in your own voice.

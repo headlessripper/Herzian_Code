@@ -16,6 +16,7 @@ import threading
 from typing import Any, Callable
 
 from Core.config import setting
+from Core.system_msg import msg
 
 from .config import DEFAULTS, find_model
 
@@ -236,9 +237,7 @@ class LocalLLM:
     def json(self, prompt: str, system: str | None = None, **kw: Any) -> Any:
         """Ask for JSON and parse it robustly. Returns the parsed object, or {}
         if nothing parseable came back."""
-        sys = (system or "") + (
-            "\nRespond with ONLY valid JSON. No prose, no code fences."
-        )
+        sys = (system or "") + "\n" + msg("language/json_only")
         kw.setdefault("temperature", 0.0)
         text = self.ask(prompt, system=sys.strip(), **kw)
         return _extract_json(text)

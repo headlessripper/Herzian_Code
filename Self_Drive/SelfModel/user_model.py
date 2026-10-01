@@ -28,6 +28,7 @@ log = logging.getLogger("alpha.cognition")
 # ongoing relationship keeps refreshing what matters, while ancient one-off test data
 # eventually falls away instead of persisting forever.
 from Core.config import setting
+from Core.system_msg import msg
 
 _DEFAULT_TTL_SECONDS = setting("ALPHA_USER_FACT_TTL_S", 2592000,
                                "Seconds a fact about the user stays live (30 days); 0 = forever.")
@@ -214,12 +215,7 @@ class UserModel:
         if not lines:
             return ""
 
-        header = (
-            "You have a loose, fallible sense of the person you're talking with. "
-            "Draw on it only if it's directly relevant to what they just said; "
-            "never recite, list, or announce it back to them:"
-        )
-        return header + "\n" + "\n".join(lines)
+        return msg("self/user_model_header") + "\n" + "\n".join(lines)
 
     def save(self) -> None:
         if not self.path:

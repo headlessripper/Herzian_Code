@@ -1,0 +1,42 @@
+# System messages: core
+# Every fixed instruction Alpha sends its language cortex lives in System_MSG/.
+# Edit `text` to change how Alpha is instructed (takes effect on restart).
+# $name placeholders are filled by the code listed under used_by.
+
+category_namer:
+  description: "Asks the cortex to name the shared idea behind a cluster of concepts (sleep's hierarchy pass)."
+  used_by: [Core/Alpha.py]
+  placeholders: [concepts]
+  text: |-
+    Give ONE short lowercase category noun that names the shared idea behind these concepts. Reply with only the word.
+    $concepts
+
+category_namer_system:
+  description: "System message for naming a concept category."
+  used_by: [Core/Alpha.py]
+  placeholders: []
+  text: |-
+    You label concepts with a single category word.
+
+generalize:
+  description: "Sleep: distil recent moments into at most two durable facts."
+  used_by: [Core/Alpha.py]
+  placeholders: [moments]
+  text: |-
+    From these recent moments, state at most two durable, general facts about the user or the world worth remembering long-term. One per line, no preamble. If nothing is worth it, reply 'none'.
+
+    $moments
+
+share_dream:
+  description: "Seed for voicing a daydream unprompted."
+  used_by: [Core/Alpha.py]
+  placeholders: [dream]
+  text: |-
+    You just had a wandering thought: $dream Share it briefly, in your own voice.
+
+share_lookup:
+  description: "Seed for mentioning something Alpha just looked up (8b)."
+  used_by: [Core/Alpha.py]
+  placeholders: [facts, question, title]
+  text: |-
+    You wondered: $question You just looked it up on Wikipedia ($title) and learned: $facts Share what you found in one short line, in your own voice.

@@ -22,6 +22,8 @@ import random
 import time
 from dataclasses import dataclass, field
 
+from Core.system_msg import render
+
 from .naming import generate_name
 from .temperament import Temperament
 from .traits import BigFive, describe_trait
@@ -140,11 +142,7 @@ class Identity:
         if self.persona:
             extra = f" {self.manner}." if self.manner else ""
             story = f" {self.self_narrative}" if self.self_narrative else ""
-            return (
-                f"{self.persona}{extra}{story} "
-                "Speak as this individual have opinions and a point of view "
-                "consistent with who you are; be genuine, not performatively helpful."
-            )
+            return render("self/persona_unfolded", persona=self.persona, manner=extra, story=story)
         t = self.traits
         traitline = "; ".join(
             f"{name} {describe_trait(name, getattr(t, name))}" for name in
@@ -154,13 +152,8 @@ class Identity:
         warmth = "warm and cooperative" if t.agreeableness >= 55 else (
             "direct and frank" if t.agreeableness <= 40 else "even-handed")
         energy = "lively" if t.extraversion >= 55 else ("understated" if t.extraversion <= 40 else "measured")
-        return (
-            f"You are {self.name}, a distinct individual - not a generic assistant. "
-            f"Your temperament: {traitline}. You most value: {vals}. "
-            f"Speak in a {warmth}, {energy} voice that reflects who you are. "
-            f"Have opinions and a point of view consistent with your character; "
-            f"be genuine rather than performatively helpful."
-        )
+        return render("self/persona_generated", name=self.name, traits=traitline, values=vals,
+                      warmth=warmth, energy=energy)
 
     def describe(self) -> str:
         lines = [f"{self.name} - {self.tagline}", f"  seed: {self.seed}", "  traits:"]

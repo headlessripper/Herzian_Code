@@ -12,6 +12,7 @@ from collections import deque
 from dataclasses import dataclass
 
 from Core.config import setting
+from Core.system_msg import msg
 
 WINDOW = setting("ALPHA_SELF_CONFIDENCE_WINDOW", 8, "Recent turns the self-model averages confidence over.")
 HIGH_RECALLS = setting("ALPHA_SELF_HIGH_CONFIDENCE_RECALLS", 3,
@@ -46,8 +47,7 @@ class SelfModel:
 
     def hedging_hint(self, confidence: Confidence) -> str | None:
         if confidence.level == "low":
-            return ("You have little to go on here. If you are unsure or guessing, "
-                    "say so plainly rather than inventing specifics.")
+            return msg("self/hedging")
         return None
 
     def introspect(self, identity, feeling: str | None = None) -> str:
