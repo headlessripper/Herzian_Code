@@ -64,3 +64,14 @@ def test_a_crash_mid_climb_keeps_the_rungs_already_climbed(monkeypatch, tmp_path
     assert rows[("r02-doorkey5", "promoted")]["outcome"] == "pass"
     assert rows[("climb", "reaches the top")]["outcome"] == "error"
     assert rows[("climb", "reaches the top")]["value"] == 2
+
+
+def test_each_trial_is_a_climb_on_its_own_seed(monkeypatch, tmp_path):
+    _fake(monkeypatch, lambda n: n % 30 <= 5)
+    seen = []
+    store = ResultStore(str(tmp_path / "r.sqlite"))
+    rid = C.run_climb_tier(store, configs=["random"], trials=2, model_id_fn=lambda: "fake",
+                           contestant_factory=lambda cfg, s: seen.append(s) or RandomWalker(s))
+    assert seen == [0, 1]
+    tops = [r for r in store.results(rid) if r["scenario"] == "climb"]
+    assert sorted(r["trial"] for r in tops) == [0, 1]

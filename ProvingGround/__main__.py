@@ -3,7 +3,7 @@
   python -m ProvingGround run --tier smoke [--configs full,bare_llm] [--trials 3]
                               [--scenario ID ...] [--keep] [--judge] [--notes TEXT]
   python -m ProvingGround run --tier grid [--envs empty,doorkey] [--episodes N] [--watch]
-  python -m ProvingGround run --tier climb [--configs map_organs,predictive_organs] [--watch]
+  python -m ProvingGround run --tier climb [--configs map_organs,predictive_organs] [--trials N] [--watch]
   python -m ProvingGround report [--run ID]
   python -m ProvingGround list
 
@@ -119,11 +119,12 @@ def main(argv=None) -> int:
         from .embodied.climb import CLIMB_CONFIGS, LADDER, run_climb_tier
 
         def climb_progress(ev):
-            print(f"{ev['config']}: rung {ev['rung']}/{len(LADDER)} {ev['name']} [{ev['rules']}] "
+            print(f"{ev['config']} t{ev['trial']}: rung {ev['rung']}/{len(LADDER)} {ev['name']} [{ev['rules']}] "
                   f"{'promoted' if ev['promoted'] else 'PLATEAU'} after {ev['episodes']} episodes "
                   f"({ev['solved']} solved)", flush=True)
         run_id = run_climb_tier(store, configs=args.configs.split(",") if args.configs else CLIMB_CONFIGS,
-                                progress=climb_progress, notes=args.notes, watch=args.watch)
+                                trials=args.trials or 1, progress=climb_progress, notes=args.notes,
+                                watch=args.watch)
         print()
         return _report(store, run_id)
 

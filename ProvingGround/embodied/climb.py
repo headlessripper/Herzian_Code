@@ -67,39 +67,47 @@ def climb(contestant, seed: int = 0, watch: bool = False, progress=None) -> list
     return rungs
 
 
-def run_climb_tier(store, *, configs=None, seed: int = 0, progress=None, notes: str = "",
+def run_climb_tier(store, *, configs=None, seed: int = 0, trials: int = 1, progress=None, notes: str = "",
                    contestant_factory=None, watch: bool = False, model_id_fn=None) -> int:
+    """Each trial is a whole climb on its own seed: different layouts and
+    different physics on every rung, so a result holds beyond one draw."""
     from .tier import default_factory
     configs = list(configs or CLIMB_CONFIGS)
     factory = contestant_factory or default_factory
-    run_id = store.start_run("climb", 1, configs, notes=notes)
-    for cfg in configs:
-        done: list[dict] = []
-
-        def rung_done(rec, cfg=cfg, done=done):      # saved as it happens, so a crash keeps the climb so far
-            done.append(rec)
-            store.add_result(run_id, f"r{rec['rung']:02d}-{rec['name']}", "promoted", cfg, 0,
-                             "pass" if rec["promoted"] else "fail", rec["episodes"], 0.0, {"detail": rec})
-            if progress:
-                progress({"event": "rung", "config": cfg, **rec})
-        try:
-            contestant = factory(cfg, seed)
-            try:
-                climb(contestant, seed, watch, progress=rung_done)
-            finally:
-                contestant.close()
-            top = max((rec["rung"] for rec in done if rec["promoted"]), default=0)
-            store.add_result(run_id, "climb", "reaches the top", cfg, 0, "pass" if top == len(LADDER) else "fail",
-                             top, 0.0, {"detail": {"highest": top, "episodes": sum(r["episodes"] for r in done),
-                                                   "rungs": done}})
-        except Exception as e:
-            log.exception("climb %s failed", cfg)
-            top = max((rec["rung"] for rec in done if rec["promoted"]), default=0)
-            store.add_result(run_id, "climb", "reaches the top", cfg, 0, "error", top, 0.0,
-                             {"detail": f"{type(e).__name__}: {e} (after rung {top})"})
+    run_id = store.start_run("climb", trials, configs, notes=notes)
+    for trial in range(trials):
+        for cfg in configs:
+            _climb_one(store, run_id, factory, cfg, seed + trial, trial, watch, progress)
     try:
         store.set_model(run_id, (model_id_fn or (lambda: "organs-only"))())
     except Exception:
         pass
     store.finish_run(run_id)
     return run_id
+
+
+def _climb_one(store, run_id, factory, cfg, seed, trial, watch, progress) -> None:
+    """One contestant's whole climb into the store, rung by rung as it happens. Never raises."""
+    done: list[dict] = []
+
+    def rung_done(rec):                              # saved as it happens, so a crash keeps the climb so far
+        done.append(rec)
+        store.add_result(run_id, f"r{rec['rung']:02d}-{rec['name']}", "promoted", cfg, trial,
+                         "pass" if rec["promoted"] else "fail", rec["episodes"], 0.0, {"detail": rec})
+        if progress:
+            progress({"event": "rung", "config": cfg, "trial": trial, **rec})
+    try:
+        contestant = factory(cfg, seed)
+        try:
+            climb(contestant, seed, watch, progress=rung_done)
+        finally:
+            contestant.close()
+        top = max((rec["rung"] for rec in done if rec["promoted"]), default=0)
+        store.add_result(run_id, "climb", "reaches the top", cfg, trial, "pass" if top == len(LADDER) else "fail",
+                         top, 0.0, {"detail": {"highest": top, "episodes": sum(r["episodes"] for r in done),
+                                               "seed": seed, "rungs": done}})
+    except Exception as e:
+        log.exception("climb %s (trial %d) failed", cfg, trial)
+        top = max((rec["rung"] for rec in done if rec["promoted"]), default=0)
+        store.add_result(run_id, "climb", "reaches the top", cfg, trial, "error", top, 0.0,
+                         {"detail": f"{type(e).__name__}: {e} (after rung {top})"})
