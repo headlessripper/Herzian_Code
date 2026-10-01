@@ -24,6 +24,7 @@ from Core import telemetry
 from Core.config import setting
 from Core.system_msg import msg, render
 from Emotion_Drive.Arousal.volatility import AROUSAL as VOL_AROUSAL, LEARN_GAIN as VOL_LEARN_GAIN
+from Emotion_Drive.Affect.aversion import AROUSAL as FEAR_AROUSAL, VALENCE as FEAR_VALENCE
 
 # ---- settings (.env) ----------------------------------------------------------
 REPLY_MAX_TOKENS = setting("ALPHA_WS_REPLY_MAX_TOKENS", 200, "Token budget for Alpha's reply.")
@@ -166,11 +167,12 @@ class GlobalWorkspace:
                  self_model=None, user_model=None, drives=None, simulator=None,
                  controller=None, reasoning_policy=None, predictor=None,
                  appraiser=None, thresholds=None, inquiry=None, volatility=None,
-                 progress=None):
+                 progress=None, aversion=None):
         self.llm = llm
         self.inquiry = inquiry          # Phase 8b: wonders kept as questions to look up
         self.volatility = volatility    # Phase 11: the surprise reset (noradrenaline)
         self.progress = progress        # Phase 11: curiosity from learning progress
+        self.aversion = aversion        # Phase 11: one hurtful moment marks its topic
         self.memory = memory
         self.affect = affect
         self.identity = identity
@@ -243,6 +245,7 @@ class GlobalWorkspace:
             except Exception as e:
                 log.error("appraisal failed: %s", e)
                 self._appraisal = None
+        self._brace()
 
         cues = _keywords(user_text)
         if self.appraiser is not None:
@@ -583,6 +586,21 @@ class GlobalWorkspace:
             log.error("learning progress failed: %s", e)
             return None
 
+    def _brace(self) -> None:
+        """Phase 11: a topic that hurt before comes back: wary before replying."""
+        aversion = getattr(self, "aversion", None)
+        appraisal = getattr(self, "_appraisal", None)
+        if aversion is None or appraisal is None or self.affect is None:
+            return
+        try:
+            f = aversion.fear(appraisal.concepts)
+            if f > 0:
+                self.affect.shift(-FEAR_VALENCE * f, FEAR_AROUSAL * f)
+                worst = max(appraisal.concepts, key=lambda c: aversion.fear([c]))
+                self._say_thought(f"wary about {worst}")
+        except Exception as e:
+            log.error("aversion brace failed: %s", e)
+
     # ---- reflect / encode -------------------------------------------------
     def _reflect(self, user_text: str, reply: str, recalled: list[str],
                  cues: list[str]) -> None:
@@ -680,6 +698,12 @@ class GlobalWorkspace:
                 self.narrate("feeling", new_feeling)
             except Exception as e:
                 log.error("affect update failed: %s", e)
+        if getattr(self, "aversion", None) is not None and appraisal is not None:
+            try:
+                self.aversion.observe(appraisal.concepts, appraisal.sentiment)
+                self.aversion.save()
+            except Exception as e:
+                log.error("aversion observe failed: %s", e)
 
         if self.drives is not None:
             try:

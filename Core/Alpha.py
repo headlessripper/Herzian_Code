@@ -631,6 +631,9 @@ class Brain:
             if name == "progress":
                 from Motivation_Drive.Drives.progress import LearningProgress
                 return LearningProgress.load(state_path("alpha_progress.json"))
+            if name == "aversion":
+                from Emotion_Drive.Affect.aversion import AversionMemory
+                return AversionMemory.load(state_path("alpha_aversion.json"))
         except Exception as e:
             logging.error(f"Failed to build {name}: {e}")
         return None
@@ -708,6 +711,7 @@ class Brain:
                 thresholds=thresholds,
                 volatility=self._organ("volatility"),
                 progress=self._organ("progress"),
+                aversion=self._organ("aversion"),
             )
             if "graph_recall" in ablate:
                 _silence_recall(self.workspace)

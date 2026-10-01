@@ -295,6 +295,12 @@ def snapshot_brain(brain) -> dict:
     except Exception:
         pass
     try:
+        marks = dict(ws.aversion.marks)
+        snap.update({f"aversion.{c}": v for c, v in marks.items()})
+        snap["aversion.max"], snap["aversion.count"] = max(marks.values(), default=0.0), len(marks)
+    except Exception:
+        pass
+    try:
         snap["identity.name"] = brain.identity.name
     except Exception:
         pass
