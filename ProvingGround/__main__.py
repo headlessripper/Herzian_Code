@@ -4,6 +4,7 @@
                               [--scenario ID ...] [--keep] [--judge] [--notes TEXT]
   python -m ProvingGround run --tier grid [--envs empty,doorkey] [--episodes N] [--watch]
   python -m ProvingGround run --tier climb [--configs map_organs,predictive_organs] [--trials N] [--watch]
+  python -m ProvingGround run --tier transfer [--configs predictive_organs,predictive_fused] [--trials N] [--watch]
   python -m ProvingGround report [--run ID]
   python -m ProvingGround list
 
@@ -46,7 +47,8 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="python -m ProvingGround")
     sub = ap.add_subparsers(dest="cmd", required=True)
     r = sub.add_parser("run", help="run a tier of scenarios across configs")
-    r.add_argument("--tier", default="smoke", choices=["smoke", "full", "pc", "cog", "grid", "climb"])
+    r.add_argument("--tier", default="smoke", choices=["smoke", "full", "pc", "cog", "grid", "climb",
+                                                                "transfer"])
     r.add_argument("--configs", default=None, help="comma list (default: all)")
     r.add_argument("--trials", type=int, default=None)
     r.add_argument("--scenario", action="append", default=None)
@@ -125,6 +127,25 @@ def main(argv=None) -> int:
         run_id = run_climb_tier(store, configs=args.configs.split(",") if args.configs else CLIMB_CONFIGS,
                                 trials=args.trials or 1, progress=climb_progress, notes=args.notes,
                                 watch=args.watch)
+        print()
+        return _report(store, run_id)
+
+    if args.tier == "transfer":
+        # does one lesson carry to related things? (Phase 10-A)
+        from .embodied.transfer import TRANSFER_CONFIGS, run_transfer_tier
+
+        def transfer_progress(ev):
+            if "error" in ev:
+                print(f"{ev['scenario']} {ev['config']} t{ev['trial']}: ERROR {ev['error']}", flush=True)
+                return
+            t, n = ev["lesson"], ev["control"]
+            print(f"{ev['scenario']} {ev['config']} t{ev['trial']}: zero-shot {'yes' if ev['zero_shot'] else 'no'}, "
+                  f"lesson {t['solved']}/{t['episodes']} solved {t['deaths']} deaths {t['steps']} steps vs control "
+                  f"{n['solved']}/{n['episodes']} solved {n['deaths']} deaths {n['steps']} steps "
+                  f"-> savings {'yes' if ev['savings'] else 'no'}", flush=True)
+        run_id = run_transfer_tier(store, configs=args.configs.split(",") if args.configs else TRANSFER_CONFIGS,
+                                   trials=args.trials or 1, progress=transfer_progress, notes=args.notes,
+                                   watch=args.watch)
         print()
         return _report(store, run_id)
 

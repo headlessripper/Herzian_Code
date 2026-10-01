@@ -73,6 +73,8 @@ def default_factory(cfg: str, seed: int):
         return PredictiveOrganContestant(load_temperament(seed), seed)
     if cfg == "predictive_frozen":              # ablation: the forward model's network never learns
         return PredictiveOrganContestant(load_temperament(seed), seed, plastic=False)
+    if cfg == "predictive_fused":               # control: the 9b-D encoding, one label per kind of thing
+        return PredictiveOrganContestant(load_temperament(seed), seed, features=False)
     if cfg == "raw_organs":
         return RawOrganContestant(load_temperament(seed), seed)
     if cfg == "random":

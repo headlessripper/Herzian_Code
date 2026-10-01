@@ -253,7 +253,7 @@ def launch_run():
     from ProvingGround.scenario import load_dir
     data = request.get_json(silent=True) or {}
     tier = data.get("tier", "smoke")
-    if tier not in ("smoke", "full", "pc", "cog", "grid", "climb"):
+    if tier not in ("smoke", "full", "pc", "cog", "grid", "climb", "transfer"):
         return ("unknown tier", 400)
     if tier == "pc":
         return _launch_pc(data)
@@ -263,6 +263,8 @@ def launch_run():
         return _launch_grid(data)
     if tier == "climb":
         return _launch_climb(data)
+    if tier == "transfer":
+        return _launch_transfer(data)
     configs = data.get("configs") or DEFAULT_CONFIGS
     bad = [c for c in configs if c not in CONFIGS]
     if bad:
@@ -359,6 +361,22 @@ def _launch_climb(data):
             store.close()
 
     return _start_job("run", fn, tier="climb", configs=configs, trials=1, fork=None)
+
+
+def _launch_transfer(data):
+    """Phase 10-A: the transfer test (organs only, no window)."""
+    from ProvingGround.embodied.transfer import TRANSFER_CONFIGS, run_transfer_tier
+    configs = [c for c in (data.get("configs") or []) if c in TRANSFER_CONFIGS] or TRANSFER_CONFIGS
+    notes = str(data.get("notes") or "")[:200]
+
+    def fn():
+        store = _store()
+        try:
+            return {"run_id": run_transfer_tier(store, configs=configs, progress=_progress, notes=notes)}
+        finally:
+            store.close()
+
+    return _start_job("run", fn, tier="transfer", configs=configs, trials=1, fork=None)
 
 
 # ---- forks --------------------------------------------------------------------

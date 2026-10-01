@@ -100,12 +100,16 @@ class MapOrganContestant:
         return f"carry {carry}; doors {','.join(doors) or 'none'}; goal {'seen' if goal else 'unseen'}"
 
     def _options(self) -> dict:
-        out = {}
-        for kind in sorted({t.kind for t in self.map.targets()}):
-            best = self.map.nearest(kind)
+        out, targets = {}, [t for t in self.map.targets() if self._wanted(t)]
+        for kind in sorted({t.kind for t in targets}):
+            best = self.map.route_to_any([t for t in targets if t.kind == kind])
             if best is not None:
                 out[kind] = best
         return out
+
+    def _wanted(self, target) -> bool:
+        """Whether a target is worth going to: everything, for the innate organs."""
+        return True
 
     def _resolved(self, o: _Option) -> bool:
         cell = self.map.cells.get(o.target.pos)
@@ -191,30 +195,47 @@ class PredictiveOrganContestant(MapOrganContestant):
     learns what blocks it and how to use things from its own prediction errors
     (a forward model), curiosity tries what it cannot yet predict (babbling),
     and the map plans with what it has learned. Self-motion comes from optic
-    flow; sleep replays each episode."""
+    flow; sleep replays each episode.
+
+    Predictions by analogy (Phase 10-A) are trusted until they leave it stuck:
+    when no subgoal is left, it doubts them for the rest of the episode and
+    tests what it has only inferred, since a wrong guess that is trusted is
+    never tried and so never corrected."""
     name = "predictive_organs"
 
-    def __init__(self, temperament, seed: int = 0, plastic: bool = True):
+    def __init__(self, temperament, seed: int = 0, plastic: bool = True, features: bool = True):
         super().__init__(temperament, seed)
-        self.model = ForwardModel(plastic=plastic)
+        self.model = ForwardModel(plastic=plastic, features=features)
         if not plastic:
             self.name = "predictive_frozen"             # the ablation: everything but the network's learning
+        elif not features:
+            self.name = "predictive_fused"              # the 9b-D control: one label per kind of thing
         self.map = CognitiveMap(physics=self.model)
         self.episode_accuracy: list = []
         self._view = None
+        self.doubt = False                              # stuck: trust experience, not analogy
 
     def begin_episode(self, view) -> None:
+        self.doubt = False
         super().begin_episode(view)
         self._view = view
 
     def _use_action(self, o) -> str | None:
         if o.kind == "novelty":
             return None                                 # facing it, curiosity takes over
-        return self.model.use_action(self.map.cells.get(o.target.pos), self.map.carrying)
+        return self.model.use_action(self.map.cells.get(o.target.pos), self.map.carrying, exact=self.doubt)
+
+    def _wanted(self, target) -> bool:
+        """Skip a thing it confidently knows it cannot use (a door its key does
+        not fit), so it goes elsewhere instead of facing it for ever."""
+        if target.kind not in INTERACT:
+            return True
+        cell = self.map.cells.get(target.pos)
+        return self._unknown(cell) or self.model.use_action(cell, self.map.carrying, exact=self.doubt) is not None
 
     def _unknown(self, cell) -> bool:
         carrying = self.map.carrying
-        return max((self.model.uncertainty(cell, carrying, a) for a in ACTIONS
+        return max((self.model.uncertainty(cell, carrying, a, exact=self.doubt) for a in ACTIONS
                     if not self.model.hurts(cell, carrying, a)), default=0.0) > CONFIDENT
 
     def _novelty(self):
@@ -224,7 +245,7 @@ class PredictiveOrganContestant(MapOrganContestant):
         unknown: dict = {}                              # one verdict per kind of thing
         found = [Target("novelty", p, c.colour, c.state) for p, c in self.map.cells.items()
                  if p != here and c.kind != "unseen"
-                 and unknown.setdefault((c.kind, c.state), self._unknown(c))]
+                 and unknown.setdefault((c.kind, c.colour, c.state), self._unknown(c))]
         return self.map.route_to_any(found)
 
     def _options(self) -> dict:
@@ -243,7 +264,7 @@ class PredictiveOrganContestant(MapOrganContestant):
     def act(self, view) -> str:
         self._view = view
         cell, carrying = self.map.cells.get(self.map.front()), self.map.carrying
-        doubt = {a: self.model.uncertainty(cell, carrying, a) for a in ACTIONS
+        doubt = {a: self.model.uncertainty(cell, carrying, a, exact=self.doubt) for a in ACTIONS
                  if not self.model.hurts(cell, carrying, a)}       # never twice what hurt
         most = max(doubt.values(), default=0.0)
         if most > CONFIDENT:                            # babble: find out what this does
@@ -252,7 +273,11 @@ class PredictiveOrganContestant(MapOrganContestant):
         if self.model.motor(carrying) is None:          # it does not know how to move: try anything safe
             self.planned = self.organs.rng.choice(list(doubt) or ACTIONS)
             return self.planned
-        return super().act(view)
+        planned = super().act(view)
+        if self.option is None and not self.doubt:      # nowhere left to go: question the analogies
+            self.doubt = True
+            planned = self.act(view)
+        return planned
 
     def _observe(self, action, view) -> None:
         front, cell, carrying = self.map.front(), self.map.cells.get(self.map.front()), self.map.carrying
@@ -260,8 +285,8 @@ class PredictiveOrganContestant(MapOrganContestant):
         moved = False
         if turned == "none":                            # one effect per action: a turn never moves
             moved = optic_flow(self._view, view)
-            if moved is None:                           # vision can't tell: trust the model
-                k = self.model.known(cell, carrying, action)
+            if moved is None:                           # vision can't tell: trust experience, not analogy
+                k = self.model.known(cell, carrying, action, exact=True)
                 moved = k is not None and k.move >= 0.5
         self.map.note_action(action)
         self.map.observe(view, moved=moved)
@@ -423,4 +448,4 @@ def play_episode(env, contestant, episode: int) -> dict:
         total += reward
         contestant.feedback(action, view, reward, done)
     contestant.end_episode()
-    return {"solved": total > 0, "reward": total, "steps": steps}
+    return {"solved": total > 0, "reward": total, "steps": steps, "hurt": bool(view.hurt)}
