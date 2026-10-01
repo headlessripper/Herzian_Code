@@ -38,7 +38,10 @@ HIDDEN = setting("ALPHA_FWD_HIDDEN", 32, "Hidden units in the learned forward mo
 ETA = setting("ALPHA_FWD_ETA", 0.2, "Learning rate of the forward model (0.5 diverged in testing).")
 HELDOUT = setting("ALPHA_FWD_HELDOUT", 0.1, "Share of experience the forward model never trains on (judges sleep).")
 ERROR_RATE = setting("ALPHA_FWD_ERROR_RATE", 0.5, "How fast the felt uncertainty of a situation follows its errors.")
-SLEEP_S = setting("ALPHA_FWD_SLEEP_S", 1.0, "Most seconds the forward model replays between episodes.")
+SLEEP_EPOCHS = setting("ALPHA_FWD_SLEEP_EPOCHS", 1.0,
+                      "Passes over its experience the forward model replays between episodes.")
+SLEEP_S = setting("ALPHA_FWD_SLEEP_S", 10.0,
+                  "Safety cap in seconds on one sleep (sleep is sized by passes, not time, so runs repeat).")
 RESET_ERRORS = setting("ALPHA_FWD_RESET_ERRORS", 2,
                        "Confident predictions that fail within the window and mean the world changed.")
 RESET_WINDOW = setting("ALPHA_FWD_RESET_WINDOW", 20, "Recent predictions the world-changed alarm looks at.")
@@ -191,7 +194,8 @@ class ForwardModel:
 
     def sleep(self) -> dict:
         """Replay the day; rolled back by the network if held-out predictions got worse."""
-        stats = {a: net.replay(budget_s=SLEEP_S / len(self.nets)) for a, net in self.nets.items()}
+        stats = {a: net.replay(epochs=SLEEP_EPOCHS, budget_s=SLEEP_S / len(self.nets))
+                 for a, net in self.nets.items()}
         self._cache.clear()
         return {"rolled_back": any(st["rolled_back"] for st in stats.values()), "per_action": stats}
 
