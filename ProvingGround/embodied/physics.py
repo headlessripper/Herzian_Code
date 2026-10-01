@@ -137,11 +137,13 @@ class PhysicsEnv:
                 u.grid.set(*free[int(i)], Floor("red"))
 
     # ---- one step under the rules ------------------------------------------
-    def _enterable(self, cell) -> bool:
+    def _enterable(self, cell, pos) -> bool:
         if cell is None:
             return True
-        if cell.type == "wall":
-            return not self.rules.walls_solid
+        if cell.type == "wall":                        # the world's edge is never walkable
+            u = self.unwrapped
+            inner = 0 < pos[0] < u.width - 1 and 0 < pos[1] < u.height - 1
+            return not self.rules.walls_solid and inner
         if cell.type == "door":
             return cell.is_open
         return cell.type in ("goal", "floor", "lava")
@@ -168,7 +170,7 @@ class PhysicsEnv:
         elif effect == "forward":
             if fwd is not None and fwd.type == "door" and not fwd.is_open and r.door_opens_by == "forward":
                 self._use_door(u, fwd)                         # a bump opens it; you stay
-            elif self._enterable(fwd):
+            elif self._enterable(fwd, fwd_pos):
                 u.agent_pos = tuple(fwd_pos)
                 if fwd is not None and fwd.type == "goal":
                     terminated, reward = True, u._reward()

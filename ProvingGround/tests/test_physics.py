@@ -74,6 +74,9 @@ def test_harmless_lava_and_walkable_walls():
     env, u = _facing(RuleSet(walls_solid=False), Wall())
     env.step(ID["forward"])
     assert tuple(u.agent_pos) == (3, 2)
+    u.agent_pos, u.agent_dir = (1, 2), 2                       # facing the world's edge
+    env.step(ID["forward"])
+    assert tuple(u.agent_pos) == (1, 2)
 
 
 def test_deadly_hazards_leave_a_safe_way_and_hurt():

@@ -65,6 +65,7 @@ class GridEnv:
             from .physics import PhysicsEnv
             self.env = PhysicsEnv(self.env, rules)
         self.env_id, self.seed = env_id, seed
+        self.caption = ""                   # shown in the watch window's title
 
     @property
     def max_steps(self) -> int:
@@ -72,6 +73,9 @@ class GridEnv:
 
     def reset(self, episode: int) -> View:
         obs, _ = self.env.reset(seed=self.seed * 1000 + episode)
+        if self.caption and self.env.unwrapped.render_mode == "human":
+            import pygame
+            pygame.display.set_caption(f"{self.caption} | episode {episode + 1}")
         return from_obs(obs)
 
     def step(self, action: str) -> tuple[View, float, bool]:

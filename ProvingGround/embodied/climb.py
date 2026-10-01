@@ -43,6 +43,8 @@ def climb(contestant, seed: int = 0, watch: bool = False, progress=None) -> list
     for r, (name, env_id) in enumerate(LADDER, 1):
         rules = rules_for(r, seed)
         env = GridEnv(env_id, seed * 100 + r, watch=watch, rules=rules)
+        env.caption = (f"{getattr(contestant, 'name', 'contestant')} | rung {r}/{len(LADDER)} {name} | "
+                       f"{rules.describe()}")
         eps, promoted = [], False
         try:
             while len(eps) < MAX_EPISODES:
@@ -72,25 +74,29 @@ def run_climb_tier(store, *, configs=None, seed: int = 0, progress=None, notes: 
     factory = contestant_factory or default_factory
     run_id = store.start_run("climb", 1, configs, notes=notes)
     for cfg in configs:
+        done: list[dict] = []
+
+        def rung_done(rec, cfg=cfg, done=done):      # saved as it happens, so a crash keeps the climb so far
+            done.append(rec)
+            store.add_result(run_id, f"r{rec['rung']:02d}-{rec['name']}", "promoted", cfg, 0,
+                             "pass" if rec["promoted"] else "fail", rec["episodes"], 0.0, {"detail": rec})
+            if progress:
+                progress({"event": "rung", "config": cfg, **rec})
         try:
             contestant = factory(cfg, seed)
             try:
-                rungs = climb(contestant, seed, watch,
-                              progress=(lambda rec, cfg=cfg: progress({"event": "rung", "config": cfg, **rec}))
-                              if progress else None)
+                climb(contestant, seed, watch, progress=rung_done)
             finally:
                 contestant.close()
-            for rec in rungs:
-                store.add_result(run_id, f"r{rec['rung']:02d}-{rec['name']}", "promoted", cfg, 0,
-                                 "pass" if rec["promoted"] else "fail", rec["episodes"], 0.0, {"detail": rec})
-            top = max((rec["rung"] for rec in rungs if rec["promoted"]), default=0)
+            top = max((rec["rung"] for rec in done if rec["promoted"]), default=0)
             store.add_result(run_id, "climb", "reaches the top", cfg, 0, "pass" if top == len(LADDER) else "fail",
-                             top, 0.0, {"detail": {"highest": top, "episodes": sum(r["episodes"] for r in rungs),
-                                                   "rungs": rungs}})
+                             top, 0.0, {"detail": {"highest": top, "episodes": sum(r["episodes"] for r in done),
+                                                   "rungs": done}})
         except Exception as e:
             log.exception("climb %s failed", cfg)
-            store.add_result(run_id, "climb", "reaches the top", cfg, 0, "error", None, 0.0,
-                             {"detail": f"{type(e).__name__}: {e}"})
+            top = max((rec["rung"] for rec in done if rec["promoted"]), default=0)
+            store.add_result(run_id, "climb", "reaches the top", cfg, 0, "error", top, 0.0,
+                             {"detail": f"{type(e).__name__}: {e} (after rung {top})"})
     try:
         store.set_model(run_id, (model_id_fn or (lambda: "organs-only"))())
     except Exception:

@@ -46,3 +46,21 @@ def test_the_tier_records_rungs_and_the_summary(monkeypatch, tmp_path):
     assert rows[("climb", "reaches the top", "random")]["outcome"] == "fail"
     assert rows[("climb", "reaches the top", "boom")]["outcome"] == "error"
     assert store.run(rid)["tier"] == "climb" and store.run(rid)["finished"]
+
+
+def test_a_crash_mid_climb_keeps_the_rungs_already_climbed(monkeypatch, tmp_path):
+    n = {"eps": 0}
+
+    def fake_play(env, contestant, k):
+        n["eps"] += 1
+        if n["eps"] > 12:
+            raise AssertionError("boom")
+        return {"solved": True, "reward": 0.9, "steps": 3}
+    monkeypatch.setattr(C, "play_episode", fake_play)
+    store = ResultStore(str(tmp_path / "r.sqlite"))
+    rid = C.run_climb_tier(store, configs=["random"], contestant_factory=lambda cfg, s: RandomWalker(s),
+                           model_id_fn=lambda: "fake")
+    rows = {(r["scenario"], r["check_name"]): r for r in store.results(rid)}
+    assert rows[("r02-doorkey5", "promoted")]["outcome"] == "pass"
+    assert rows[("climb", "reaches the top")]["outcome"] == "error"
+    assert rows[("climb", "reaches the top")]["value"] == 2
