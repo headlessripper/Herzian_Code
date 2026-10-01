@@ -23,6 +23,7 @@ from Motivation_Drive.Reward.reward import RewardSignal
 from Core import telemetry
 from Core.config import setting
 from Core.system_msg import msg, render
+from Emotion_Drive.Arousal.volatility import AROUSAL as VOL_AROUSAL, LEARN_GAIN as VOL_LEARN_GAIN
 
 # ---- settings (.env) ----------------------------------------------------------
 REPLY_MAX_TOKENS = setting("ALPHA_WS_REPLY_MAX_TOKENS", 200, "Token budget for Alpha's reply.")
@@ -164,9 +165,10 @@ class GlobalWorkspace:
                  working=None, episodic=None, salience=None,
                  self_model=None, user_model=None, drives=None, simulator=None,
                  controller=None, reasoning_policy=None, predictor=None,
-                 appraiser=None, thresholds=None, inquiry=None):
+                 appraiser=None, thresholds=None, inquiry=None, volatility=None):
         self.llm = llm
         self.inquiry = inquiry          # Phase 8b: wonders kept as questions to look up
+        self.volatility = volatility    # Phase 11: the surprise reset (noradrenaline)
         self.memory = memory
         self.affect = affect
         self.identity = identity
@@ -441,7 +443,9 @@ class GlobalWorkspace:
 
         context_bits = []
         if self.user_model is not None:
-            you = self.user_model.summary()
+            vol = getattr(self, "volatility", None)
+            you = (self.user_model.summary(uncertain=vol.high, changed_at=vol.risen_at)
+                   if vol is not None else self.user_model.summary())
             if you:
                 # summary() carries its own soft, don't-recite framing; passed through
                 # as-is so the model treats it as a loose impression, not a dossier.
@@ -542,6 +546,23 @@ class GlobalWorkspace:
         felt = f" (felt {feeling})" if feeling else ""
         return f"{user_text} {reply}{felt}"
 
+    def _track_volatility(self, surprise: float) -> None:
+        """Phase 11: feed the noradrenaline monitor; on a rise, hold what is known
+        loosely; while high, the predictor learns faster (next turn)."""
+        vol = getattr(self, "volatility", None)
+        if vol is None:
+            return
+        try:
+            was = vol.high
+            vol.update(surprise)
+            vol.save()
+            if vol.high and not was:
+                self._say_thought("something changed: holding what I know loosely")
+            if self.predictor is not None and hasattr(self.predictor, "eta_scale"):
+                self.predictor.eta_scale = 1.0 + VOL_LEARN_GAIN * vol.level
+        except Exception as e:
+            log.error("volatility update failed: %s", e)
+
     # ---- reflect / encode -------------------------------------------------
     def _reflect(self, user_text: str, reply: str, recalled: list[str],
                  cues: list[str]) -> None:
@@ -564,6 +585,7 @@ class GlobalWorkspace:
                                             if ctx is not None
                                             else self.predictor.learn(self._last_cue, cue))
                         self._say_thought(f"surprise {learned_surprise:.2f}")
+                        self._track_volatility(learned_surprise)
                     self._last_cue = self._next_cue(cue, reply)
                     self._last_ctx = (self._mind_state(), time.time())
                     try:
@@ -632,7 +654,9 @@ class GlobalWorkspace:
                 # better than the lexical scorer, which gives harsh abuse -0.3.
                 rpe = (appraisal.sentiment if appraisal is not None
                        else _valence(user_text))
-                new_feeling = self.affect.update(surprise=novelty, rpe=rpe)
+                vol = getattr(self, "volatility", None)
+                new_feeling = (self.affect.update(surprise=novelty, rpe=rpe, alert=VOL_AROUSAL * vol.level)
+                               if vol is not None else self.affect.update(surprise=novelty, rpe=rpe))
                 self.narrate("feeling", new_feeling)
             except Exception as e:
                 log.error("affect update failed: %s", e)

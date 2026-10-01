@@ -186,6 +186,7 @@ class PredictiveCodingMemory:
         self.path = path
         self.sizes = list(sizes) if sizes else [384, 256, 128, 384]
         self.eta = float(eta)
+        self.eta_scale = 1.0            # raised while the world seems to have changed (volatility)
         self.replay_eta = float(replay_eta)
         self.gamma = float(gamma)
         self.infer_steps = int(infer_steps)
@@ -653,7 +654,7 @@ class PredictiveCodingMemory:
         if not heldout:                              # held-out turns are never trained on
             with self._torch.no_grad():
                 X0, XL = self._rows([x], [tg])
-                self._step(X0, XL, self.eta)
+                self._step(X0, XL, self.eta * self.eta_scale)
             self._track_gate(x, ex, target_net, pi)
             self._track_precision(target_net - ex["net"])
         self._remember(x, tg, surprise, heldout)

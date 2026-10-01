@@ -61,3 +61,10 @@ user_model_header:
   placeholders: []
   text: |-
     You have a loose, fallible sense of the person you're talking with. Draw on it only if it's directly relevant to what they just said; never recite, list, or announce it back to them:
+
+user_model_uncertain:
+  description: "Header for what Alpha knows about the user when something seems to have changed (volatility high)."
+  used_by: [Self_Drive/SelfModel/user_model.py]
+  placeholders: []
+  text: |-
+    Something seems to have changed: this may be someone new, or this person may be different from before. Hold these impressions loosely; don't assume them, listen and check.

@@ -81,7 +81,13 @@ class AffectiveState:
     arousal_gain: float = _AROUSAL_GAIN
 
     # ---- the update: prediction error -> feeling -------------------------
-    def update(self, surprise: float, rpe: float) -> str:
+    def shift(self, dv: float, da: float) -> None:
+        """Move the feeling directly, e.g. bracing when something that hurt before
+        comes back (the amygdala acts before the event, not after)."""
+        self.valence = _clamp(self.valence + dv, -1.0, 1.0)
+        self.arousal = _clamp(self.arousal + da, 0.0, 1.0)
+
+    def update(self, surprise: float, rpe: float, alert: float = 0.0) -> str:
         """Shift the feeling given one cycle's outcome prediction error
         (`surprise`, 0..1) and reward-prediction error (`rpe`, signed). Returns
         the resulting emotion label."""
@@ -104,7 +110,7 @@ class AffectiveState:
         # Arousal rises with surprise and with the sheer size of the RPE.
         da = self.arousal_gain * (_AROUSAL_SURPRISE_SHARE * surprise
                                   + (1.0 - _AROUSAL_SURPRISE_SHARE) * abs(rpe))
-        self.arousal = _clamp(self.arousal + da, 0.0, 1.0)
+        self.arousal = _clamp(self.arousal + da + max(0.0, alert), 0.0, 1.0)
 
         # 3. Mood drifts slowly toward how things have actually been going.
         self.mood = _clamp(self.mood + self.mood_rate * (self.valence - self.mood), -1.0, 1.0)

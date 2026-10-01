@@ -280,7 +280,8 @@ _DEFAULT_IRIS = (255, 40, 40)  # Alpha's signature red
 CONSOLIDATION_PASSES = ("decay", "autobiography", "replay", "generalize",
                         "prune", "read", "hierarchy", "pc_replay", "dream")
 # Organs the Proving Ground can switch off through the workspace's None-seams.
-ABLATABLE = frozenset({"appraiser", "predictor", "affect", "graph_recall", "reading", "lookup"})
+ABLATABLE = frozenset({"appraiser", "predictor", "affect", "graph_recall", "reading", "lookup",
+                       "volatility", "progress", "aversion"})
 
 
 
@@ -616,6 +617,18 @@ class Brain:
         if line:
             self.say(line)
 
+    def _organ(self, name: str):
+        """Phase 11's small organs, each loaded from state unless ablated."""
+        if name in getattr(self, "ablate", frozenset()):
+            return None
+        try:
+            if name == "volatility":
+                from Emotion_Drive.Arousal.volatility import VolatilityMonitor
+                return VolatilityMonitor.load(state_path("alpha_volatility.json"))
+        except Exception as e:
+            logging.error(f"Failed to build {name}: {e}")
+        return None
+
     def _init_workspace(self):
         """Build the Global Workspace Alpha's conversational cognitive core. It
         reuses the mind's durable memory and affect, this individual's identity,
@@ -687,6 +700,7 @@ class Brain:
                 predictor=predictor,
                 appraiser=appraiser,
                 thresholds=thresholds,
+                volatility=self._organ("volatility"),
             )
             if "graph_recall" in ablate:
                 _silence_recall(self.workspace)

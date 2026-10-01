@@ -286,6 +286,10 @@ def snapshot_brain(brain) -> dict:
     except Exception:
         pass
     try:
+        snap["volatility"] = ws.volatility.level
+    except Exception:
+        pass
+    try:
         snap["identity.name"] = brain.identity.name
     except Exception:
         pass
