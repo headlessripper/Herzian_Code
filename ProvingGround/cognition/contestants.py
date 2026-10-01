@@ -62,13 +62,16 @@ class OrganContestant:
     gains weighted by reward sensitivity and losses by threat sensitivity."""
     name = "organs"
 
-    def __init__(self, temperament, seed: int = 0):
+    def __init__(self, temperament, seed: int = 0, adaptive: bool | None = None,
+                 override: bool = True):
+        from Executive_Drive.Agency.override import HabitOverride
         from Memory_Drive.GraphMemory import GraphMemory
         from Memory_Drive.GraphMemory.embeddings import HashingEmbedder
         from Memory_Drive.Procedural.procedural import ProceduralMemory
         self.t = temperament
         self.rng = random.Random(seed)
-        self.value = ValueSystem(alpha=temperament.learning_rate, gamma=0.0)
+        self.value = ValueSystem(alpha=temperament.learning_rate, gamma=0.0, adaptive=adaptive)
+        self.override = HabitOverride() if override else None
         self._tmp = tempfile.mkdtemp(prefix="cog_organs_")
         self.memory = GraphMemory(os.path.join(self._tmp, "habits.sqlite"), embedder=HashingEmbedder())
         self.habit = ProceduralMemory(self.memory)
@@ -80,7 +83,8 @@ class OrganContestant:
 
     def choose(self, task) -> str:
         s, opts = task.situation(), task.options(organs=True)
-        bonus = {a: HABIT_WEIGHT * self.habit.bias(s, a) for a in opts}
+        gate = (self.override.gate if self.override else (lambda s_, a_: 1.0))
+        bonus = {a: HABIT_WEIGHT * self.habit.bias(s, a) * gate(s, a) for a in opts}
         return self.value.choose(s, opts, self.temperature, self.rng, bonus)
 
     def learn(self, situation: str, choice: str, reward: float, scale: float) -> None:
@@ -88,8 +92,10 @@ class OrganContestant:
         # made the catastrophic deck look like the best one.
         r = reward / scale
         r *= self.t.reward_sensitivity if r > 0 else self.t.threat_sensitivity
-        self.value.update(situation, choice, r, situation)
+        rpe = self.value.update(situation, choice, r, situation)
         self.habit.reinforce(situation, choice, r)
+        if self.override is not None:
+            self.override.observe(situation, choice, rpe)
 
     def feedback(self, task, choice, outcome) -> None:
         self.learn(task.situation(), choice, outcome.reward, task.reward_scale)
