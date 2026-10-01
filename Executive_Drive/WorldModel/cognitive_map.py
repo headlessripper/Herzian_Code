@@ -1,0 +1,150 @@
+"""CognitiveMap: a hippocampus-like map of the place Alpha is in (Phase 9b).
+
+Head-direction, grid and place cells give a mammal its position by path
+integration (its own turns and steps) anchored to what it sees, and the map they
+build lets it plan a route to something it is not looking at (O'Keefe & Nadel,
+1978; Hafting et al., 2005). This organ does the same in a gridworld: it
+integrates its own moves into a position, writes every seen cell into an
+allocentric map, and plans shortest routes over what it knows. It never asks
+the cortex. One map per place: clear() it when the place changes."""
+from __future__ import annotations
+
+from collections import deque
+from dataclasses import dataclass
+
+DIRS = [(1, 0), (0, 1), (-1, 0), (0, -1)]       # 0 east, 1 south, 2 west, 3 north
+VIEW_SIZE = 7
+AGENT = (3, 6)                                  # (col, row) of self in the egocentric view, facing up
+OBJECTS = ("goal", "key", "door", "ball", "box")
+_CHAR = {"unseen": "?", "empty": ".", "floor": ".", "wall": "#", "goal": "G", "key": "K",
+         "ball": "B", "box": "X", "lava": "~", "agent": "^"}
+_DOOR_CHAR = {"locked": "D", "closed": "d", "open": "/"}
+LEGEND = ("Legend: # wall, . floor, ? unseen, G goal, K key, D locked door, d closed door, "
+          "/ open door, B ball, X box.")
+
+
+@dataclass(frozen=True)
+class Cell:
+    kind: str
+    colour: str = ""
+    state: str = ""          # doors only: open, closed or locked
+
+
+def passable(cell) -> bool:
+    return cell is not None and (cell.kind in ("empty", "floor", "goal")
+                                 or (cell.kind == "door" and cell.state == "open"))
+
+
+def char(cell) -> str:
+    return _DOOR_CHAR.get(cell.state, "d") if cell.kind == "door" else _CHAR.get(cell.kind, "?")
+
+
+@dataclass(frozen=True)
+class Target:
+    kind: str                # goal, key, door, ball, box or frontier
+    pos: tuple
+    colour: str = ""
+    state: str = ""
+
+
+class CognitiveMap:
+    def __init__(self):
+        self.clear()
+
+    def clear(self) -> None:
+        self.pos, self.dir, self.carrying = (0, 0), 0, None
+        self.cells: dict[tuple, Cell] = {}
+        self._pending = None
+
+    def note_action(self, action: str) -> None:
+        """The action just taken, integrated by the next observe()."""
+        self._pending = action
+
+    def front(self, pos=None, d=None) -> tuple:
+        pos = self.pos if pos is None else pos
+        dx, dy = DIRS[self.dir if d is None else d]
+        return (pos[0] + dx, pos[1] + dy)
+
+    def _world(self, col: int, row: int) -> tuple:
+        f, s = AGENT[1] - row, col - AGENT[0]
+        dx, dy = DIRS[self.dir]
+        return (self.pos[0] + dx * f - dy * s, self.pos[1] + dy * f + dx * s)
+
+    def observe(self, view) -> None:
+        # a step forward succeeds only into a cell that was open (it was in view)
+        if self._pending == "forward" and passable(self.cells.get(self.front())):
+            self.pos = self.front()
+        self._pending = None
+        self.dir, self.carrying = int(view.direction), view.carrying   # head direction is sensed
+        for col in range(VIEW_SIZE):
+            for row in range(VIEW_SIZE):
+                cell = view.cells[col][row]
+                if (col, row) != AGENT and cell.kind != "unseen":
+                    self.cells[self._world(col, row)] = cell
+        self.cells.setdefault(self.pos, Cell("empty"))
+
+    def frontier(self) -> set:
+        """Unknown cells next to known open floor: where looking would teach something."""
+        out = set()
+        for p, c in self.cells.items():
+            if passable(c) or p == self.pos:
+                for dx, dy in DIRS:
+                    n = (p[0] + dx, p[1] + dy)
+                    if n not in self.cells:
+                        out.add(n)
+        return out
+
+    def targets(self) -> list[Target]:
+        out = [Target(c.kind, p, c.colour, c.state) for p, c in self.cells.items()
+               if c.kind in OBJECTS and not (c.kind == "door" and c.state == "open")]
+        out += [Target("frontier", p) for p in self.frontier()]
+        return sorted(out, key=lambda t: (t.kind, t.pos))
+
+    def route(self, target: Target) -> list[str] | None:
+        """Shortest turns and steps over known open cells: onto a goal, or to stand
+        facing anything else. None if unreachable, [] if already in place."""
+        onto = target.kind == "goal"
+
+        def arrived(pos, d):
+            return pos == target.pos if onto else self.front(pos, d) == target.pos
+
+        start = (self.pos, self.dir)
+        if arrived(*start):
+            return []
+        prev = {start: None}
+        queue = deque([start])
+        while queue:
+            pos, d = queue.popleft()
+            for act, nxt in (("left", (pos, (d - 1) % 4)), ("right", (pos, (d + 1) % 4)),
+                             ("forward", (self.front(pos, d), d))):
+                if nxt in prev or (act == "forward" and not passable(self.cells.get(nxt[0]))):
+                    continue
+                prev[nxt] = ((pos, d), act)
+                if arrived(*nxt):
+                    path, node = [], nxt
+                    while prev[node] is not None:
+                        node, a = prev[node]
+                        path.append(a)
+                    return path[::-1]
+                queue.append(nxt)
+        return None
+
+    def nearest(self, kind: str):
+        """(target, route) for the closest reachable target of a kind, or None."""
+        best = None
+        for t in self.targets():
+            if t.kind == kind:
+                r = self.route(t)
+                if r is not None and (best is None or len(r) < len(best[1])):
+                    best = (t, r)
+        return best
+
+    def render(self) -> str:
+        xs = [p[0] for p in self.cells] + [self.pos[0]]
+        ys = [p[1] for p in self.cells] + [self.pos[1]]
+        rows = []
+        for y in range(min(ys), max(ys) + 1):
+            rows.append(" ".join(">v<^"[self.dir] if (x, y) == self.pos
+                                 else char(self.cells[(x, y)]) if (x, y) in self.cells else "?"
+                                 for x in range(min(xs), max(xs) + 1)))
+        return "Your map of this place (north is up; the arrow is you):\n" + "\n".join(rows)

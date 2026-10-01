@@ -2,6 +2,7 @@
 
   python -m ProvingGround run --tier smoke [--configs full,bare_llm] [--trials 3]
                               [--scenario ID ...] [--keep] [--judge] [--notes TEXT]
+  python -m ProvingGround run --tier grid [--envs empty,doorkey] [--episodes N] [--watch]
   python -m ProvingGround report [--run ID]
   python -m ProvingGround list
 
@@ -44,13 +45,16 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="python -m ProvingGround")
     sub = ap.add_subparsers(dest="cmd", required=True)
     r = sub.add_parser("run", help="run a tier of scenarios across configs")
-    r.add_argument("--tier", default="smoke", choices=["smoke", "full", "pc", "cog"])
+    r.add_argument("--tier", default="smoke", choices=["smoke", "full", "pc", "cog", "grid"])
     r.add_argument("--configs", default=None, help="comma list (default: all)")
     r.add_argument("--trials", type=int, default=None)
     r.add_argument("--scenario", action="append", default=None)
     r.add_argument("--keep", action="store_true", help="keep sandboxes for debugging")
     r.add_argument("--judge", action="store_true", help="enable self-graded judge checks")
     r.add_argument("--notes", default="")
+    r.add_argument("--envs", default=None, help="grid tier: comma list of empty,doorkey,multiroom")
+    r.add_argument("--episodes", type=int, default=None, help="grid tier: episodes per environment")
+    r.add_argument("--watch", action="store_true", help="grid tier: show MiniGrid's window while playing")
     p = sub.add_parser("report", help="print a run's scorecard")
     p.add_argument("--run", type=int, default=None)
     sub.add_parser("list", help="list scenarios and recent runs")
@@ -106,6 +110,20 @@ def main(argv=None) -> int:
         run_id = run_cog_tier(store, configs=args.configs.split(",") if args.configs else COG_CONFIGS,
                               trials=args.trials or DEFAULT_TRIALS["cog"],
                               progress=cog_progress, notes=args.notes)
+        print()
+        return _report(store, run_id)
+
+    if args.tier == "grid":
+        # MiniGrid gridworlds: the cognitive map vs raw organs vs random vs the models (Phase 9b)
+        from .embodied.tier import GRID_CONFIGS, run_grid_tier
+
+        def grid_progress(ev):
+            print(f"[{ev['done']}/{ev['total']}] {ev['scenario']} {ev['config']}: "
+                  f"pass={ev['pass']} fail={ev['fail']} error={ev['error']}", flush=True)
+        run_id = run_grid_tier(store, configs=args.configs.split(",") if args.configs else GRID_CONFIGS,
+                               envs=args.envs.split(",") if args.envs else None,
+                               episodes=args.episodes, progress=grid_progress, notes=args.notes,
+                               watch=args.watch)
         print()
         return _report(store, run_id)
 
