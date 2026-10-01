@@ -46,6 +46,7 @@ A subclass of `MapOrganContestant` that differs in three places:
 - **Map:** `CognitiveMap(physics=self.model)`; after every step it computes `moved` by optic flow (`grid.optic_flow(before, after)` -> True / False / None for a tie; None is settled by `model.predict(...).move`) and passes it to `observe`.
 - **Using things:** an option on an object ends in `model.use_action(cell, carrying)` instead of the innate table; if the model has no confident answer, the option ends (the object is not usable as far as C knows).
 - **Curiosity:** before following any option, if some action's `uncertainty` in the current situation (cell in front, carried) is above `ALPHA_FWD_CURIOSITY`, C takes the most uncertain one (babbling). Uncertainty falls as predictions improve, so curiosity fades by itself.
+- **Novelty as a subgoal:** curiosity at the cell in front is not enough. In testing C saw the goal, could not predict whether it could step onto one (never tried), so the planner would not route there and it turned in place for the rest of every episode. So C also has a `novelty` option: go and face the nearest seen thing whose outcomes it cannot predict yet (information as a goal: the epistemic drive of active inference), where babbling takes over. It is resolved once that thing is predictable, and its value is learned like any other option.
 - **Learning:** every step `model.learn(...)` with the world-anchored target (read from the map after `observe`); `end_episode` calls `model.sleep()`. Subgoal values learn as in A.
 
 ### 4.4 Tier

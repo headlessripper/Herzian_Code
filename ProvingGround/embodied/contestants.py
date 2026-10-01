@@ -15,17 +15,19 @@ from dataclasses import dataclass
 from Core.config import setting
 from Core.system_msg import render
 from Executive_Drive.WorldModel.cognitive_map import CognitiveMap, Target
+from Executive_Drive.WorldModel.forward_model import CONFIDENT, ForwardModel
 from Executive_Drive.WorldModel.value import ValueSystem
 from ProvingGround.cognition.contestants import (CHAT_MAX_TOKENS, CHAT_WINDOW, HABIT_WEIGHT, TEMP_MAX,
                                                  TEMP_MIN, MindSandbox, parse_choice)
 
-from .grid import ACTIONS, describe_outcome, render_view
+from .grid import ACTIONS, describe_outcome, optic_flow, render_view
 
 GAMMA = setting("ALPHA_GRID_GAMMA", 0.9, "Discount on future reward between subgoals in the grid tier.")
 STEP_COST = setting("ALPHA_GRID_STEP_COST", 0.01, "Cost per step the grid organs learn from (time is effort).")
 TERMINAL = "end"
 INTERACT = {"key": "pickup", "ball": "pickup", "box": "pickup", "door": "toggle"}
 MAX_OPTION_TRIES = 8
+NOVELTY_TRIES = 10            # nearest unknown things tried when looking for a route to one
 
 
 class _Organs:
@@ -71,6 +73,7 @@ class _Option:
     reward: float = 0.0
     steps: int = 0
     used: bool = False
+    use: str | None = None              # how it will be used once faced
 
 
 class MapOrganContestant:
@@ -119,7 +122,18 @@ class MapOrganContestant:
         route = self.map.route(o.target)
         if route is None:
             return None
-        return route[0] if route else INTERACT.get(o.kind)
+        if route:
+            return route[0]
+        o.use = self._use_action(o)
+        return o.use
+
+    def _use_action(self, o: _Option) -> str | None:
+        """How to use a thing once facing it: innate for these organs."""
+        return INTERACT.get(o.kind)
+
+    def _observe(self, action, view) -> None:
+        self.map.note_action(action)
+        self.map.observe(view)
 
     def _start(self) -> bool:
         opts = self._options()
@@ -149,12 +163,11 @@ class MapOrganContestant:
     def feedback(self, action, view, reward, done) -> None:
         o = self.option
         if o is not None:
-            if action == INTERACT.get(o.kind) and self.map.front() == o.target.pos:
+            if o.use is not None and action == o.use and self.map.front() == o.target.pos:
                 o.used = True
             o.reward += reward
             o.steps += 1
-        self.map.note_action(action)
-        self.map.observe(view)
+        self._observe(action, view)
         if done and self.option is not None:
             self._finish(TERMINAL)
 
@@ -165,12 +178,96 @@ class MapOrganContestant:
         o = self.option
         if o is None:
             return "Your sense of place has no goal yet: look around."
-        what = {"frontier": "unexplored space", "goal": "the goal"}.get(
+        what = {"frontier": "unexplored space", "goal": "the goal",
+                "novelty": "something it cannot predict yet"}.get(
             o.kind, f"the {o.target.colour} {o.kind}".replace("  ", " "))
         return f"Your sense of place says: go to {what}; next step: {self.planned}."
 
     def close(self) -> None:
         self.organs.close()
+
+
+class PredictiveOrganContestant(MapOrganContestant):
+    """The map organs without innate physics: Alpha's predictive-coding network
+    learns what blocks it and how to use things from its own prediction errors
+    (a forward model), curiosity tries what it cannot yet predict (babbling),
+    and the map plans with what it has learned. Self-motion comes from optic
+    flow; sleep replays each episode."""
+    name = "predictive_organs"
+
+    def __init__(self, temperament, seed: int = 0):
+        super().__init__(temperament, seed)
+        self.model = ForwardModel()
+        self.map = CognitiveMap(physics=self.model)
+        self.episode_accuracy: list = []
+        self._view = None
+
+    def begin_episode(self, view) -> None:
+        super().begin_episode(view)
+        self._view = view
+
+    def _use_action(self, o) -> str | None:
+        if o.kind == "novelty":
+            return None                                 # facing it, curiosity takes over
+        return self.model.use_action(self.map.cells.get(o.target.pos), self.map.carrying)
+
+    def _unknown(self, cell) -> bool:
+        return max(self.model.uncertainty(cell, self.map.carrying, a) for a in ACTIONS) > CONFIDENT
+
+    def _novelty(self):
+        """The nearest seen thing whose outcomes it cannot predict yet: information
+        is a goal in itself (the epistemic drive of active inference)."""
+        here = self.map.pos
+        near = sorted((abs(p[0] - here[0]) + abs(p[1] - here[1]), p) for p, c in self.map.cells.items()
+                      if p != here and c.kind != "unseen" and self._unknown(c))
+        for _, p in near[:NOVELTY_TRIES]:
+            c = self.map.cells[p]
+            t = Target("novelty", p, c.colour, c.state)
+            r = self.map.route(t)
+            if r is not None:
+                return t, r
+        return None
+
+    def _options(self) -> dict:
+        out = super()._options()
+        best = self._novelty()
+        if best is not None:
+            out["novelty"] = best
+        return out
+
+    def _resolved(self, o) -> bool:
+        if o.kind == "novelty":
+            cell = self.map.cells.get(o.target.pos)
+            return cell is None or not self._unknown(cell)
+        return super()._resolved(o)
+
+    def act(self, view) -> str:
+        self._view = view
+        cell, carrying = self.map.cells.get(self.map.front()), self.map.carrying
+        doubt = {a: self.model.uncertainty(cell, carrying, a) for a in ACTIONS}
+        most = max(doubt.values())
+        if most > CONFIDENT:                            # babble: find out what this does
+            self.planned = self.organs.rng.choice([a for a, d in doubt.items() if d == most])
+            return self.planned
+        return super().act(view)
+
+    def _observe(self, action, view) -> None:
+        front, cell, carrying = self.map.front(), self.map.cells.get(self.map.front()), self.map.carrying
+        moved = False
+        if action == "forward":
+            moved = optic_flow(self._view, view)
+            if moved is None:                           # vision can't tell: trust the model
+                moved = self.model.predict(cell, carrying, "forward").move >= 0.5
+        self.map.note_action(action)
+        self.map.observe(view, moved=moved)
+        after = cell if moved else self.map.cells.get(front)
+        self.model.learn(cell, carrying, action, moved, after, view.carrying)
+        self._view = view
+
+    def end_episode(self) -> None:
+        super().end_episode()
+        self.episode_accuracy.append(self.model.take_accuracy())
+        self.model.sleep()
 
 
 class RawOrganContestant:
