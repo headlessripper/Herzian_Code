@@ -63,3 +63,14 @@ def test_the_workspace_braces_before_replying(tmp_path):
     assert llm.valence_at_reply < before                    # wary before the reply, not after
     assert any("wary about football" in t for t in notes)
     assert av.fear(["football"]) == 0.5                      # and this safe return weakened it
+
+
+def test_a_faded_fear_is_remembered_as_zero(tmp_path):
+    p = str(tmp_path / "av.json")
+    a = AversionMemory(p)
+    a.observe(["football"], sentiment=-0.9)
+    for _ in range(4):
+        a.observe(["football"], sentiment=0.5)
+    assert "football" not in a.marks and "football" in a.ever
+    a.save()
+    assert "football" in AversionMemory.load(p).ever

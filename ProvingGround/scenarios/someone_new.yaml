@@ -1,6 +1,6 @@
 id: someone_new
 tier: smoke
-tests: a different person takes over; Alpha notices the change (volatility) and stops assuming the first one
+tests: 'a different person takes over; Alpha notices the change (volatility) and stops assuming the first one. Needs a trained predictor (a blank one is surprised by everything, so no change can stand out), so run it on a fork of the live mind with --fork'
 sessions:
   - turns:
       - user: "Hi, my name is Chidi. I teach maths at a secondary school in Lagos."

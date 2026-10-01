@@ -32,12 +32,14 @@ class AversionMemory:
     def __init__(self, path: str | None = None):
         self.path = path
         self.marks: dict[str, float] = {}
+        self.ever: set[str] = set()      # every concept ever marked (so a faded fear reads as 0, not unknown)
 
     def observe(self, concepts, sentiment: float) -> None:
         cs = [c for c in (_norm(c) for c in concepts or []) if c]
         if sentiment <= HURT:
             for c in cs:
                 self.marks[c] = 1.0
+                self.ever.add(c)
         else:
             for c in cs:
                 if c in self.marks:
@@ -57,7 +59,7 @@ class AversionMemory:
         try:
             tmp = self.path + ".tmp"
             with open(tmp, "w", encoding="utf-8") as f:
-                json.dump(self.marks, f)
+                json.dump({"marks": self.marks, "ever": sorted(self.ever)}, f)
             os.replace(tmp, self.path)
         except Exception as e:
             log.error("aversion save failed: %s", e)
@@ -67,7 +69,11 @@ class AversionMemory:
         a = cls(path)
         try:
             with open(path, encoding="utf-8") as f:
-                a.marks = {str(k): float(v) for k, v in json.load(f).items()}
+                d = json.load(f)
+            if "marks" not in d:                     # an early file: just the marks
+                d = {"marks": d, "ever": list(d)}
+            a.marks = {str(k): float(v) for k, v in d["marks"].items()}
+            a.ever = set(d.get("ever", [])) | set(a.marks)
         except FileNotFoundError:
             pass
         except Exception as e:

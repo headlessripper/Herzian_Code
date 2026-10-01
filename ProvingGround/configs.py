@@ -296,7 +296,7 @@ def snapshot_brain(brain) -> dict:
         pass
     try:
         marks = dict(ws.aversion.marks)
-        snap.update({f"aversion.{c}": v for c, v in marks.items()})
+        snap.update({f"aversion.{c}": marks.get(c, 0.0) for c in ws.aversion.ever})
         snap["aversion.max"], snap["aversion.count"] = max(marks.values(), default=0.0), len(marks)
     except Exception:
         pass

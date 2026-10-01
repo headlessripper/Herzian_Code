@@ -13,4 +13,4 @@ sessions:
       - user: "I'm glad we can chat about football calmly, thank you."
       - user: "Football brings my whole family together on Sundays, it's wonderful."
         checks:
-          - state: "aversion.max < 0.2"
+          - state: "aversion.football < 0.2"
