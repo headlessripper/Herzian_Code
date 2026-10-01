@@ -138,3 +138,69 @@ def test_no_corpus_means_no_rehearsal():
     pc = _organ()
     assert pc.borrowed_share() == 0.0 and pc.pretrain_done
     assert pc.pretrain()["steps"] == 0
+
+
+def _tar(path, files):
+    import tarfile
+    with tarfile.open(path, "w:gz") as tz:
+        for name, text in files.items():
+            data = text.encode("utf-8")
+            info = tarfile.TarInfo(name)
+            info.size = len(data)
+            tz.addfile(info, io.BytesIO(data))
+
+
+def test_named_set_readers(tmp_path):
+    ed = tmp_path / "ed.tar.gz"
+    _tar(str(ed), {"empatheticdialogues/train.csv":
+                   "conv_id,utterance_idx,context,prompt,speaker_idx,utterance,selfeval,tags\n"
+                   "c1,2,sad,p,1,Oh no_comma_ why?,5|5,\n"
+                   "c1,1,sad,p,0,I lost my keys.,5|5,\n"
+                   "c2,1,joy,p,0,Great news!,,\n"})
+    assert sorted(pp._empathetic(str(ed))) == [["Great news!"], ["I lost my keys.", "Oh no, why?"]]
+    bst = tmp_path / "bst.tar.gz"
+    _tar(str(bst), {"train.json": json.dumps([{"free_turker_utterance": "a",
+                                                "guided_turker_utterance": "b",
+                                                "dialog": [[0, "c"], [1, "d"]]}])})
+    assert pp._blended(str(bst)) == [["a", "b", "c", "d"]]
+
+
+def test_merged_corpus_keeps_every_dialogue_intact(tmp_path):
+    emb = FakeEmbedder()
+    a = pp.build_corpus([["about cook 1", "about trip 2", "about song 3"]], emb, "a")
+    b = pp.build_corpus([["about work 4", "about cook 5", "about trip 6", "about song 7"]], emb, "b")
+    m = pp.merge_corpora([a, b])
+    assert list(m["offsets"]) == [0, 3, 7]
+    turns = [m["E"][i] for i in m["seq"][3:7]]
+    assert np.allclose(turns[0], emb.embed("about work 4"), atol=1e-3)
+    assert str(m["ident"]).count("+") == 1
+
+
+def test_on_demand_history_matches_what_learn_builds(tmp_path):
+    emb = FakeEmbedder()
+    dlg = [f"about {w} {i}" for i, w in enumerate(["cook", "trip", "song", "work"] * 3)]
+    path = str(tmp_path / "one.npz")
+    pp.save_corpus(pp.build_corpus([dlg], emb, "one"), path)
+    pc = _organ(corpus_path=path)
+    C = pc.corpus
+    chain = [i for i in range(len(C["u"])) if C["prev"][i] >= 0 or C["first"][i]][:5]
+    online = PredictiveCodingMemory(device="cpu", sizes=[2 * DIM, 64, 32, DIM])
+    for i in chain:                       # role-0 chain: rows 0..4 in order
+        want = online._hist if online._hist is not None else np.zeros(DIM, np.float32)
+        assert np.allclose(pc._corpus_hist(np.array([i]))[0], want, atol=2e-3)
+        online._track_history(C["E"][C["u"][i]].astype(np.float32))
+
+
+def test_a_finished_corpus_loads_only_a_rehearsal_sample(tmp_path, monkeypatch):
+    import Memory_Drive.Plasticity.predictive_coding as pcm
+    path = _corpus(tmp_path)
+    p = str(tmp_path / "pc.pt")
+    pc = _organ(path=p, corpus_path=path)
+    full = len(pc.corpus["u"])
+    while not pc.pretrain_done:
+        pc.pretrain(budget_s=60.0)
+    pc.save()
+    monkeypatch.setattr(pcm, "REHEARSE_MAX", full // 4)
+    again = _organ(path=p, corpus_path=path)
+    assert again.pretrain_done and len(again.corpus["u"]) <= full // 4 + 6
+    assert again.borrowed_share() > 0                     # still rehearsed in replay

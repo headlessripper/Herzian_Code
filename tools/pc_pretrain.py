@@ -1,8 +1,16 @@
 """Phase 7.6b: pretrain the predictive organ on other people's conversations.
 
-  python tools/pc_pretrain.py prepare                      # download DailyDialog, embed it
-  python tools/pc_pretrain.py prepare --source FILE_OR_DIR # your own dialogues instead
-  python tools/pc_pretrain.py eval                         # fresh organs: pretrained vs not
+  python tools/pc_pretrain.py prepare                       # all recommended sets (below)
+  python tools/pc_pretrain.py prepare --source dailydialog  # one named set
+  python tools/pc_pretrain.py prepare --source FILE_OR_DIR  # your own dialogues (repeatable)
+  python tools/pc_pretrain.py eval                          # fresh organs: pretrained vs not
+
+Named sets (downloaded into data/corpora on first use): dailydialog (13k
+everyday chats, CC BY-NC-SA 4.0), topicalchat (8.6k open-domain chats,
+CDLA-Sharing-1.0), empatheticdialogues (25k chats about feelings, CC BY-NC 4.0),
+blendedskilltalk (7k chats mixing persona, empathy and knowledge; non-commercial
+research). `recommended` = all four. Each set is embedded once and cached as
+data/corpora/<set>.<model>.npz; the corpus file merges the sets asked for.
 
 `prepare` reads dialogues, embeds every utterance with Alpha's own embedder
 and writes the corpus file (ALPHA_PC_PRETRAIN_CORPUS, default
@@ -32,9 +40,11 @@ import json
 import os
 import re
 import sys
+import tarfile
 import time
 import urllib.request
 import zipfile
+from collections import defaultdict
 
 import numpy as np
 
@@ -47,6 +57,15 @@ from Memory_Drive.Plasticity.predictive_coding import CORPUS
 DAILYDIALOG_URL = setting("ALPHA_PC_DAILYDIALOG_URL",
                           "https://huggingface.co/datasets/ConvLab/dailydialog/resolve/main/data.zip",
                           "Where `pc_pretrain.py prepare` downloads DailyDialog from (CC BY-NC-SA 4.0).")
+TOPICALCHAT_URL = setting("ALPHA_PC_TOPICALCHAT_URL",
+                          "https://raw.githubusercontent.com/alexa/Topical-Chat/master/conversations/train.json",
+                          "Where `pc_pretrain.py prepare` downloads Topical-Chat from (CDLA-Sharing-1.0).")
+EMPATHETIC_URL = setting("ALPHA_PC_EMPATHETIC_URL",
+                         "https://dl.fbaipublicfiles.com/parlai/empatheticdialogues/empatheticdialogues.tar.gz",
+                         "Where `pc_pretrain.py prepare` downloads EmpatheticDialogues from (CC BY-NC 4.0).")
+BST_URL = setting("ALPHA_PC_BST_URL",
+                  "http://parl.ai/downloads/blended_skill_talk/blended_skill_talk.tar.gz",
+                  "Where `pc_pretrain.py prepare` downloads BlendedSkillTalk from (research only).")
 MAX_DIALOGUES = setting("ALPHA_PC_PRETRAIN_MAX_DIALOGUES", 0,
                         "Most dialogues `prepare` embeds (0 = all).")
 MIN_TURNS = setting("ALPHA_PC_PRETRAIN_MIN_TURNS", 3, "Dialogues shorter than this are skipped.")
@@ -57,6 +76,50 @@ EVAL_BUDGET_S = setting("ALPHA_PC_PRETRAIN_EVAL_BUDGET_S", 600.0,
 DOWNLOAD_DIR = os.path.join(ROOT, "data", "corpora")
 _TURN_KEYS = ("turns", "dialog", "dialogue", "utterances", "messages", "content")
 _TEXT_KEYS = ("utterance", "text", "message", "value")
+
+
+def _empathetic(path: str) -> list[list[str]]:
+    """EmpatheticDialogues: CSV rows (conv_id, utterance_idx, ..., utterance at
+    column 5) with commas escaped as _comma_, in train/valid/test."""
+    convs = defaultdict(list)
+    with tarfile.open(path) as tz:
+        for m in tz.getmembers():
+            if not m.name.endswith(".csv"):
+                continue
+            lines = tz.extractfile(m).read().decode("utf-8", errors="replace").splitlines()
+            for line in lines[1:]:
+                f = line.split(",")
+                if len(f) < 6 or not f[1].isdigit():
+                    continue
+                convs[(m.name, f[0])].append((int(f[1]), clean(f[5].replace("_comma_", ","))))
+    return [[u for _, u in sorted(v)] for v in convs.values()]
+
+
+def _blended(path: str) -> list[list[str]]:
+    """BlendedSkillTalk: two seed utterances, then [speaker, text] pairs."""
+    out = []
+    with tarfile.open(path) as tz:
+        for name in ("train.json", "valid.json", "test.json"):
+            try:
+                data = json.loads(tz.extractfile(tz.getmember(name)).read())
+            except KeyError:
+                continue
+            for d in data:
+                turns = [d.get("free_turker_utterance"), d.get("guided_turker_utterance")]
+                turns += [t[1] for t in d.get("dialog", []) if isinstance(t, list) and len(t) == 2]
+                turns = [clean(t) for t in turns if isinstance(t, str) and t.strip()]
+                if turns:
+                    out.append(turns)
+    return out
+
+
+# name -> (url, cached file name, reader)
+PRESETS = {
+    "dailydialog": (DAILYDIALOG_URL, "dailydialog.zip", None),
+    "topicalchat": (TOPICALCHAT_URL, "topicalchat_train.json", None),
+    "empatheticdialogues": (EMPATHETIC_URL, "empatheticdialogues.tar.gz", _empathetic),
+    "blendedskilltalk": (BST_URL, "blended_skill_talk.tar.gz", _blended),
+}
 
 
 def corpus_path(path: str | None = None) -> str:
@@ -171,10 +234,9 @@ def read_dialogues(path: str) -> list[list[str]]:
         return _from_bytes(path, f.read())
 
 
-def download(url: str, dest_dir: str = DOWNLOAD_DIR) -> str:
+def download(url: str, dest_dir: str = DOWNLOAD_DIR, name: str | None = None) -> str:
     os.makedirs(dest_dir, exist_ok=True)
-    name = "dailydialog.zip" if url == DAILYDIALOG_URL else os.path.basename(url.split("?")[0])
-    dest = os.path.join(dest_dir, name)
+    dest = os.path.join(dest_dir, name or os.path.basename(url.split("?")[0]))
     if os.path.exists(dest):
         print(f"using cached {dest}")
         return dest
@@ -230,6 +292,56 @@ def build_corpus(dialogues, embedder, source: str) -> dict:
             "offsets": np.asarray(offsets, dtype=np.int64),
             "model": np.asarray(str(model)), "source": np.asarray(source),
             "ident": np.asarray(f"{os.path.basename(source)}:{len(dialogues)}:{len(seq)}:{model}")}
+
+
+def merge_corpora(parts: list[dict]) -> dict:
+    """One corpus from several: utterance tables stacked, indices shifted."""
+    if len(parts) == 1:
+        return parts[0]
+    E, seq, offsets, shift, base = [], [], [np.zeros(1, np.int64)], 0, 0
+    for c in parts:
+        E.append(c["E"])
+        seq.append(c["seq"].astype(np.int64) + shift)
+        offsets.append(c["offsets"][1:].astype(np.int64) + base)
+        shift += len(c["E"])
+        base += len(c["seq"])
+    models = {str(c["model"]) for c in parts}
+    return {"E": np.concatenate(E), "seq": np.concatenate(seq).astype(np.int32),
+            "offsets": np.concatenate(offsets).astype(np.int64),
+            "model": np.asarray("+".join(sorted(models))),
+            "source": np.asarray("+".join(str(c["source"]) for c in parts)),
+            "ident": np.asarray("+".join(str(c["ident"]) for c in parts))}
+
+
+def load_saved(path: str) -> dict:
+    with np.load(path, allow_pickle=False) as z:
+        return {k: z[k] for k in z.files}
+
+
+def prepare_one(source: str, embedder) -> dict | None:
+    """A named set (downloaded and cached) or a file/dir/URL, embedded."""
+    model = getattr(embedder, "model_name", type(embedder).__name__)
+    if source in PRESETS:
+        url, fname, reader = PRESETS[source]
+        cache = os.path.join(DOWNLOAD_DIR, f"{source}.{model}.npz")
+        if os.path.exists(cache):
+            print(f"{source}: using cached embeddings {cache}")
+            return load_saved(cache)
+        path = download(url, name=fname)
+        dialogues = reader(path) if reader else read_dialogues(path)
+        print(f"{source}: ", end="")
+        corpus = build_corpus(dialogues, embedder, source)
+        save_corpus(corpus, cache)
+        return corpus
+    path = download(source) if source.startswith(("http://", "https://")) else source
+    if not os.path.exists(path):
+        print(f"no such file or directory: {path}")
+        return None
+    dialogues = read_dialogues(path)
+    if not dialogues:
+        print(f"no dialogues found in {path}")
+        return None
+    return build_corpus(dialogues, embedder, path)
 
 
 def save_corpus(corpus: dict, path: str) -> None:
@@ -328,7 +440,7 @@ def _copy_weights(src, dst) -> None:
     """Start `dst` from `src`'s pretrained state (weights, scaling, anchor)."""
     dst.W = [None] + [w.clone() for w in src.W[1:]]
     dst.b = [None] + [b.clone() for b in src.b[1:]]
-    for k in ("_in_mu", "_in_var", "ema_target", "_a_num", "_a_den", "_pre_steps"):
+    for k in ("_in_mu", "_in_var", "ema_target", "_a_num", "_a_den", "_pre_steps", "_pre_complete"):
         v = getattr(src, k)
         setattr(dst, k, v.copy() if isinstance(v, np.ndarray) else v)
 
@@ -338,8 +450,9 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser()
     sub = ap.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("prepare", help="read + embed dialogues into the corpus file")
-    p.add_argument("--source", default="dailydialog",
-                   help="'dailydialog' (download) or a dialogue file/dir/URL")
+    p.add_argument("--source", action="append", default=None,
+                   help="'recommended' (default), a set name (" + ", ".join(PRESETS)
+                        + ") or a dialogue file/dir/URL; repeatable")
     p.add_argument("--out", default=None, help=f"corpus file (default {CORPUS})")
     e = sub.add_parser("eval", help="fresh organs with vs without pretraining")
     e.add_argument("--corpus", default=None)
@@ -348,23 +461,20 @@ def main(argv=None) -> int:
     if args.cmd == "eval":
         return evaluate(corpus_path(args.corpus), args.budget)
 
-    src = args.source
-    if src == "dailydialog":
-        src = download(DAILYDIALOG_URL)
-    elif src.startswith(("http://", "https://")):
-        src = download(src)
-    if not os.path.exists(src):
-        print(f"no such file or directory: {src}")
-        return 2
-    dialogues = read_dialogues(src)
-    if not dialogues:
-        print(f"no dialogues found in {src}")
-        return 2
+    sources = []
+    for src in args.source or ["recommended"]:
+        sources += list(PRESETS) if src == "recommended" else [src]
     from Memory_Drive.GraphMemory.embeddings import get_default_embedder
-    corpus = build_corpus(dialogues, get_default_embedder(), src)
+    emb = get_default_embedder()
+    parts = [c for c in (prepare_one(src, emb) for src in sources) if c is not None]
+    if not parts:
+        return 2
+    corpus = merge_corpora(parts)
     out = corpus_path(args.out)
     save_corpus(corpus, out)
-    print(f"wrote {out} ({os.path.getsize(out) / 1e6:.1f} MB): Alpha pretrains on it while asleep")
+    n_dlg = len(corpus["offsets"]) - 1
+    print(f"wrote {out} ({os.path.getsize(out) / 1e6:.1f} MB, {n_dlg} dialogues, "
+          f"{len(corpus['seq'])} turns from {', '.join(sources)}): Alpha pretrains on it while asleep")
     return 0
 
 
