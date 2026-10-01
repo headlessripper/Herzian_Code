@@ -61,36 +61,42 @@ def _model_id(configs) -> str:
     return cortex_model_id()
 
 
-def run_cog_tier(store, *, configs=None, tasks=None, seed: int = 0, progress=None, notes: str = "",
-                 contestant_factory=None, model_id_fn=None) -> int:
+def _play_one(store, run_id, factory, tid, cfg, trial, seed) -> dict:
+    """One task x contestant x trial into the store. Never raises."""
+    counts = {"pass": 0, "fail": 0, "error": 0, "skip": 0}
+    try:
+        contestant = factory(cfg, seed)
+        try:
+            m = play(TASKS[tid](seed=seed), contestant)
+        finally:
+            contestant.close()
+        for name, ok, val in checks_for(tid, m):
+            outcome = "pass" if ok else "fail"
+            counts[outcome] += 1
+            store.add_result(run_id, tid, name, cfg, trial, outcome, val, 0.0, {"detail": m})
+    except Exception as e:
+        log.exception("cog %s/%s trial %d failed", tid, cfg, trial)
+        for name in check_names(tid):
+            counts["error"] += 1
+            store.add_result(run_id, tid, name, cfg, trial, "error", None, 0.0,
+                             {"detail": f"{type(e).__name__}: {e}"})
+    return counts
+
+
+def run_cog_tier(store, *, configs=None, tasks=None, seed: int = 0, trials: int = 1, progress=None,
+                 notes: str = "", contestant_factory=None, model_id_fn=None) -> int:
+    """Each trial plays fresh seeded sequences (seed, seed+1, ...), so pass rates
+    and values hold across draws rather than one lucky deck."""
     configs = list(configs or COG_CONFIGS)
     tasks = list(tasks or TASKS)
     factory = contestant_factory or default_factory
-    run_id = store.start_run("cog", 1, configs, notes=notes)
-    total, done = len(tasks) * len(configs), 0
-    for tid in tasks:
-        for cfg in configs:
-            counts = {"pass": 0, "fail": 0, "error": 0, "skip": 0}
-            try:
-                contestant = factory(cfg, seed)
-                try:
-                    m = play(TASKS[tid](seed=seed), contestant)
-                finally:
-                    contestant.close()
-                for name, ok, val in checks_for(tid, m):
-                    outcome = "pass" if ok else "fail"
-                    counts[outcome] += 1
-                    store.add_result(run_id, tid, name, cfg, 0, outcome, val, 0.0, {"detail": m})
-            except Exception as e:
-                log.exception("cog %s/%s failed", tid, cfg)
-                for name in check_names(tid):
-                    counts["error"] += 1
-                    store.add_result(run_id, tid, name, cfg, 0, "error", None, 0.0,
-                                     {"detail": f"{type(e).__name__}: {e}"})
-            done += 1
-            if progress:
-                progress({"event": "done", "scenario": tid, "config": cfg, "trial": 0,
-                          "done": done, "total": total, "run_id": run_id, **counts})
+    run_id = store.start_run("cog", trials, configs, notes=notes)
+    jobs = [(tid, cfg, t) for tid in tasks for cfg in configs for t in range(trials)]
+    for done, (tid, cfg, trial) in enumerate(jobs, 1):
+        counts = _play_one(store, run_id, factory, tid, cfg, trial, seed + trial)
+        if progress:
+            progress({"event": "done", "scenario": tid, "config": cfg, "trial": trial,
+                      "done": done, "total": len(jobs), "run_id": run_id, **counts})
     try:
         store.set_model(run_id, (model_id_fn or (lambda: _model_id(configs)))())
     except Exception:

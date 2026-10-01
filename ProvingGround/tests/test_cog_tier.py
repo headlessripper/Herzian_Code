@@ -46,3 +46,19 @@ def test_every_task_and_contestant_is_scored_into_the_store(tmp_path):
     assert store.run(rid)["tier"] == "cog" and store.run(rid)["finished"]
     assert len([e for e in events if e["event"] == "done"]) == 9
     assert COG_CONFIGS == ["organs", "bare_llm", "full"]
+
+
+def test_trials_play_different_seeds_and_aggregate(tmp_path):
+    store = ResultStore(str(tmp_path / "r.sqlite"))
+    seeds = []
+
+    def spy(config, seed):
+        seeds.append(seed)
+        return factory(config, seed)
+
+    rid = run_cog_tier(store, configs=["organs"], tasks=["igt"], trials=3, contestant_factory=spy,
+                       model_id_fn=lambda: "fake")
+    assert seeds == [0, 1, 2]
+    assert sorted(r["trial"] for r in store.results(rid)) == [0, 1, 2]
+    assert store.rates(rid)[("igt", "net_last40 > 0", "organs")]["n"] == 3
+    assert store.run(rid)["trials"] == 3

@@ -304,18 +304,21 @@ def _launch_pc(data):
 
 def _launch_cog(data):
     """Phase 9a: classic cognitive tasks, organs vs bare model vs full mind."""
+    from ProvingGround.__main__ import DEFAULT_TRIALS
     from ProvingGround.cognition.tier import COG_CONFIGS, run_cog_tier
     configs = [c for c in (data.get("configs") or []) if c in COG_CONFIGS] or COG_CONFIGS
     notes = str(data.get("notes") or "")[:200]
+    trials = int(data.get("trials") or DEFAULT_TRIALS["cog"])
 
     def fn():
         store = _store()
         try:
-            return {"run_id": run_cog_tier(store, configs=configs, progress=_progress, notes=notes)}
+            return {"run_id": run_cog_tier(store, configs=configs, trials=trials,
+                                           progress=_progress, notes=notes)}
         finally:
             store.close()
 
-    return _start_job("run", fn, tier="cog", configs=configs, trials=1, fork=None)
+    return _start_job("run", fn, tier="cog", configs=configs, trials=trials, fork=None)
 
 
 # ---- forks --------------------------------------------------------------------
