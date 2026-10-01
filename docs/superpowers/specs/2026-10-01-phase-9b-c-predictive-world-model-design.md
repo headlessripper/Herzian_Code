@@ -34,7 +34,7 @@ In 9b the map organs (approach A) solve every MiniGrid episode, but their physic
 - **Net:** `PredictiveCodingMemory(sizes=[21, ALPHA_FWD_HIDDEN, 17], eta=ALPHA_FWD_ETA, delta=False, center=False, heldout_frac=ALPHA_FWD_HELDOUT, device="cpu")`, path None (lives for one run).
 - `learn(cell, carrying, action, moved, cell_after, carrying_after) -> bool`: predict first (was it right?), then one local learning step. Records the prediction error per situation key `(cell category, carried, action)` as a running average (`ALPHA_FWD_ERROR_RATE`), unknown = 1.0.
 - `predict(cell, carrying, action) -> Prediction(move: float, cell: str, carrying: str)`.
-- `can_enter(cell, carrying) -> bool`: predicted move probability for `forward` ≥ 0.5. This is the `physics` the map uses.
+- `can_enter(cell, carrying) -> bool`: confident (uncertainty ≤ `ALPHA_FWD_CURIOSITY`) and predicted move probability for `forward` ≥ 0.5, so an untried kind of cell is never planned through. This is the `physics` the map uses.
 - `uncertainty(cell, carrying, action) -> float`: the running error for that situation.
 - `use_action(cell, carrying) -> str | None`: the action predicted to change that cell or what is carried (e.g. `toggle` on a locked door while carrying a key), if any is predicted to with confidence; None otherwise. Replaces A's innate key→pickup, door→toggle table.
 - `sleep()`: between episodes, `replay()` of the network's own buffer, with its held-out guard (rolled back if it hurts).
@@ -54,7 +54,7 @@ A subclass of `MapOrganContestant` that differs in three places:
 
 ## 5. Settings
 
-`ALPHA_FWD_HIDDEN` (32), `ALPHA_FWD_ETA` (0.2), `ALPHA_FWD_HELDOUT` (0.1), `ALPHA_FWD_ERROR_RATE` (0.3), `ALPHA_FWD_CURIOSITY` (0.25), `ALPHA_GRID_MATCH_MARGIN` (0.05).
+`ALPHA_FWD_HIDDEN` (32), `ALPHA_FWD_ETA` (0.2), `ALPHA_FWD_HELDOUT` (0.1), `ALPHA_FWD_ERROR_RATE` (0.5: a situation is known after about three right predictions), `ALPHA_FWD_CURIOSITY` (0.25), `ALPHA_FWD_SLEEP_S` (1.0, replay budget per sleep), `ALPHA_GRID_MATCH_MARGIN` (0.05).
 
 ## 6. Testing
 
