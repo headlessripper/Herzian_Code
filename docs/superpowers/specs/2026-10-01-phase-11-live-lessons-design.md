@@ -29,6 +29,7 @@ The locus coeruleus signals *unexpected* uncertainty: surprise beyond what is no
   - **Learning:** the predictor's learn step uses `eta * (1 + ALPHA_VOL_LEARN_GAIN * v)` (a temporary `eta_scale` argument; v3 keeps its own rate otherwise).
   - **Feeling:** `affect.update` adds `ALPHA_VOL_AROUSAL * v` to arousal (alert, not calm).
 - Workspace: `_reflect` updates the monitor right after the predictor's surprise; narrates "something changed" when it crosses `high`.
+- **Broken beliefs** (found live): conversation surprise from the predictor is nearly flat (0.86-1.0 per turn even when trained, a blank sandbox predictor 1.0 every turn), and sentence embeddings track topic, not speaker, so neither showed a new person. Noradrenaline signals surprise in the model that is actually wrong, so the per-turn appraisal now also sees what Alpha believes about the speaker and reports `contradicts` (0..1, e.g. "they say they are someone else"). At `ALPHA_VOL_BELIEF_MIN` (0.5) or more, `VolatilityMonitor.jolt` raises volatility at once (`ALPHA_VOL_BELIEF_GAIN`, no warm-up), before the reply. The cortex only reads; the decision stays in the organ.
 
 ### 3.2 Curiosity from learning progress (`Motivation_Drive/Drives/progress.py`, `LearningProgress`)
 Curiosity in the gridworld only worked once it aimed at what the organ *could not predict yet*; children prefer what they are getting better at, not pure noise (Oudeyer & Kaplan's learning progress; Gottlieb et al., 2013).

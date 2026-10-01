@@ -198,6 +198,10 @@ class UserModel:
                 continue  # never let one bad record break the summary
         return live
 
+    def beliefs(self, now: float | None = None) -> list[str]:
+        """The live facts about the user, plain (for the appraisal to check a turn against)."""
+        return [r["text"] for r in self._live_facts(time.time() if now is None else now)]
+
     def summary(self, now: float | None = None, uncertain: bool = False,
                 changed_at: float | None = None) -> str:
         """uncertain: something seems to have changed (volatility is high), so the

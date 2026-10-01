@@ -28,6 +28,8 @@ DECAY = setting("ALPHA_VOL_DECAY", 0.15, "How fast volatility relaxes per turn."
 WARMUP = setting("ALPHA_VOL_WARMUP", 5, "Turns before volatility can rise (the usual surprise is still unknown).")
 HIGH = setting("ALPHA_VOL_HIGH", 0.5, "Volatility at which Alpha treats its picture of things as out of date.")
 AROUSAL = setting("ALPHA_VOL_AROUSAL", 0.3, "Arousal added per unit of volatility (alert, not calm).")
+BELIEF_GAIN = setting("ALPHA_VOL_BELIEF_GAIN", 1.0, "Volatility added by a fully broken belief about the speaker.")
+BELIEF_MIN = setting("ALPHA_VOL_BELIEF_MIN", 0.5, "How strongly a turn must contradict a belief to count.")
 LEARN_GAIN = setting("ALPHA_VOL_LEARN_GAIN", 2.0, "Predictor learning-rate boost per unit of volatility.")
 
 
@@ -59,6 +61,16 @@ class VolatilityMonitor:
             self.dev += RATE * (abs(s - self.mean) - self.dev)
             self.mean += RATE * (s - self.mean)
         self.n += 1
+        if self.high and not was_high:
+            self.risen_at = time.time() if now is None else now
+        return self.level
+
+    def jolt(self, strength: float, now: float | None = None) -> float:
+        """A belief about the speaker was broken (they say they are someone
+        else): surprise in the model that is actually wrong, so volatility rises
+        at once, no warm-up and no comparison with the usual surprise."""
+        was_high = self.high
+        self.level = _clamp(self.level + BELIEF_GAIN * max(0.0, strength))
         if self.high and not was_high:
             self.risen_at = time.time() if now is None else now
         return self.level

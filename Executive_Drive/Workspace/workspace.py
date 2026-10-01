@@ -23,7 +23,8 @@ from Motivation_Drive.Reward.reward import RewardSignal
 from Core import telemetry
 from Core.config import setting
 from Core.system_msg import msg, render
-from Emotion_Drive.Arousal.volatility import AROUSAL as VOL_AROUSAL, LEARN_GAIN as VOL_LEARN_GAIN
+from Emotion_Drive.Arousal.volatility import AROUSAL as VOL_AROUSAL, BELIEF_MIN as VOL_BELIEF_MIN
+from Emotion_Drive.Arousal.volatility import LEARN_GAIN as VOL_LEARN_GAIN
 from Emotion_Drive.Affect.aversion import AROUSAL as FEAR_AROUSAL, VALENCE as FEAR_VALENCE
 
 # ---- settings (.env) ----------------------------------------------------------
@@ -239,13 +240,19 @@ class GlobalWorkspace:
         self._appraisal = None
         if self.appraiser is not None:
             try:
-                self._appraisal = self.appraiser.appraise(
+                known = ""
+                if getattr(self, "volatility", None) is not None and self.user_model is not None:
+                    known = "\n".join(f"- {b}" for b in self.user_model.beliefs())
+                self._appraisal = (self.appraiser.appraise(
                     user_text, recalled=[], history=self.working.as_context(),
-                    surprise=None)          # surprise is filled in _reflect; novelty here is 0
+                    surprise=None, known=known)          # surprise is filled in _reflect; novelty here is 0
+                    if known else self.appraiser.appraise(
+                    user_text, recalled=[], history=self.working.as_context(), surprise=None))
             except Exception as e:
                 log.error("appraisal failed: %s", e)
                 self._appraisal = None
         self._brace()
+        self._check_beliefs()
 
         cues = _keywords(user_text)
         if self.appraiser is not None:
@@ -585,6 +592,24 @@ class GlobalWorkspace:
         except Exception as e:
             log.error("learning progress failed: %s", e)
             return None
+
+    def _check_beliefs(self) -> None:
+        """Phase 11: a turn that breaks a belief about the speaker jolts volatility
+        before the reply, so Alpha already holds its picture of them loosely."""
+        vol = getattr(self, "volatility", None)
+        appraisal = getattr(self, "_appraisal", None)
+        if vol is None or appraisal is None:
+            return
+        try:
+            c = float(getattr(appraisal, "contradicts", 0.0) or 0.0)
+            if c >= VOL_BELIEF_MIN:
+                was = vol.high
+                vol.jolt(c)
+                vol.save()
+                if vol.high and not was:
+                    self._say_thought("that doesn't fit what I know about them: holding it loosely")
+        except Exception as e:
+            log.error("belief check failed: %s", e)
 
     def _brace(self) -> None:
         """Phase 11: a topic that hurt before comes back: wary before replying."""

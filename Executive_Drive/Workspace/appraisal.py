@@ -57,6 +57,7 @@ class Appraisal:
     needs_reasoning: bool = False
     relevance: float = 0.0
     degraded: bool = False
+    contradicts: float = 0.0       # Phase 11: the turn breaks a belief about the speaker
 
 
 class Appraiser:
@@ -65,12 +66,13 @@ class Appraiser:
         self.embedder = embedder
         self.max_tokens = max_tokens
 
-    def appraise(self, user_text, recalled, history, surprise=None) -> Appraisal:
+    def appraise(self, user_text, recalled, history, surprise=None, known: str = "") -> Appraisal:
         novelty = _clamp(surprise, 0.0, 1.0) if surprise is not None else 0.0
         relevance = self._relevance(user_text, recalled)
         try:
             data = self.llm.json(
-                f"Turn: {user_text}", system=_SYS,
+                f"Turn: {user_text}" + (f"\nWhat you believe about the speaker:\n{known}" if known else ""),
+                system=_SYS,
                 max_tokens=self.max_tokens, temperature=0.0,
             )
             if not isinstance(data, dict):
@@ -99,6 +101,7 @@ class Appraiser:
         sentiment = _clamp(data.get("sentiment", 0.0), -1.0, 1.0)
         salient = _str_list(data.get("salient_facts"), _MAX_FACTS)
         needs_reasoning = bool(data.get("needs_reasoning", False))
+        contradicts = _clamp(data.get("contradicts", 0.0), 0.0, 1.0) if known else 0.0
 
         # Encode pressure fuses the model's judgment with novelty and relevance.
         base = (ENCODE_BASE_MEANINGFUL if intent in {"problem", "self_disclosure", "request"}
@@ -110,6 +113,7 @@ class Appraiser:
             sentiment=sentiment, emotion=emotion, salient_facts=salient,
             worth_remembering=worth, novelty=novelty,
             needs_reasoning=needs_reasoning, relevance=relevance, degraded=False,
+            contradicts=contradicts,
         )
 
     def concepts_of(self, text) -> list[str]:
