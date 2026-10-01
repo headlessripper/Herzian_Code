@@ -10,6 +10,7 @@ step that lets Alpha `remember(text)` and have it become nodes and edges.
 from __future__ import annotations
 
 from Core.config import setting
+from Core.system_msg import msg
 
 from .llm import LocalLLM
 
@@ -18,18 +19,9 @@ CONCEPT_MAX_TOKENS = setting("ALPHA_EXTRACT_CONCEPT_MAX_TOKENS", 128,
 GRAPH_MAX_TOKENS = setting("ALPHA_EXTRACT_GRAPH_MAX_TOKENS", 256,
                            "Token budget for extracting a small knowledge graph from text.")
 
-_CONCEPT_SYS = (
-    "You extract the key entities and concepts from a sentence for a knowledge "
-    "graph. Return a JSON array of short lowercase noun phrases (people, things, "
-    "topics). No duplicates. 1 to 6 items."
-)
+_CONCEPT_SYS = msg("language/extract_concepts")
 
-_GRAPH_SYS = (
-    "You extract a small knowledge graph from text. Return JSON of the form "
-    '{"entities": ["..."], "relations": [["subject","relation","object"], ...]} '
-    "using short lowercase phrases. Relations are verbs/verb-phrases. Keep it to "
-    "the few clearest facts."
-)
+_GRAPH_SYS = msg("language/extract_graph")
 
 
 class LLMExtractor:

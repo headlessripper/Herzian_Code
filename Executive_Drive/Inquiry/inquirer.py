@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 
 from Core.config import setting
+from Core.system_msg import msg
 from Memory_Drive.Reading.reader import chunk
 
 PASSAGES = setting("ALPHA_LOOKUP_PASSAGES", 3, "Passages of an article Alpha reads per lookup.")
@@ -18,11 +19,8 @@ SEARCH_RESULTS = 3
 
 log = logging.getLogger("alpha.lookup")
 
-_QUERY_SYSTEM = ("You write web search queries. Reply with ONE short search query of at most 8 "
-                 "words and nothing else. Never include names or personal details about anyone "
-                 "in a conversation.")
-_FOLLOW_SYSTEM = ("You just learned some facts. List up to 2 short questions these facts make "
-                  "you want answered next, as JSON: {\"questions\": [...]}. An empty list is fine.")
+_QUERY_SYSTEM = msg("inquiry/search_query")
+_FOLLOW_SYSTEM = msg("inquiry/follow_up_questions")
 
 
 def _clean_query(text, fallback):

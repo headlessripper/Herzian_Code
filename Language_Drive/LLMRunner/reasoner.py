@@ -13,6 +13,7 @@ from Executive_Drive.CognitiveLoop.types import Decision, Percept
 from Executive_Drive.CognitiveLoop.working_memory import WorkingMemory
 
 from Core.config import setting
+from Core.system_msg import msg, render
 
 from .llm import LocalLLM
 
@@ -21,13 +22,7 @@ MAX_TOKENS = setting("ALPHA_REASONER_MAX_TOKENS", 128,
 CONFIDENCE = setting("ALPHA_REASONER_CONFIDENCE", 0.5,
                      "Confidence the cognitive loop assigns to a model-chosen action.")
 
-_SYS = (
-    "You are Alpha's reasoning cortex. Given the situation, recalled memory, the "
-    "goal, and a list of allowed actions, choose exactly one action from the list "
-    "and predict its outcome. Return JSON: "
-    '{"action": "<one of the allowed actions>", "predicted_outcome": "<short>", '
-    '"rationale": "<short>"}'
-)
+_SYS = msg("language/reasoner")
 
 
 class LLMReasoner:
@@ -56,13 +51,8 @@ class LLMReasoner:
             goal = g.description if g else None
 
         recalled = ", ".join(percept.recalled[:8]) or "(nothing)"
-        prompt = (
-            f"Situation: {percept.situation}\n"
-            f"Recalled from memory: {recalled}\n"
-            f"Goal: {goal or '(none)'}\n"
-            f"Allowed actions: {actions}\n"
-            "Choose one allowed action and predict the outcome."
-        )
+        prompt = render("language/reasoner_request", situation=percept.situation,
+                        recalled=recalled, goal=goal or "(none)", actions=str(actions))
         data = self.llm.json(prompt, system=self._system(), max_tokens=MAX_TOKENS)
 
         action = data.get("action") if isinstance(data, dict) else None

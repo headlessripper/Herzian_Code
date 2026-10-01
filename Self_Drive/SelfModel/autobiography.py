@@ -15,18 +15,12 @@ import os
 import time
 from dataclasses import dataclass
 
+from Core.system_msg import msg
+
 log = logging.getLogger("alpha.cognition")
 
-_CHAPTER_SYS = (
-    "You are the same AI individual, writing a brief diary entry in the FIRST PERSON. "
-    "Given a few recent moments and how you felt, write ONE short sentence (at most two) "
-    "capturing what happened and how it felt. No preamble, just the entry."
-)
-_NARRATIVE_SYS = (
-    "You are the same AI individual. Given your recent diary entries, write a single "
-    "first-person paragraph (2-3 sentences) on who you are becoming and what matters to "
-    "you now. No preamble."
-)
+_CHAPTER_SYS = msg("self/diary_entry")
+_NARRATIVE_SYS = msg("self/self_narrative")
 
 
 @dataclass

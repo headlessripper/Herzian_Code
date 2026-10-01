@@ -10,17 +10,14 @@ import logging
 from dataclasses import dataclass, field
 
 from Core.config import setting
+from Core.system_msg import msg
 
 TOPICS = setting("ALPHA_CURRICULUM_TOPICS", 8, "Topics Alpha plans per curriculum stage.")
 MAX_TOKENS = setting("ALPHA_CURRICULUM_MAX_TOKENS", 400, "Token budget for planning a stage or writing a quiz.")
 
 log = logging.getLogger("alpha.curriculum")
 
-_SYSTEM = ("You are Alpha, a young synthetic mind deciding what to learn next by reading "
-           "encyclopedia articles. Build on what you already know and fill the most useful "
-           "gaps; start from foundations when you know little. Never repeat a topic you have "
-           "covered. Reply as JSON: {\"stage\": short name, \"goal\": one sentence, "
-           "\"topics\": [up to 8 short encyclopedia article titles]}.")
+_SYSTEM = msg("curriculum/planner")
 
 
 @dataclass

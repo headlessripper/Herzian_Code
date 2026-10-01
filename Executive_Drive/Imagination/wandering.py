@@ -14,6 +14,7 @@ import random
 from dataclasses import dataclass
 
 from Core.config import setting
+from Core.system_msg import msg
 
 DREAM_MAX_TOKENS = setting("ALPHA_DREAM_MAX_TOKENS", 80, "Token budget for a wandering thought.")
 DREAM_TEMPERATURE = setting("ALPHA_DREAM_TEMPERATURE", 0.9, "Temperature for a wandering thought.")
@@ -26,11 +27,7 @@ log = logging.getLogger("alpha.cognition")
 
 DREAM_PREFIX = "A daydream of mine: "
 
-_SYS = (
-    "You are a mind quietly wandering. Given two unrelated ideas, have ONE short, "
-    "genuine first-person thought that connects them in a fresh or surprising way. "
-    "One or two sentences, no preamble."
-)
+_SYS = msg("imagination/daydream")
 
 
 @dataclass

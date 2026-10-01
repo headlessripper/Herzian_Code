@@ -9,6 +9,7 @@ import logging
 from dataclasses import dataclass
 
 from Core.config import setting
+from Core.system_msg import msg
 
 from .planner import MAX_TOKENS
 
@@ -16,9 +17,7 @@ PER_TOPIC = setting("ALPHA_CURRICULUM_QUIZ_PER_TOPIC", 2, "Quiz questions Alpha 
 
 log = logging.getLogger("alpha.curriculum")
 
-_SYSTEM = ("Write quiz questions that test recall of the given facts. Each answer must be a "
-           "short phrase copied word for word from one of the facts. Reply as JSON: "
-           "{\"items\": [{\"question\": ..., \"answer\": ...}]}.")
+_SYSTEM = msg("curriculum/quiz")
 
 
 @dataclass

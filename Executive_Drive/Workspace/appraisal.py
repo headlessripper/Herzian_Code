@@ -12,6 +12,7 @@ import logging
 from dataclasses import dataclass, field
 
 from Core.config import setting
+from Core.system_msg import msg
 
 log = logging.getLogger("alpha.appraisal")
 
@@ -26,17 +27,7 @@ RELEVANCE_RECALLED = setting("ALPHA_APPRAISAL_RELEVANCE_RECALLED", 5,
                              "Recalled memories compared against the turn for relevance.")
 _VALID_INTENTS = {"chat", "question", "problem", "request", "self_disclosure"}
 
-_SYS = (
-    "You read one turn of a conversation and report a compact JSON judgment of it. "
-    "Fields: intent (one of chat/question/problem/request/self_disclosure), "
-    "task_type (short label like math/definition/planning, or null), "
-    "concepts (2-8 short noun phrases naming the ideas in the turn), "
-    "sentiment (number -1..1, the speaker's tone), "
-    "emotion (one word for the felt tone, or null), "
-    "salient_facts (list of durable facts the speaker disclosed about themselves, "
-    "phrased plainly, e.g. 'surname is Great'; [] if none), "
-    "needs_reasoning (true if answering well requires step-by-step thought)."
-)
+_SYS = msg("workspace/appraisal")
 
 
 def _clamp(x, lo, hi):

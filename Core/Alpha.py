@@ -31,6 +31,7 @@ warnings.filterwarnings("ignore", category=UserWarning, module="comtypes")
 import threading
 
 from Core.paths import state_path, config_path, log_path, state_dir, library_dir
+from Core.system_msg import msg, render
 from Core import telemetry, statelock
 from Core.config import setting
 
@@ -257,10 +258,8 @@ def _name_category(child_names, llm):
     """One short category noun for a cluster of concepts, via the cortex. Fail-soft
     to '' (caller skips naming this cycle). No assistant framing in the prompt."""
     try:
-        prompt = ("Give ONE short lowercase category noun that names the shared idea "
-                  "behind these concepts. Reply with only the word.\n"
-                  + ", ".join(child_names[:8]))
-        raw = llm.ask(prompt, system="You label concepts with a single category word.",
+        prompt = render("core/category_namer", concepts=", ".join(child_names[:8]))
+        raw = llm.ask(prompt, system=msg("core/category_namer_system"),
                       max_tokens=NAMER_MAX_TOKENS, temperature=0.0) or ""
         word = raw.strip().strip(".").split()[0:1]
         return (word[0].lower() if word else "")
@@ -447,8 +446,7 @@ class Brain:
         # Let the current feeling color the tone (it shifted with the last
         # cycle's prediction error). Don't name it let it show.
         if persona and self.mind is not None and getattr(self.mind, "affect", None) is not None:
-            persona += (f"\n\nRight now you feel {self.mind.affect.emotion()}. "
-                        f"Let that color your tone naturally, without naming it.")
+            persona += "\n\n" + render("workspace/mood", feeling=self.mind.affect.emotion())
         prompt = f"{context}\n\nUser: {text}\n{name}:" if context else text
         reply = local_llm_chat(prompt, system=persona)
         if reply:
@@ -610,9 +608,8 @@ class Brain:
         if now - getattr(self, "_last_share", 0.0) < LOOKUP_SHARE_COOLDOWN_S:
             return
         self._last_share = now
-        seed = (f"You wondered: {inq.question} You just looked it up on Wikipedia "
-                f"({r.get('title')}) and learned: {' '.join((r.get('facts') or [])[:3])} "
-                "Share what you found in one short line, in your own voice.")
+        seed = render("core/share_lookup", question=inq.question, title=r.get("title"),
+                      facts=" ".join((r.get("facts") or [])[:3]))
         with self.mind_lock:
             line = self.workspace.self_initiate(seed)
         if line:
@@ -895,11 +892,7 @@ class Brain:
                 recent_text = "\n".join(f"- {e.text}" for e in epi.recent(k=GENERALIZE_EPISODES))
                 learned = 0
                 if recent_text.strip():
-                    facts = local_llm_chat(
-                        "From these recent moments, state at most two durable, general "
-                        "facts about the user or the world worth remembering long-term. "
-                        "One per line, no preamble. If nothing is worth it, reply 'none'.\n\n"
-                        + recent_text)
+                    facts = local_llm_chat(render("core/generalize", moments=recent_text))
                     for line in (facts or "").splitlines():
                         fact = line.strip("-* ").strip()
                         if fact and fact.lower() != "none" and len(fact) > GENERALIZE_MIN_FACT_CHARS:
@@ -982,8 +975,7 @@ class Brain:
                                 and self.workspace is not None
                                 and not self.suspended and not self.processing
                                 and self.drives.impulse() is not None):
-                            seed = (f"You just had a wandering thought: {dream.text} "
-                                    "Share it briefly, in your own voice.")
+                            seed = render("core/share_dream", dream=dream.text)
                             with self.mind_lock:
                                 line = self.workspace.self_initiate(seed)
                             if line:

@@ -13,6 +13,7 @@ import logging
 from dataclasses import dataclass
 
 from Core.config import setting
+from Core.system_msg import msg
 
 CHECK_MAX_TOKENS = setting("ALPHA_IMAGINE_CHECK_MAX_TOKENS", 60,
                            "Token budget for imagining how a draft reply will land.")
@@ -21,11 +22,7 @@ CHECK_TEMPERATURE = setting("ALPHA_IMAGINE_CHECK_TEMPERATURE", 0.3,
 
 log = logging.getLogger("alpha.cognition")
 
-_CHECK_SYS = (
-    "You briefly imagine how a reply will land. Given the user's message and a draft "
-    "reply, answer in ONE short sentence how the user is likely to react. If the draft "
-    "seems fine, reply exactly 'fine'."
-)
+_CHECK_SYS = msg("imagination/consequence_check")
 
 
 @dataclass
