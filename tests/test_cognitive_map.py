@@ -107,3 +107,32 @@ def test_following_frontiers_explores_until_the_goal_is_found():
                 steps += 1
             assert steps < env.max_steps
     env.close()
+
+
+class _Nothing:
+    @staticmethod
+    def can_enter(cell, carrying=None):
+        return False
+
+
+def test_physics_decide_what_routes_may_enter():
+    from Executive_Drive.WorldModel.cognitive_map import InnatePhysics
+    m = _map(["#####", "#..G#", "#####"], pos=(1, 1), d=0)
+    assert isinstance(m.physics, InnatePhysics)
+    m.physics = _Nothing()
+    assert m.route(Target("goal", (3, 1))) is None
+    assert m.frontier() == set() or all(abs(p[0] - 1) + abs(p[1] - 1) == 1 for p in m.frontier())
+
+
+def test_an_outside_movement_fact_overrides_the_rule():
+    class V:
+        cells = tuple(tuple(Cell("empty") for _ in range(7)) for _ in range(7))
+        direction, carrying = 0, None
+    m = CognitiveMap(physics=_Nothing())
+    m.observe(V())
+    m.note_action("forward")
+    m.observe(V(), moved=True)
+    assert m.pos == (1, 0)
+    m.note_action("forward")
+    m.observe(V(), moved=False)
+    assert m.pos == (1, 0)

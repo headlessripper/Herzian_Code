@@ -35,6 +35,15 @@ def passable(cell) -> bool:
                                  or (cell.kind == "door" and cell.state == "open"))
 
 
+class InnatePhysics:
+    """Built-in knowledge of what can be walked into (approach A). A learned
+    forward model can take its place: anything with can_enter(cell, carrying)."""
+
+    @staticmethod
+    def can_enter(cell, carrying=None) -> bool:
+        return passable(cell)
+
+
 def char(cell) -> str:
     return _DOOR_CHAR.get(cell.state, "d") if cell.kind == "door" else _CHAR.get(cell.kind, "?")
 
@@ -48,13 +57,18 @@ class Target:
 
 
 class CognitiveMap:
-    def __init__(self):
+    def __init__(self, physics=None):
+        self.physics = physics or InnatePhysics()
         self.clear()
 
     def clear(self) -> None:
         self.pos, self.dir, self.carrying = (0, 0), 0, None
         self.cells: dict[tuple, Cell] = {}
         self._pending = None
+
+    def _open(self, pos) -> bool:
+        cell = self.cells.get(pos)
+        return cell is not None and self.physics.can_enter(cell, self.carrying)
 
     def note_action(self, action: str) -> None:
         """The action just taken, integrated by the next observe()."""
@@ -70,10 +84,14 @@ class CognitiveMap:
         dx, dy = DIRS[self.dir]
         return (self.pos[0] + dx * f - dy * s, self.pos[1] + dy * f + dx * s)
 
-    def observe(self, view) -> None:
-        # a step forward succeeds only into a cell that was open (it was in view)
-        if self._pending == "forward" and passable(self.cells.get(self.front())):
-            self.pos = self.front()
+    def observe(self, view, moved: bool | None = None) -> None:
+        """moved: whether the last forward moved you, when something else knows
+        (optic flow); otherwise the innate rule decides."""
+        if self._pending == "forward":
+            if moved is None:
+                moved = passable(self.cells.get(self.front()))
+            if moved:
+                self.pos = self.front()
         self._pending = None
         self.dir, self.carrying = int(view.direction), view.carrying   # head direction is sensed
         for col in range(VIEW_SIZE):
@@ -87,7 +105,7 @@ class CognitiveMap:
         """Unknown cells next to known open floor: where looking would teach something."""
         out = set()
         for p, c in self.cells.items():
-            if passable(c) or p == self.pos:
+            if p == self.pos or self.physics.can_enter(c, self.carrying):
                 for dx, dy in DIRS:
                     n = (p[0] + dx, p[1] + dy)
                     if n not in self.cells:
@@ -117,7 +135,7 @@ class CognitiveMap:
             pos, d = queue.popleft()
             for act, nxt in (("left", (pos, (d - 1) % 4)), ("right", (pos, (d + 1) % 4)),
                              ("forward", (self.front(pos, d), d))):
-                if nxt in prev or (act == "forward" and not passable(self.cells.get(nxt[0]))):
+                if nxt in prev or (act == "forward" and not self._open(nxt[0])):
                     continue
                 prev[nxt] = ((pos, d), act)
                 if arrived(*nxt):
