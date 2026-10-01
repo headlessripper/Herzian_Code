@@ -417,6 +417,7 @@ class Brain:
         if self.background:
             threading.Thread(target=self._spontaneity_loop, daemon=True).start()
             threading.Thread(target=self._reading_loop, daemon=True).start()
+            threading.Thread(target=self._autobench_loop, daemon=True).start()
         import atexit
         atexit.register(self._shutdown_memory)  # durable memory flush on exit
 
@@ -639,6 +640,24 @@ class Brain:
             if va is not None and vb is not None:
                 out.append((va, vb))
         return out
+
+    def _autobench_loop(self):
+        """Phase 12-C: benchmark itself, when quiet, one check at a time, in a
+        separate process (see ProvingGround.autobench)."""
+        import time as _t
+        from ProvingGround.autobench import CHECK_S, QUIET_S, AutoBench, cortex_ok, on_mains
+        bench = AutoBench(state_path("autobench.json"))
+        while True:
+            _t.sleep(CHECK_S)
+            try:
+                quiet = (not self.processing
+                         and _t.time() - getattr(self, "_last_user_at", 0.0) >= QUIET_S)
+                started = bench.tick(_t.time(), quiet, on_mains(), cortex_ok())
+                if started:
+                    telemetry.record("bench", check=started)
+                    _ui("thought", f"benchmarking myself: {started}")
+            except Exception as e:
+                logging.error(f"Self-benchmark loop error: {e}")
 
     def _reading_loop(self):
         """Read on its own: passage after passage whenever nobody has spoken for a

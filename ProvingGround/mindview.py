@@ -190,12 +190,13 @@ def brain_view(state_dir: str, hours: float = BRAIN_HOURS, now: float | None = N
     now = time.time() if now is None else now
     since = now - float(hours) * 3600.0
     path = os.path.join(state_dir, "telemetry.sqlite")
-    ev = {k: telemetry.read(k, since=since, path=path) for k in ("turn", "read", "lookup", "consolidation", "pc")}
+    ev = {k: telemetry.read(k, since=since, path=path)
+          for k in ("turn", "read", "lookup", "consolidation", "pc", "bench")}
 
     start = int(since // 3600) * 3600
     n_hours = max(1, int((now - start) // 3600) + 1)
     timeline = {"hour": [start + 3600 * i for i in range(n_hours)],
-                **{k: [0] * n_hours for k in ("talk", "read", "search", "sleep", "dream")}}
+                **{k: [0] * n_hours for k in ("talk", "read", "search", "sleep", "dream", "bench")}}
 
     def bump(kind, ts):
         i = int((ts - start) // 3600)
@@ -207,6 +208,8 @@ def brain_view(state_dir: str, hours: float = BRAIN_HOURS, now: float | None = N
         bump("read", e["ts"])
     for e in ev["lookup"]:
         bump("search", e["ts"])
+    for e in ev["bench"]:
+        bump("bench", e["ts"])
     for e in ev["consolidation"]:
         bump("sleep", e["ts"])
         if e.get("dreamed"):

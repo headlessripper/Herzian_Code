@@ -39,6 +39,7 @@
   let runsCache = [];
   async function loadScorecard() {
     runsCache = await api("/api/console/runs?limit=100");
+    renderSelfBench(runsCache);
     const runs = runsCache.slice().reverse();     // oldest first for the chart
     const latest = runsCache[0];
     const kp = $("#kpis");
@@ -374,6 +375,29 @@
     });
   } catch (e) { /* no stream: polling still works */ }
 
+  // ---------------------------------------------------------------- self-benchmarks
+  function renderSelfBench(runs) {
+    const auto = runs.filter(r => (r.notes || "").startsWith("auto: ")).slice().reverse();   // oldest first
+    const rate = r => { const v = Object.values(r.config_means || {}); return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null; };
+    const checks = [...new Set(auto.map(r => r.notes.slice(6)))];
+    if (!auto.length) {
+      $("#selfbench").innerHTML = '<div class="empty">No self-benchmarks yet. The live mind runs them on its own once a day while it is quiet.</div>';
+      C.lineChart($("#selfbench-chart"), [], { empty: " " });
+      return;
+    }
+    $("#selfbench").innerHTML = `<table class="list"><tr><th>check</th><th>last run</th><th>pass rate</th><th>vs previous</th><th>runs</th></tr>` +
+      checks.map(c => {
+        const rs = auto.filter(r => r.notes.slice(6) === c);
+        const last = rs[rs.length - 1], prev = rs[rs.length - 2];
+        const now = rate(last), was = prev ? rate(prev) : null;
+        const delta = now !== null && was !== null ? now - was : null;
+        return `<tr><td>${esc(c)}</td><td>${when(last.started)}</td><td class="num">${now === null ? "—" : Math.round(now * 100) + "%"}</td>
+          <td class="num">${delta === null ? "—" : (delta > 0 ? "▲ " : delta < 0 ? "▼ " : "= ") + Math.round(Math.abs(delta) * 100) + " pts"}</td><td class="num">${rs.length}</td></tr>`;
+      }).join("") + "</table>";
+    C.lineChart($("#selfbench-chart"), checks.map(c => ({ name: c, values: auto.map(r => r.notes.slice(6) === c ? rate(r) : null) })),
+      { labels: auto.map(r => new Date(r.started * 1000).toLocaleDateString()), tipTitle: i => when(auto[i].started) + " · " + auto[i].notes.slice(6), yMin: 0, yMax: 1, empty: "No self-benchmarks yet." });
+  }
+
   // ---------------------------------------------------------------- brain
   function stackBars(host, hours, series) {
     host.innerHTML = "";
@@ -414,7 +438,8 @@
     const t = b.timeline;
     stackBars($("#activity-chart"), t.hour, [
       { name: "talking", values: t.talk }, { name: "reading", values: t.read }, { name: "searching", values: t.search },
-      { name: "sleeping", values: t.sleep }, { name: "dreaming", values: t.dream }]);
+      { name: "sleeping", values: t.sleep }, { name: "dreaming", values: t.dream },
+      { name: "benchmarking", values: t.bench || [] }]);
     const opts = (ts, extra) => Object.assign({
       labels: (ts || []).map(x => new Date(x * 1000).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })), tipTitle: i => (ts && ts[i]) ? when(ts[i]) : "" }, extra);
     const f = b.feeling;

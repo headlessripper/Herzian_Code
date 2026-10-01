@@ -34,6 +34,12 @@
       <section id="tab-scorecard" class="tab" role="tabpanel">
         <div class="kpis" id="kpis"></div>
         <div class="card">
+          <div class="card-h"><h2>Self-benchmarks</h2>
+          <p class="sub">What Alpha checks on its own every day while it is quiet: the predictor's curricula, the cognitive battery (organs only), a gridworld climb, and (plugged in, cortex up) the smoke scenarios on a copy of itself.</p></div>
+          <div id="selfbench"></div>
+          <div class="chart" id="selfbench-chart"></div>
+        </div>
+        <div class="card">
           <div class="card-h">
             <h2>What the mind adds over the bare cortex</h2>
             <p class="sub">Mind value = pass rate(full) − pass rate(bare LLM). Organ value = pass rate(full) − pass rate(organ off). Above zero means it helps.</p>
