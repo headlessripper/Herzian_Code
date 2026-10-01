@@ -50,3 +50,27 @@ def test_every_env_and_contestant_is_scored_into_the_store(tmp_path):
 def test_unknown_env_is_refused(tmp_path):
     with pytest.raises(ValueError):
         run_grid_tier(ResultStore(str(tmp_path / "r.sqlite")), envs=["fourrooms"], contestant_factory=factory)
+
+
+def test_matched_at():
+    from ProvingGround.embodied.tier import matched_at
+    ref = [0.9] * 6
+    assert matched_at([0.0, 0.0, 0.9, 0.9, 0.9, 0.9], ref) == 3
+    assert matched_at([0.0] * 6, ref) is None
+
+
+def test_predictive_organs_report_accuracy_and_when_they_matched_a(tmp_path):
+    from ProvingGround.embodied.contestants import PredictiveOrganContestant
+
+    def f(config, seed):
+        if config == "predictive_organs":
+            return PredictiveOrganContestant(TEMP, seed)
+        return factory(config, seed)
+    store = ResultStore(str(tmp_path / "r.sqlite"))
+    rid = run_grid_tier(store, configs=["map_organs", "predictive_organs"], envs=["empty"], episodes=4,
+                        contestant_factory=f, model_id_fn=lambda: "fake")
+    row = next(r for r in store.results(rid) if r["config"] == "predictive_organs")
+    import json
+    d = row["detail"]
+    d = (json.loads(d) if isinstance(d, str) else d)["detail"]
+    assert len(d["accuracy"]) == 4 and "matched_a_at" in d

@@ -83,3 +83,31 @@ def test_describe_outcome():
 
 def test_actions():
     assert ACTIONS == ["left", "right", "forward", "pickup", "toggle"]
+
+
+def test_optic_flow_is_never_wrong_and_ties_are_non_moves():
+    import random
+    from ProvingGround.embodied.grid import optic_flow
+    wrong = ties_moved = decided = 0
+    for name in ENVS:
+        env, rng = GridEnv(ENVS[name], 0), random.Random(3)
+        for ep in range(5):
+            v = env.reset(ep)
+            u = env.env.unwrapped
+            for _ in range(120):
+                a = rng.choice(["forward", "forward", "left", "right", "pickup", "toggle"])
+                p0 = tuple(int(x) for x in u.agent_pos)
+                v1, _, done = env.step(a)
+                if a == "forward":
+                    moved = tuple(int(x) for x in u.agent_pos) != p0
+                    seen = optic_flow(v, v1)
+                    if seen is None:
+                        ties_moved += moved
+                    else:
+                        decided += 1
+                        wrong += seen != moved
+                v = v1
+                if done:
+                    break
+        env.close()
+    assert decided > 100 and wrong == 0 and ties_moved == 0
