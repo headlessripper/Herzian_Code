@@ -1,0 +1,241 @@
+"""Who plays a gridworld (Phase 9b): Alpha's organs with the cognitive map,
+the organs without it, a random walker, the bare model and the full mind.
+
+Protocol: begin_episode(view), act(view) -> action, feedback(action, view,
+reward, done), end_episode(), close(); `invalid` counts unparseable answers."""
+from __future__ import annotations
+
+import hashlib
+import os
+import random
+import shutil
+import tempfile
+from dataclasses import dataclass
+
+from Core.config import setting
+from Executive_Drive.WorldModel.cognitive_map import CognitiveMap, Target
+from Executive_Drive.WorldModel.value import ValueSystem
+from ProvingGround.cognition.contestants import HABIT_WEIGHT, TEMP_MAX, TEMP_MIN
+
+from .grid import ACTIONS, render_view
+
+GAMMA = setting("ALPHA_GRID_GAMMA", 0.9, "Discount on future reward between subgoals in the grid tier.")
+STEP_COST = setting("ALPHA_GRID_STEP_COST", 0.01, "Cost per step the grid organs learn from (time is effort).")
+TERMINAL = "end"
+INTERACT = {"key": "pickup", "ball": "pickup", "box": "pickup", "door": "toggle"}
+MAX_OPTION_TRIES = 8
+
+
+class _Organs:
+    """Value (TD, volatility-adaptive) + habits + habit override, with Alpha's
+    temperament: exploration from Openness, gains and losses weighted."""
+
+    def __init__(self, temperament, seed: int, gamma: float):
+        from Executive_Drive.Agency.override import HabitOverride
+        from Memory_Drive.GraphMemory import GraphMemory
+        from Memory_Drive.GraphMemory.embeddings import HashingEmbedder
+        from Memory_Drive.Procedural.procedural import ProceduralMemory
+        self.t, self.rng = temperament, random.Random(seed)
+        self.value = ValueSystem(alpha=temperament.learning_rate, gamma=gamma)
+        self.override = HabitOverride()
+        self._tmp = tempfile.mkdtemp(prefix="grid_organs_")
+        self.memory = GraphMemory(os.path.join(self._tmp, "habits.sqlite"), embedder=HashingEmbedder())
+        self.habit = ProceduralMemory(self.memory)
+        self.temperature = TEMP_MIN + temperament.exploration * (TEMP_MAX - TEMP_MIN)
+
+    def choose(self, state: str, options: list[str]) -> str:
+        bonus = {a: HABIT_WEIGHT * self.habit.bias(state, a) * self.override.gate(state, a) for a in options}
+        return self.value.choose(state, options, self.temperature, self.rng, bonus)
+
+    def learn(self, state: str, action: str, reward: float, next_state: str) -> float:
+        r = reward * (self.t.reward_sensitivity if reward > 0 else self.t.threat_sensitivity)
+        rpe = self.value.update(state, action, r, next_state)
+        self.habit.reinforce(state, action, r)
+        self.override.observe(state, action, rpe)
+        return rpe
+
+    def close(self) -> None:
+        try:
+            self.memory.close()
+        finally:
+            shutil.rmtree(self._tmp, ignore_errors=True)
+
+
+@dataclass
+class _Option:
+    state: str
+    kind: str
+    target: Target
+    reward: float = 0.0
+    steps: int = 0
+    used: bool = False
+
+
+class MapOrganContestant:
+    """The cognitive map holds this episode's place; the value system chooses
+    subgoals (goal, key, door, unexplored space) and learns their worth across
+    episodes: the schema (Tse et al., 2007), over options (Botvinick et al., 2009)."""
+    name = "map_organs"
+
+    def __init__(self, temperament, seed: int = 0):
+        self.organs = _Organs(temperament, seed, GAMMA)
+        self.map = CognitiveMap()
+        self.option: _Option | None = None
+        self.planned = "left"
+        self.invalid = 0
+
+    def begin_episode(self, view) -> None:
+        self.map.clear()
+        self.map.observe(view)
+        self.option = None
+
+    def state(self) -> str:
+        doors = sorted({c.state for c in self.map.cells.values() if c.kind == "door"})
+        goal = any(c.kind == "goal" for c in self.map.cells.values())
+        carry = self.map.carrying.kind if self.map.carrying else "nothing"
+        return f"carry {carry}; doors {','.join(doors) or 'none'}; goal {'seen' if goal else 'unseen'}"
+
+    def _options(self) -> dict:
+        out = {}
+        for kind in sorted({t.kind for t in self.map.targets()}):
+            best = self.map.nearest(kind)
+            if best is not None:
+                out[kind] = best
+        return out
+
+    def _resolved(self, o: _Option) -> bool:
+        cell = self.map.cells.get(o.target.pos)
+        if o.kind == "frontier":
+            return cell is not None
+        if o.kind in INTERACT:
+            return o.used or cell is None or cell.kind != o.kind
+        return False                                   # the goal: arriving ends the episode
+
+    def _next_action(self, o: _Option) -> str | None:
+        if self._resolved(o):
+            return None
+        route = self.map.route(o.target)
+        if route is None:
+            return None
+        return route[0] if route else INTERACT.get(o.kind)
+
+    def _start(self) -> bool:
+        opts = self._options()
+        if not opts:
+            return False
+        s = self.state()
+        kind = self.organs.choose(s, list(opts))
+        self.option = _Option(s, kind, opts[kind][0])
+        return True
+
+    def _finish(self, next_state: str) -> None:
+        o, self.option = self.option, None
+        self.organs.learn(o.state, o.kind, o.reward - STEP_COST * o.steps, next_state)
+
+    def act(self, view) -> str:
+        self.planned = "left"                          # nothing known to go to: look around
+        for _ in range(MAX_OPTION_TRIES):
+            if self.option is None and not self._start():
+                break
+            a = self._next_action(self.option)
+            if a is not None:
+                self.planned = a
+                break
+            self._finish(self.state())
+        return self.planned
+
+    def feedback(self, action, view, reward, done) -> None:
+        o = self.option
+        if o is not None:
+            if action == INTERACT.get(o.kind) and self.map.front() == o.target.pos:
+                o.used = True
+            o.reward += reward
+            o.steps += 1
+        self.map.note_action(action)
+        self.map.observe(view)
+        if done and self.option is not None:
+            self._finish(TERMINAL)
+
+    def end_episode(self) -> None:
+        self.option = None
+
+    def gut_feeling(self) -> str:
+        o = self.option
+        if o is None:
+            return "Your sense of place has no goal yet: look around."
+        what = {"frontier": "unexplored space", "goal": "the goal"}.get(
+            o.kind, f"the {o.target.colour} {o.kind}".replace("  ", " "))
+        return f"Your sense of place says: go to {what}; next step: {self.planned}."
+
+    def close(self) -> None:
+        self.organs.close()
+
+
+class RawOrganContestant:
+    """The same organs without a map: TD over single actions keyed on the raw view.
+    The baseline for what the cognitive map adds."""
+    name = "raw_organs"
+
+    def __init__(self, temperament, seed: int = 0):
+        self.organs = _Organs(temperament, seed, GAMMA)
+        self.invalid = 0
+        self._s = TERMINAL
+
+    @staticmethod
+    def _state(view) -> str:
+        return "view " + hashlib.sha1(f"{view.direction}|{render_view(view)}".encode()).hexdigest()[:12]
+
+    def begin_episode(self, view) -> None:
+        self._s = self._state(view)
+
+    def act(self, view) -> str:
+        return self.organs.choose(self._s, ACTIONS)
+
+    def feedback(self, action, view, reward, done) -> None:
+        nxt = TERMINAL if done else self._state(view)
+        self.organs.learn(self._s, action, reward - STEP_COST, nxt)
+        self._s = nxt
+
+    def end_episode(self) -> None:
+        pass
+
+    def close(self) -> None:
+        self.organs.close()
+
+
+class RandomWalker:
+    """Uniform over the five actions: the floor every contestant must beat."""
+    name = "random"
+
+    def __init__(self, seed: int = 0):
+        self.rng, self.invalid = random.Random(seed), 0
+
+    def begin_episode(self, view) -> None:
+        pass
+
+    def act(self, view) -> str:
+        return self.rng.choice(ACTIONS)
+
+    def feedback(self, action, view, reward, done) -> None:
+        pass
+
+    def end_episode(self) -> None:
+        pass
+
+    def close(self) -> None:
+        pass
+
+
+def play_episode(env, contestant, episode: int) -> dict:
+    """One episode to the end (success or MiniGrid's step limit)."""
+    view = env.reset(episode)
+    contestant.begin_episode(view)
+    total, steps, done = 0.0, 0, False
+    while not done:
+        action = contestant.act(view)
+        view, reward, done = env.step(action)
+        steps += 1
+        total += reward
+        contestant.feedback(action, view, reward, done)
+    contestant.end_episode()
+    return {"solved": total > 0, "reward": total, "steps": steps}
