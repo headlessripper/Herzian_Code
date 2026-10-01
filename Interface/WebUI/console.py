@@ -253,12 +253,14 @@ def launch_run():
     from ProvingGround.scenario import load_dir
     data = request.get_json(silent=True) or {}
     tier = data.get("tier", "smoke")
-    if tier not in ("smoke", "full", "pc", "cog"):
+    if tier not in ("smoke", "full", "pc", "cog", "grid"):
         return ("unknown tier", 400)
     if tier == "pc":
         return _launch_pc(data)
     if tier == "cog":
         return _launch_cog(data)
+    if tier == "grid":
+        return _launch_grid(data)
     configs = data.get("configs") or DEFAULT_CONFIGS
     bad = [c for c in configs if c not in CONFIGS]
     if bad:
@@ -319,6 +321,26 @@ def _launch_cog(data):
             store.close()
 
     return _start_job("run", fn, tier="cog", configs=configs, trials=trials, fork=None)
+
+
+def _launch_grid(data):
+    """Phase 9b: MiniGrid, the cognitive map vs raw organs vs random vs the models."""
+    from ProvingGround.embodied.grid import ENVS
+    from ProvingGround.embodied.tier import GRID_CONFIGS, run_grid_tier
+    configs = [c for c in (data.get("configs") or []) if c in GRID_CONFIGS] or GRID_CONFIGS
+    envs = [e for e in (data.get("envs") or []) if e in ENVS] or None
+    episodes = int(data["episodes"]) if data.get("episodes") else None
+    notes = str(data.get("notes") or "")[:200]
+
+    def fn():
+        store = _store()
+        try:
+            return {"run_id": run_grid_tier(store, configs=configs, envs=envs, episodes=episodes,
+                                            progress=_progress, notes=notes)}
+        finally:
+            store.close()
+
+    return _start_job("run", fn, tier="grid", configs=configs, trials=1, fork=None)
 
 
 # ---- forks --------------------------------------------------------------------
