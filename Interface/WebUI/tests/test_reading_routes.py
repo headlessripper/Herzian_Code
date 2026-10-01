@@ -53,3 +53,13 @@ def test_console_lists_the_ledger(client, tmp_path):
 
 def test_read_now_needs_a_reading_mind(client):
     assert client.post("/api/console/reading/read").status_code == 503
+
+
+def test_read_now_switches_a_reading_session_without_taking_the_job_slot(client):
+    from types import SimpleNamespace
+    server._brain = SimpleNamespace(reading=object(), reading_session=False)
+    first = client.post("/api/console/reading/read")
+    assert first.status_code == 200 and first.get_json() == {"session": True}
+    assert client.post("/api/console/reading/read").get_json() == {"session": False}   # again: stop
+    assert client.post("/api/console/reading/read").status_code == 200                  # never a 409
+    assert client.get("/api/console/reading").get_json()["session"] is True

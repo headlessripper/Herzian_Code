@@ -189,7 +189,10 @@
     loadReading().catch(showErr);
   }
   async function loadReading() {
-    const items = (await api("/api/console/reading")).items || [];
+    const rd = await api("/api/console/reading");
+    const items = rd.items || [];
+    $("#read-now").textContent = rd.session ? "Stop reading" : "Read now";
+    $("#read-msg").textContent = rd.session ? "reading through the library…" : "";
     $("#reading").innerHTML = items.length
       ? `<table class="list"><tr><th>document</th><th>status</th><th>passages</th><th>last read</th></tr>` +
         items.map(i => `<tr><td>${esc(i.title)}</td><td>${esc(i.status)}</td><td class="num">${i.next_passage}/${i.n_passages ?? "?"}</td><td>${when(i.updated)}</td></tr>`).join("") + "</table>"
@@ -206,7 +209,7 @@
   $("#web-toggle-c").onclick = () => post("/api/lookup", { enabled: $("#web-toggle-c").dataset.on !== "true" })
     .then(() => loadReading()).catch(showErr);
   $("#read-now").onclick = () => post("/api/console/reading/read")
-    .then(() => { $("#read-msg").textContent = "reading…"; })
+    .then(() => loadReading())
     .catch(e => { $("#read-msg").textContent = e.message; });
   $("#mind-refresh").onclick = () => loadMind().catch(showErr);
   $("#mind-source").onchange = () => loadMind().catch(showErr);

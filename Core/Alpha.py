@@ -30,6 +30,7 @@ warnings.filterwarnings("ignore", category=Warning)
 warnings.filterwarnings("ignore", category=UserWarning, module="comtypes")
 
 import threading
+import time
 
 from Core.paths import state_path, config_path, log_path, state_dir, library_dir
 from Core.system_msg import msg, render
@@ -79,6 +80,11 @@ REPLAY_EPISODES = setting("ALPHA_SLEEP_REPLAY_EPISODES", 5,
 REPLAY_CUE_CHARS = setting("ALPHA_SLEEP_REPLAY_CUE_CHARS", 120,
                            "Characters of an episode used as its replay cue.")
 READ_PER_SLEEP = setting("ALPHA_READ_PER_SLEEP", 8, "Passages Alpha reads in each sleep.")
+READ_QUIET_S = setting("ALPHA_READ_QUIET_S", 60.0,
+                      "Seconds without a message before Alpha starts reading on its own.")
+READ_LOOP_PAUSE_S = setting("ALPHA_READ_LOOP_PAUSE_S", 2.0, "Pause between passages while reading.")
+READ_RECHECK_S = setting("ALPHA_READ_RECHECK_S", 300.0,
+                        "Seconds between checks for new books once the library is read.")
 READ_PER_IDLE = setting("ALPHA_READ_PER_IDLE", 1, "Passages Alpha reads on a quiet idle moment.")
 LOOKUP_SHARE_COOLDOWN_S = setting("ALPHA_LOOKUP_SHARE_COOLDOWN_S", 600,
                                   "Least seconds between Alpha mentioning things it looked up.")
@@ -399,8 +405,11 @@ class Brain:
         self._init_workspace()  # conversational cognitive core (Global Workspace)
         self._init_reading()    # Phase 8a: reads its library on its own
         self._init_inquiry()    # Phase 8b: looks things up by itself
+        self.reading_session = False   # the console's Read button: read until the library is done
+        self._last_user_at = 0.0
         if self.background:
             threading.Thread(target=self._spontaneity_loop, daemon=True).start()
+            threading.Thread(target=self._reading_loop, daemon=True).start()
         import atexit
         atexit.register(self._shutdown_memory)  # durable memory flush on exit
 
@@ -533,9 +542,35 @@ class Brain:
             from Memory_Drive.Reading import Grounder, LibrarySource, ReadingLedger, ReadingOrgan
             self.reading = ReadingOrgan(LibrarySource(library_dir()),
                                         ReadingLedger(state_path("reading.sqlite")),
-                                        Grounder(LazyLLM(), self.mind.memory))
+                                        Grounder(LazyLLM(), self.mind.memory),
+                                        cache_dir=state_path("reading_cache"))
         except Exception as e:
             logging.error(f"Reading unavailable: {e}")
+
+    def _reading_loop(self):
+        """Read on its own: passage after passage whenever nobody has spoken for a
+        while (or while a reading session from the console is on), pausing while
+        a conversation turn is in flight."""
+        import time as _t
+        while True:
+            _t.sleep(READ_LOOP_PAUSE_S)
+            try:
+                if getattr(self, "reading", None) is None or self.suspended or self.processing:
+                    continue
+                quiet = _t.time() - getattr(self, "_last_user_at", 0.0) >= READ_QUIET_S
+                if not (quiet or self.reading_session):
+                    continue
+                with self.mind_lock:
+                    r = self.reading.read(1)
+                if r.get("items_done"):
+                    _ui("thought", "finished reading " + ", ".join(r["items_done"]))
+                if not r.get("passages") and not r.get("failed"):
+                    if self.reading_session:
+                        self.reading_session = False
+                        _ui("thought", "I have read everything in my library")
+                    _t.sleep(READ_RECHECK_S)      # nothing left: look for new books now and then
+            except Exception as e:
+                logging.error(f"Reading loop error: {e}")
 
     def _read_idle(self):
         """A quiet moment: read a little. Returns the organ's stats, or None."""
@@ -575,6 +610,8 @@ class Brain:
         r = self._inquire(now)
         if r is not None:
             return {"lookup": r}
+        if getattr(self, "background", False):
+            return {}                 # a live mind reads in its own loop (_reading_loop)
         read = self._read_idle()
         return {"read": read} if read is not None else {}
 
@@ -1345,6 +1382,7 @@ class Brain:
         with self.mind_lock:
             self._reply_buffer = []
             self.processing = True
+            self._last_user_at = time.time()       # reading waits for a quiet spell
             try:
                 self.think(text)
                 return "\n".join(self._reply_buffer).strip()
