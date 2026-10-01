@@ -2,7 +2,6 @@
 the web in 8b, each behind the same two calls."""
 from __future__ import annotations
 
-import hashlib
 import os
 from dataclasses import dataclass
 from typing import Protocol
@@ -43,8 +42,8 @@ class LibrarySource:
                     continue
                 path = os.path.join(root, name)
                 try:
-                    with open(path, "rb") as f:
-                        digest = hashlib.sha256(f.read()).hexdigest()
+                    st = os.stat(path)               # size + mtime: a change means read it again
+                    digest = f"{st.st_size}:{st.st_mtime_ns}"
                 except OSError:
                     continue
                 rel = os.path.relpath(path, self.folder).replace(os.sep, "/")

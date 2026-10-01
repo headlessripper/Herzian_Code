@@ -10,8 +10,10 @@ def test_library_lists_allowed_files_with_fingerprints(tmp_path):
     src = LibrarySource(str(tmp_path))
     items = src.items()
     assert [i.id for i in items] == ["a.md", "sub/b.txt"]
-    assert items[0].title == "a" and len(items[0].fingerprint) == 64
+    assert items[0].title == "a" and items[0].fingerprint
     assert src.text(items[1]) == "beta"
+    (tmp_path / "a.md").write_text("alpha, edited", encoding="utf-8")
+    assert src.items()[0].fingerprint != items[0].fingerprint     # a change means read it again
 
 
 def test_missing_folder_has_no_items(tmp_path):
@@ -70,6 +72,10 @@ def test_empty_and_unreadable_items_leave_the_queue(tmp_path):
     led.sync([_item("a.md"), _item("b.md")])
     led.set_length("a.md", 0)
     led.mark_unreadable("b.md")
+    assert led.status("b.md") == "reading"                          # perhaps temporary
+    from Memory_Drive.Reading.library import OPEN_TRIES
+    for _ in range(OPEN_TRIES - 1):
+        led.mark_unreadable("b.md")
     assert led.status("a.md") == "done" and led.status("b.md") == "skipped"
     assert led.sync([_item("a.md"), _item("b.md")]) == []
     assert {r["id"] for r in led.rows()} == {"a.md", "b.md"}

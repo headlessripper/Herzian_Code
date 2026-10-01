@@ -9,6 +9,8 @@ import time
 from Core.config import setting
 
 MAX_FAILURES = setting("ALPHA_READ_MAX_FAILURES", 2, "Tries at grounding a passage before Alpha skips it.")
+OPEN_TRIES = setting("ALPHA_READ_OPEN_TRIES", 3,
+                     "Failed attempts to open a document (locked, half-copied) before Alpha skips it.")
 
 
 class ReadingLedger:
@@ -20,6 +22,9 @@ class ReadingLedger:
             "fingerprint TEXT, n_passages INTEGER, next_passage INTEGER NOT NULL DEFAULT 0, "
             "failures INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'reading', "
             "updated REAL NOT NULL DEFAULT 0)")
+        cols = {r[1] for r in self._db.execute("PRAGMA table_info(items)")}
+        if "open_failures" not in cols:
+            self._db.execute("ALTER TABLE items ADD COLUMN open_failures INTEGER NOT NULL DEFAULT 0")
         self._db.commit()
 
     def _one(self, sql, args=()):
@@ -44,7 +49,7 @@ class ReadingLedger:
                 elif known[i.id] != i.fingerprint:
                     self._db.execute(
                         "UPDATE items SET title=?, fingerprint=?, n_passages=NULL, next_passage=0, "
-                        "failures=0, status='reading', updated=0 WHERE id=?",
+                        "failures=0, open_failures=0, status='reading', updated=0 WHERE id=?",
                         (i.title, i.fingerprint, i.id))
             self._db.commit()
             rows = self._db.execute(
@@ -82,7 +87,14 @@ class ReadingLedger:
                         (failures, time.time(), item_id))
 
     def mark_unreadable(self, item_id):
-        self._write("UPDATE items SET status='skipped', updated=? WHERE id=?", (time.time(), item_id))
+        """It could not be opened. Often temporary (still downloading, open in
+        another program), so it goes to the back of the queue; only repeated
+        failures skip it."""
+        row = self._one("SELECT open_failures FROM items WHERE id=?", (item_id,))
+        tries = (row[0] if row and row[0] is not None else 0) + 1
+        status = "skipped" if tries >= OPEN_TRIES else "reading"
+        self._write("UPDATE items SET open_failures=?, status=?, updated=? WHERE id=?",
+                    (tries, status, time.time(), item_id))
 
     def rows(self):
         with self._lock:

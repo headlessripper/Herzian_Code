@@ -46,7 +46,36 @@ def test_unreadable_file_is_skipped(tmp_path, monkeypatch):
         raise OSError("locked")
     monkeypatch.setattr(organ.source, "text", locked)
     assert organ.read(3)["passages"] == 0
-    assert organ.ledger.status("bad.txt") == "skipped"
+    assert organ.ledger.status("bad.txt") == "reading"           # maybe temporary: tried again later
+    organ.read(3), organ.read(3)
+    assert organ.ledger.status("bad.txt") == "skipped"           # skipped after repeated failures
+
+
+def test_books_take_turns(tmp_path):
+    two = lambda tag: "\n\n".join(f"{tag} paragraph {i}. " + "word " * 250 for i in range(3))
+    g = StubGrounder()
+    organ = _organ(tmp_path, g, a_md=two("Alpha"), b_md=two("Beta"))
+    organ.read(4)
+    firsts = [p.split()[0] for p in g.seen]
+    assert firsts == ["Alpha", "Beta", "Alpha", "Beta"]
+
+
+def test_a_book_is_opened_once(tmp_path, monkeypatch):
+    paras = "\n\n".join(f"Paragraph {i}. " + "word " * 250 for i in range(4))
+    lib = tmp_path / "library"
+    lib.mkdir()
+    (lib / "book.md").write_text(paras, encoding="utf-8")
+    calls = []
+    src = LibrarySource(str(lib))
+    real = src.text
+    monkeypatch.setattr(src, "text", lambda item: calls.append(item.id) or real(item))
+    organ = ReadingOrgan(src, ReadingLedger(str(tmp_path / "r.sqlite")), StubGrounder(),
+                         cache_dir=str(tmp_path / "cache"))
+    organ.read(1), organ.read(1)
+    assert calls == ["book.md"]                                   # opened once, then remembered
+    fresh = ReadingOrgan(src, organ.ledger, StubGrounder(), cache_dir=str(tmp_path / "cache"))
+    fresh.read(1)
+    assert calls == ["book.md"]                                   # and cached across restarts
 
 
 class VeloriaCortex:
