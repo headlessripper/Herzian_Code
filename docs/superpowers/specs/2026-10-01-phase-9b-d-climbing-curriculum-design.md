@@ -40,7 +40,7 @@ Both organs now solve the three 9b worlds, so those worlds stopped measuring any
 `View` gains `hurt: bool = False`; `GridEnv.step` sets it when the episode ended without reward before the step limit (terminated, reward 0). `GridEnv(env_id, seed, watch, rules=None)` wraps the world in `PhysicsEnv` when rules are given.
 
 ### 4.4 Forward model (`Executive_Drive/WorldModel/forward_model.py`)
-- Outputs gain **turn** (one-hot left / none / right, learned from the sensed change of direction) and **hurt** (1); output = move 1 + turn 3 + cell 12 + carried 4 + hurt 1 = 21. The input stays cell + carried + a constant (17); `PredictiveCodingMemory._fit_anchor` gets a guard for cues narrower than targets (it is only a diagnostic for that case).
+- Outputs gain **turn** (one-hot left / none / right, learned from the sensed change of direction) and **hurt** (1); output = move 1 + turn 3 + cell 12 + carried 4 + hurt 1 = 21. The input is cell + carried + five constant inputs (21, the network needs input at least as wide as output; the shared predictive-coding organ is left untouched).
 - `Prediction` gains `turn: str` and `hurt: float`. `learn(..., turned, hurt)`.
 - **Pain memory** (one-trial aversive learning, the amygdala's job; Garcia effect): a set of `(cell, carried, action)` that hurt. Never babbled again, never planned. Like real avoidance, it also prevents extinction: a fear learned on one rung is kept on the next even if that rung's lava is harmless (reported, not "fixed").
 - `motor() -> dict | None`: the actions it confidently predicts turn left, turn right, and move forward when facing empty floor; None until all three are known.
