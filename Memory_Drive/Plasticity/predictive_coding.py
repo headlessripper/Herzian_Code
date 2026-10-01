@@ -187,6 +187,7 @@ class PredictiveCodingMemory:
         self.sizes = list(sizes) if sizes else [384, 256, 128, 384]
         self.eta = float(eta)
         self.eta_scale = 1.0            # raised while the world seems to have changed (volatility)
+        self.last_topic = -1            # the topic of the last learned turn (-1: none)
         self.replay_eta = float(replay_eta)
         self.gamma = float(gamma)
         self.infer_steps = int(infer_steps)
@@ -663,6 +664,9 @@ class PredictiveCodingMemory:
         self._track_mean(tg)
         self._track_history(c[: self.out_dim])
         self._track_topics(tg)
+        if self.n_topics:
+            k = self._gate_key(x)
+            self.last_topic = k if k < self.n_topics else -1
         return surprise
 
     def learn_batch(self, cues, targets, eta: float | None = None) -> int:

@@ -290,6 +290,11 @@ def snapshot_brain(brain) -> dict:
     except Exception:
         pass
     try:
+        best = ws.progress.best()
+        snap["curiosity.subject"], snap["curiosity.interest"] = best if best else (None, 0.0)
+    except Exception:
+        pass
+    try:
         snap["identity.name"] = brain.identity.name
     except Exception:
         pass

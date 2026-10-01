@@ -165,10 +165,12 @@ class GlobalWorkspace:
                  working=None, episodic=None, salience=None,
                  self_model=None, user_model=None, drives=None, simulator=None,
                  controller=None, reasoning_policy=None, predictor=None,
-                 appraiser=None, thresholds=None, inquiry=None, volatility=None):
+                 appraiser=None, thresholds=None, inquiry=None, volatility=None,
+                 progress=None):
         self.llm = llm
         self.inquiry = inquiry          # Phase 8b: wonders kept as questions to look up
         self.volatility = volatility    # Phase 11: the surprise reset (noradrenaline)
+        self.progress = progress        # Phase 11: curiosity from learning progress
         self.memory = memory
         self.affect = affect
         self.identity = identity
@@ -563,6 +565,24 @@ class GlobalWorkspace:
         except Exception as e:
             log.error("volatility update failed: %s", e)
 
+    def _learning_progress(self, surprise, appraisal):
+        """Phase 11: (subject, interest) of the topic Alpha is learning most, or
+        None when there is no progress organ (or no surprise this turn)."""
+        lp = getattr(self, "progress", None)
+        if lp is None or surprise is None:
+            return None
+        try:
+            lp.observe(getattr(self.predictor, "last_topic", -1), surprise, appraisal.concepts)
+            lp.save()
+            if not lp.topics:
+                return None                      # no topics to learn about: the novelty rule stands
+            aversion = getattr(self, "aversion", None)
+            best = lp.best(exclude=aversion.feared if aversion is not None else None)
+            return best if best is not None else ("", 0.0)
+        except Exception as e:
+            log.error("learning progress failed: %s", e)
+            return None
+
     # ---- reflect / encode -------------------------------------------------
     def _reflect(self, user_text: str, reply: str, recalled: list[str],
                  cues: list[str]) -> None:
@@ -672,8 +692,13 @@ class GlobalWorkspace:
                     # token) and a per-turn homeostatic decay -- with
                     # appraiser=None this stays the exact call it always was.
                     concept = appraisal.concepts[0] if appraisal.concepts else None
-                    self.drives.observe(novelty, interacted=True, subject=subject,
-                                        concept=concept)
+                    best = self._learning_progress(learned_surprise, appraisal)
+                    if best is not None:
+                        self.drives.observe(novelty, interacted=True, subject=subject, concept=concept,
+                                            interest=best[1], interest_subject=best[0])
+                    else:
+                        self.drives.observe(novelty, interacted=True, subject=subject,
+                                            concept=concept)
                     try:
                         self.drives.decay_step()
                     except Exception as e:

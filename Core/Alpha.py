@@ -625,6 +625,9 @@ class Brain:
             if name == "volatility":
                 from Emotion_Drive.Arousal.volatility import VolatilityMonitor
                 return VolatilityMonitor.load(state_path("alpha_volatility.json"))
+            if name == "progress":
+                from Motivation_Drive.Drives.progress import LearningProgress
+                return LearningProgress.load(state_path("alpha_progress.json"))
         except Exception as e:
             logging.error(f"Failed to build {name}: {e}")
         return None
@@ -701,6 +704,7 @@ class Brain:
                 appraiser=appraiser,
                 thresholds=thresholds,
                 volatility=self._organ("volatility"),
+                progress=self._organ("progress"),
             )
             if "graph_recall" in ablate:
                 _silence_recall(self.workspace)
