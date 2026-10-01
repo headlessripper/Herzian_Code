@@ -7,7 +7,7 @@ Notes for Claude sessions on any machine (loaded automatically from the repo roo
 
 ## Conventions
 - **Every tunable lives in `.env`.** Thresholds, rates, intervals, sizes, token budgets, temperatures, model settings, host/port: declare each one as a module-level constant with `Core.config.setting("ALPHA_...", default, "one-line doc")`, never a bare literal. State file names stay in code.
-  - After adding one, run `python -m Core.config example`, which regenerates `.env.example` (a test enforces it), and `python -m Core.config sync`, which appends it to `.env`.
+  - After adding one, run `python -m Core.config sync`, which appends it to `.env` (a test checks `.env` holds every setting; `.env.example` was retired).
   - Tests run with `ALPHA_ENV_FILE=none` (root `conftest.py`), so they always see the code defaults.
 - **`.env` and `state/` are committed.** The user says they are not confidential. Only SQLite `-wal`/`-shm` files, temp files and `state/.alpha.lock` stay ignored. Checkpoint the SQLite WALs before committing state.
 - **Per-machine values go in `.env.local`** (it overrides the shared `.env`): the cortex backend (`ALPHA_LLM_BACKEND=remote`, `ALPHA_LLM_URL`), the API key `ALPHA_LLM_API_KEY`, and `ALPHA_LLM_GPU_LAYERS` (`-1` only where llama-cpp-python is a CUDA build, else `0`). The user chose to commit `.env.local` (private repo), so it holds the Legion's values: on the Dell, `ALPHA_LLM_URL` must point at `http://Headless-X7:8080`, not 127.0.0.1. Never print the key in chat.

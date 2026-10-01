@@ -75,12 +75,14 @@ def test_sync_appends_only_missing_keys(tmp_path):
     assert config.sync_env(str(env)) == []          # idempotent
 
 
-def test_every_module_imports_and_the_example_is_current():
+def test_every_module_imports_and_the_env_is_current():
+    """.env (committed) holds every setting; .env.example was retired (662a599)."""
     failed = config.import_all()
     assert failed == [], failed
     reg = {k: v for k, v in config.registry().items() if not k.startswith("ALPHA_TEST_")}
     assert len(reg) > 150
     assert all(s.doc for s in reg.values()), [k for k, s in reg.items() if not s.doc]
-    with open(config.EXAMPLE_PATH, encoding="utf-8") as f:
-        example = config.parse_env(f.read())
-    assert set(example) == set(reg), "run: python -m Core.config example"
+    with open(config.ENV_PATH, encoding="utf-8") as f:
+        env = config.parse_env(f.read())
+    missing = sorted(set(reg) - set(env))
+    assert not missing, f"run: python -m Core.config sync ({missing})"
