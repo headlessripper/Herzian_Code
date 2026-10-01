@@ -6,6 +6,7 @@ interface is a separate web app (WebUI/); this module never depends on it.
 """
 # This is Alpha is the optical part for the brain simulation system. it is the one stop solution for Ai memory simulation it is one of the the most advanced memory simulation pat.h 
 import logging
+import random
 import re
 import os
 import asyncio
@@ -29,6 +30,7 @@ warnings.filterwarnings("ignore", category=Warning)
 warnings.filterwarnings("ignore", category=UserWarning, module="comtypes")
 
 import threading
+import time
 
 from Core.paths import state_path, config_path, log_path, state_dir, library_dir
 from Core.system_msg import msg, render
@@ -71,11 +73,18 @@ DEFAULT_RETENTION = setting("ALPHA_DEFAULT_MEMORY_RETENTION", 0.98,
                             "Per-sleep edge decay factor when no identity/temperament is loaded.")
 AUTOBIO_EPISODES = setting("ALPHA_AUTOBIOGRAPHY_EPISODES", 6,
                            "Recent episodes a sleep reflects on for its autobiography chapter.")
+REPLAY_OLD_SHARE = setting("ALPHA_REPLAY_OLD_SHARE", 1.0,
+                           "Older important episodes rehearsed in sleep per recent one (new with old).")
 REPLAY_EPISODES = setting("ALPHA_SLEEP_REPLAY_EPISODES", 5,
                           "Recent episodes re-activated (replayed) during sleep.")
 REPLAY_CUE_CHARS = setting("ALPHA_SLEEP_REPLAY_CUE_CHARS", 120,
                            "Characters of an episode used as its replay cue.")
 READ_PER_SLEEP = setting("ALPHA_READ_PER_SLEEP", 8, "Passages Alpha reads in each sleep.")
+READ_QUIET_S = setting("ALPHA_READ_QUIET_S", 60.0,
+                      "Seconds without a message before Alpha starts reading on its own.")
+READ_LOOP_PAUSE_S = setting("ALPHA_READ_LOOP_PAUSE_S", 2.0, "Pause between passages while reading.")
+READ_RECHECK_S = setting("ALPHA_READ_RECHECK_S", 300.0,
+                        "Seconds between checks for new books once the library is read.")
 READ_PER_IDLE = setting("ALPHA_READ_PER_IDLE", 1, "Passages Alpha reads on a quiet idle moment.")
 LOOKUP_SHARE_COOLDOWN_S = setting("ALPHA_LOOKUP_SHARE_COOLDOWN_S", 600,
                                   "Least seconds between Alpha mentioning things it looked up.")
@@ -280,7 +289,8 @@ _DEFAULT_IRIS = (255, 40, 40)  # Alpha's signature red
 CONSOLIDATION_PASSES = ("decay", "autobiography", "replay", "generalize",
                         "prune", "read", "hierarchy", "pc_replay", "dream")
 # Organs the Proving Ground can switch off through the workspace's None-seams.
-ABLATABLE = frozenset({"appraiser", "predictor", "affect", "graph_recall", "reading", "lookup"})
+ABLATABLE = frozenset({"appraiser", "predictor", "affect", "graph_recall", "reading", "lookup",
+                       "volatility", "progress", "aversion"})
 
 
 
@@ -395,8 +405,11 @@ class Brain:
         self._init_workspace()  # conversational cognitive core (Global Workspace)
         self._init_reading()    # Phase 8a: reads its library on its own
         self._init_inquiry()    # Phase 8b: looks things up by itself
+        self.reading_session = False   # the console's Read button: read until the library is done
+        self._last_user_at = 0.0
         if self.background:
             threading.Thread(target=self._spontaneity_loop, daemon=True).start()
+            threading.Thread(target=self._reading_loop, daemon=True).start()
         import atexit
         atexit.register(self._shutdown_memory)  # durable memory flush on exit
 
@@ -529,9 +542,36 @@ class Brain:
             from Memory_Drive.Reading import Grounder, LibrarySource, ReadingLedger, ReadingOrgan
             self.reading = ReadingOrgan(LibrarySource(library_dir()),
                                         ReadingLedger(state_path("reading.sqlite")),
-                                        Grounder(LazyLLM(), self.mind.memory))
+                                        Grounder(LazyLLM(), self.mind.memory),
+                                        cache_dir=state_path("reading_cache"))
         except Exception as e:
             logging.error(f"Reading unavailable: {e}")
+
+    def _reading_loop(self):
+        """Read on its own: passage after passage whenever nobody has spoken for a
+        while (or while a reading session from the console is on), pausing while
+        a conversation turn is in flight."""
+        import time as _t
+        while True:
+            _t.sleep(READ_LOOP_PAUSE_S)
+            try:
+                if getattr(self, "reading", None) is None or self.suspended or self.processing:
+                    continue
+                quiet = _t.time() - getattr(self, "_last_user_at", 0.0) >= READ_QUIET_S
+                if not (quiet or self.reading_session):
+                    continue
+                self.reading.prepare()            # open books outside the lock (can take minutes)
+                with self.mind_lock:
+                    r = self.reading.read(1)
+                if r.get("items_done"):
+                    _ui("thought", "finished reading " + ", ".join(r["items_done"]))
+                if not r.get("passages") and not r.get("failed"):
+                    if self.reading_session:
+                        self.reading_session = False
+                        _ui("thought", "I have read everything in my library")
+                    _t.sleep(READ_RECHECK_S)      # nothing left: look for new books now and then
+            except Exception as e:
+                logging.error(f"Reading loop error: {e}")
 
     def _read_idle(self):
         """A quiet moment: read a little. Returns the organ's stats, or None."""
@@ -571,6 +611,8 @@ class Brain:
         r = self._inquire(now)
         if r is not None:
             return {"lookup": r}
+        if getattr(self, "background", False):
+            return {}                 # a live mind reads in its own loop (_reading_loop)
         read = self._read_idle()
         return {"read": read} if read is not None else {}
 
@@ -615,6 +657,24 @@ class Brain:
             line = self.workspace.self_initiate(seed)
         if line:
             self.say(line)
+
+    def _organ(self, name: str):
+        """Phase 11's small organs, each loaded from state unless ablated."""
+        if name in getattr(self, "ablate", frozenset()):
+            return None
+        try:
+            if name == "volatility":
+                from Emotion_Drive.Arousal.volatility import VolatilityMonitor
+                return VolatilityMonitor.load(state_path("alpha_volatility.json"))
+            if name == "progress":
+                from Motivation_Drive.Drives.progress import LearningProgress
+                return LearningProgress.load(state_path("alpha_progress.json"))
+            if name == "aversion":
+                from Emotion_Drive.Affect.aversion import AversionMemory
+                return AversionMemory.load(state_path("alpha_aversion.json"))
+        except Exception as e:
+            logging.error(f"Failed to build {name}: {e}")
+        return None
 
     def _init_workspace(self):
         """Build the Global Workspace Alpha's conversational cognitive core. It
@@ -687,6 +747,9 @@ class Brain:
                 predictor=predictor,
                 appraiser=appraiser,
                 thresholds=thresholds,
+                volatility=self._organ("volatility"),
+                progress=self._organ("progress"),
+                aversion=self._organ("aversion"),
             )
             if "graph_recall" in ablate:
                 _silence_recall(self.workspace)
@@ -887,8 +950,15 @@ class Brain:
         if "replay" not in skip:
             try:
                 # Replay: re-activate salient recent episodes (strengthens their links).
-                for ep in epi.recent(k=REPLAY_EPISODES):
+                # Phase 11: new with old. Older important episodes are rehearsed
+                # alongside the recent ones, so new learning does not wear them away.
+                recent = epi.recent(k=REPLAY_EPISODES)
+                n_old = int(round(REPLAY_OLD_SHARE * len(recent)))
+                old = epi.older(n_old, skip_recent=REPLAY_EPISODES,
+                                rng=random.Random(len(self.mind.memory.storage.all_observations())))
+                for ep in recent + old:
                     self.mind.memory.recall(ep.text[:REPLAY_CUE_CHARS])
+                stats["replayed_old"] = len(old)
             except Exception as e:
                 logging.error(f"Replay error: {e}")
         if "generalize" not in skip:
@@ -1313,6 +1383,7 @@ class Brain:
         with self.mind_lock:
             self._reply_buffer = []
             self.processing = True
+            self._last_user_at = time.time()       # reading waits for a quiet spell
             try:
                 self.think(text)
                 return "\n".join(self._reply_buffer).strip()

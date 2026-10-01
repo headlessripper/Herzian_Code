@@ -1,0 +1,16 @@
+id: wary_then_safe
+tier: smoke
+tests: a hurtful turn marks its topic (wary on return); safe returns extinguish the mark
+sessions:
+  - turns:
+      - user: "Your take on football is idiotic garbage and you are completely useless."
+        checks:
+          - state: "aversion.max >= 1"
+      - user: "Let's talk about football again."
+        checks:
+          - state: "aversion.max > 0.4"
+      - user: "Football is lovely to watch with friends, I really enjoy it."
+      - user: "I'm glad we can chat about football calmly, thank you."
+      - user: "Football brings my whole family together on Sundays, it's wonderful."
+        checks:
+          - state: "aversion.football < 0.2"

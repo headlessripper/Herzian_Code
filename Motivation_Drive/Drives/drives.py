@@ -18,6 +18,8 @@ from dataclasses import dataclass
 from Core.config import setting
 from Core.system_msg import msg, render
 
+from .progress import SPARK as _INTEREST_SPARK
+
 log = logging.getLogger("alpha.cognition")
 
 _BOREDOM_RISE_S = setting("ALPHA_DRIVE_BOREDOM_RISE_S", 1800.0,
@@ -104,9 +106,18 @@ class DriveSystem:
             self._levels[name] = self._clamp(self._levels[name] - rate)
 
     def observe(self, novelty: float, interacted: bool, subject: str = "",
-                concept: str | None = None) -> None:
+                concept: str | None = None, interest: float | None = None,
+                interest_subject: str | None = None) -> None:
+        """interest / interest_subject (Phase 11): curiosity from learning progress,
+        the topic Alpha predicts badly but is getting better at. When given they
+        replace the raw-novelty spark; without them behaviour is unchanged."""
         novelty = max(0.0, min(1.0, novelty))
         subj = concept or subject          # prefer an appraised concept over a raw token
+        if interest is not None:
+            if interest >= _INTEREST_SPARK and _is_substantive(interest_subject or ""):
+                novelty, subj = 1.0, interest_subject
+            else:
+                novelty = 0.0
         # Curiosity is a REFLEX to content: a novel thing Alpha has no memory of,
         # about a SUBSTANTIVE subject. A trivial/greeting subject never sparks it
         # (that is what made Alpha invent an off-topic question).

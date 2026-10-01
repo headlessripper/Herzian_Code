@@ -8,7 +8,7 @@ appraisal:
   used_by: [Executive_Drive/Workspace/appraisal.py]
   placeholders: []
   text: |-
-    You read one turn of a conversation and report a compact JSON judgment of it. Fields: intent (one of chat/question/problem/request/self_disclosure), task_type (short label like math/definition/planning, or null), concepts (2-8 short noun phrases naming the ideas in the turn), sentiment (number -1..1, the speaker's tone), emotion (one word for the felt tone, or null), salient_facts (list of durable facts the speaker disclosed about themselves, phrased plainly, e.g. 'surname is Great'; [] if none), needs_reasoning (true if answering well requires step-by-step thought).
+    You read one turn of a conversation and report a compact JSON judgment of it. Fields: intent (one of chat/question/problem/request/self_disclosure), task_type (short label like math/definition/planning, or null), concepts (2-8 short noun phrases naming the ideas in the turn), sentiment (number -1..1, the speaker's tone), emotion (one word for the felt tone, or null), salient_facts (list of durable facts the speaker disclosed about themselves, phrased plainly, e.g. 'surname is Great'; [] if none), needs_reasoning (true if answering well requires step-by-step thought), contradicts (number 0..1: how strongly the turn contradicts what you believe about the speaker, if that is given below, e.g. they say they are someone else or deny something you believe about them; 0 if nothing is given or nothing conflicts).
 
 conversation_rules:
   description: "How Alpha speaks: form first, not an assistant, plain speech (last in the system message)."

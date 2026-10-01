@@ -192,12 +192,21 @@ class UserModel:
                     "text": text,
                     "kind": self._rec_kind(rec),
                     "count": int(rec.get("count", 1)) if isinstance(rec, dict) else 1,
+                    "ts": ts,
                 })
             except Exception:
                 continue  # never let one bad record break the summary
         return live
 
-    def summary(self, now: float | None = None) -> str:
+    def beliefs(self, now: float | None = None) -> list[str]:
+        """The live facts about the user, plain (for the appraisal to check a turn against)."""
+        return [r["text"] for r in self._live_facts(time.time() if now is None else now)]
+
+    def summary(self, now: float | None = None, uncertain: bool = False,
+                changed_at: float | None = None) -> str:
+        """uncertain: something seems to have changed (volatility is high), so the
+        impression is framed as possibly out of date and a name is only used if
+        it was heard again since the change (changed_at)."""
         now = time.time() if now is None else now
         live = self._live_facts(now)
         if not live:
@@ -208,14 +217,16 @@ class UserModel:
             if rec["kind"] == "name":
                 # A name is only surfaced once confirmed; a single, unconfirmed mention
                 # is held quietly and never injected, so it can't be recited as identity.
-                if rec["count"] >= _NAME_CONFIRM_THRESHOLD:
+                heard_since = not uncertain or changed_at is None or rec["ts"] >= changed_at
+                if rec["count"] >= _NAME_CONFIRM_THRESHOLD and heard_since:
                     lines.append(f"- their name is {rec['text']}")
             else:
                 lines.append(f"- {rec['text']}")
         if not lines:
             return ""
 
-        return msg("self/user_model_header") + "\n" + "\n".join(lines)
+        header = msg("self/user_model_uncertain") if uncertain else msg("self/user_model_header")
+        return header + "\n" + "\n".join(lines)
 
     def save(self) -> None:
         if not self.path:

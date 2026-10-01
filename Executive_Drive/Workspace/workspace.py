@@ -23,6 +23,9 @@ from Motivation_Drive.Reward.reward import RewardSignal
 from Core import telemetry
 from Core.config import setting
 from Core.system_msg import msg, render
+from Emotion_Drive.Arousal.volatility import AROUSAL as VOL_AROUSAL, BELIEF_MIN as VOL_BELIEF_MIN
+from Emotion_Drive.Arousal.volatility import LEARN_GAIN as VOL_LEARN_GAIN
+from Emotion_Drive.Affect.aversion import AROUSAL as FEAR_AROUSAL, VALENCE as FEAR_VALENCE
 
 # ---- settings (.env) ----------------------------------------------------------
 REPLY_MAX_TOKENS = setting("ALPHA_WS_REPLY_MAX_TOKENS", 200, "Token budget for Alpha's reply.")
@@ -164,9 +167,13 @@ class GlobalWorkspace:
                  working=None, episodic=None, salience=None,
                  self_model=None, user_model=None, drives=None, simulator=None,
                  controller=None, reasoning_policy=None, predictor=None,
-                 appraiser=None, thresholds=None, inquiry=None):
+                 appraiser=None, thresholds=None, inquiry=None, volatility=None,
+                 progress=None, aversion=None):
         self.llm = llm
         self.inquiry = inquiry          # Phase 8b: wonders kept as questions to look up
+        self.volatility = volatility    # Phase 11: the surprise reset (noradrenaline)
+        self.progress = progress        # Phase 11: curiosity from learning progress
+        self.aversion = aversion        # Phase 11: one hurtful moment marks its topic
         self.memory = memory
         self.affect = affect
         self.identity = identity
@@ -233,12 +240,19 @@ class GlobalWorkspace:
         self._appraisal = None
         if self.appraiser is not None:
             try:
-                self._appraisal = self.appraiser.appraise(
+                known = ""
+                if getattr(self, "volatility", None) is not None and self.user_model is not None:
+                    known = "\n".join(f"- {b}" for b in self.user_model.beliefs())
+                self._appraisal = (self.appraiser.appraise(
                     user_text, recalled=[], history=self.working.as_context(),
-                    surprise=None)          # surprise is filled in _reflect; novelty here is 0
+                    surprise=None, known=known)          # surprise is filled in _reflect; novelty here is 0
+                    if known else self.appraiser.appraise(
+                    user_text, recalled=[], history=self.working.as_context(), surprise=None))
             except Exception as e:
                 log.error("appraisal failed: %s", e)
                 self._appraisal = None
+        self._brace()
+        self._check_beliefs()
 
         cues = _keywords(user_text)
         if self.appraiser is not None:
@@ -441,7 +455,9 @@ class GlobalWorkspace:
 
         context_bits = []
         if self.user_model is not None:
-            you = self.user_model.summary()
+            vol = getattr(self, "volatility", None)
+            you = (self.user_model.summary(uncertain=vol.high, changed_at=vol.risen_at)
+                   if vol is not None else self.user_model.summary())
             if you:
                 # summary() carries its own soft, don't-recite framing; passed through
                 # as-is so the model treats it as a loose impression, not a dossier.
@@ -542,6 +558,74 @@ class GlobalWorkspace:
         felt = f" (felt {feeling})" if feeling else ""
         return f"{user_text} {reply}{felt}"
 
+    def _track_volatility(self, surprise: float) -> None:
+        """Phase 11: feed the noradrenaline monitor; on a rise, hold what is known
+        loosely; while high, the predictor learns faster (next turn)."""
+        vol = getattr(self, "volatility", None)
+        if vol is None:
+            return
+        try:
+            was = vol.high
+            vol.update(surprise)
+            vol.save()
+            if vol.high and not was:
+                self._say_thought("something changed: holding what I know loosely")
+            if self.predictor is not None and hasattr(self.predictor, "eta_scale"):
+                self.predictor.eta_scale = 1.0 + VOL_LEARN_GAIN * vol.level
+        except Exception as e:
+            log.error("volatility update failed: %s", e)
+
+    def _learning_progress(self, surprise, appraisal):
+        """Phase 11: (subject, interest) of the topic Alpha is learning most, or
+        None when there is no progress organ (or no surprise this turn)."""
+        lp = getattr(self, "progress", None)
+        if lp is None or surprise is None:
+            return None
+        try:
+            lp.observe(getattr(self.predictor, "last_topic", -1), surprise, appraisal.concepts)
+            lp.save()
+            if not lp.topics:
+                return None                      # no topics to learn about: the novelty rule stands
+            aversion = getattr(self, "aversion", None)
+            best = lp.best(exclude=aversion.feared if aversion is not None else None)
+            return best if best is not None else ("", 0.0)
+        except Exception as e:
+            log.error("learning progress failed: %s", e)
+            return None
+
+    def _check_beliefs(self) -> None:
+        """Phase 11: a turn that breaks a belief about the speaker jolts volatility
+        before the reply, so Alpha already holds its picture of them loosely."""
+        vol = getattr(self, "volatility", None)
+        appraisal = getattr(self, "_appraisal", None)
+        if vol is None or appraisal is None:
+            return
+        try:
+            c = float(getattr(appraisal, "contradicts", 0.0) or 0.0)
+            if c >= VOL_BELIEF_MIN:
+                was = vol.high
+                vol.jolt(c)
+                vol.save()
+                if vol.high and not was:
+                    self._say_thought("that doesn't fit what I know about them: holding it loosely")
+        except Exception as e:
+            log.error("belief check failed: %s", e)
+
+    def _brace(self) -> None:
+        """Phase 11: a topic that hurt before comes back: wary before replying."""
+        aversion = getattr(self, "aversion", None)
+        appraisal = getattr(self, "_appraisal", None)
+        if aversion is None or appraisal is None or self.affect is None:
+            return
+        try:
+            f = aversion.fear(appraisal.concepts)
+            if f > 0:
+                self.affect.shift(-FEAR_VALENCE * f, FEAR_AROUSAL * f)
+                worst = max(appraisal.concepts, key=lambda c: aversion.fear([c]))
+                self._say_thought(f"wary about {worst}")
+        except Exception as e:
+            log.error("aversion brace failed: %s", e)
+
     # ---- reflect / encode -------------------------------------------------
     def _reflect(self, user_text: str, reply: str, recalled: list[str],
                  cues: list[str]) -> None:
@@ -564,6 +648,7 @@ class GlobalWorkspace:
                                             if ctx is not None
                                             else self.predictor.learn(self._last_cue, cue))
                         self._say_thought(f"surprise {learned_surprise:.2f}")
+                        self._track_volatility(learned_surprise)
                     self._last_cue = self._next_cue(cue, reply)
                     self._last_ctx = (self._mind_state(), time.time())
                     try:
@@ -632,10 +717,18 @@ class GlobalWorkspace:
                 # better than the lexical scorer, which gives harsh abuse -0.3.
                 rpe = (appraisal.sentiment if appraisal is not None
                        else _valence(user_text))
-                new_feeling = self.affect.update(surprise=novelty, rpe=rpe)
+                vol = getattr(self, "volatility", None)
+                new_feeling = (self.affect.update(surprise=novelty, rpe=rpe, alert=VOL_AROUSAL * vol.level)
+                               if vol is not None else self.affect.update(surprise=novelty, rpe=rpe))
                 self.narrate("feeling", new_feeling)
             except Exception as e:
                 log.error("affect update failed: %s", e)
+        if getattr(self, "aversion", None) is not None and appraisal is not None:
+            try:
+                self.aversion.observe(appraisal.concepts, appraisal.sentiment)
+                self.aversion.save()
+            except Exception as e:
+                log.error("aversion observe failed: %s", e)
 
         if self.drives is not None:
             try:
@@ -648,8 +741,13 @@ class GlobalWorkspace:
                     # token) and a per-turn homeostatic decay -- with
                     # appraiser=None this stays the exact call it always was.
                     concept = appraisal.concepts[0] if appraisal.concepts else None
-                    self.drives.observe(novelty, interacted=True, subject=subject,
-                                        concept=concept)
+                    best = self._learning_progress(learned_surprise, appraisal)
+                    if best is not None:
+                        self.drives.observe(novelty, interacted=True, subject=subject, concept=concept,
+                                            interest=best[1], interest_subject=best[0])
+                    else:
+                        self.drives.observe(novelty, interacted=True, subject=subject,
+                                            concept=concept)
                     try:
                         self.drives.decay_step()
                     except Exception as e:

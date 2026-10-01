@@ -55,6 +55,7 @@ def main(argv=None) -> int:
     r.add_argument("--keep", action="store_true", help="keep sandboxes for debugging")
     r.add_argument("--judge", action="store_true", help="enable self-graded judge checks")
     r.add_argument("--notes", default="")
+    r.add_argument("--fork", default=None, help="start every scenario from this fork (a copy of a mind)")
     r.add_argument("--envs", default=None, help="grid tier: comma list of empty,doorkey,multiroom")
     r.add_argument("--episodes", type=int, default=None, help="grid tier: episodes per environment")
     r.add_argument("--watch", action="store_true", help="grid tier: show MiniGrid's window while playing")
@@ -193,7 +194,7 @@ def main(argv=None) -> int:
 
     run_id = run_matrix(scenarios, configs, trials, store, tier=args.tier,
                         judge=local_judge if args.judge else None, keep=args.keep,
-                        progress=progress, notes=args.notes)
+                        progress=progress, notes=args.notes, fork=args.fork)
     print()
     return _report(store, run_id)
 

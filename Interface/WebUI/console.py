@@ -168,8 +168,9 @@ def reading_status():
     from Core.paths import state_path
     from Memory_Drive.Reading import ReadingLedger
     led = ReadingLedger(state_path("reading.sqlite"))
+    brain = getattr(_server(), "_brain", None)
     try:
-        return jsonify({"items": led.rows()})
+        return jsonify({"items": led.rows(), "session": bool(getattr(brain, "reading_session", False))})
     finally:
         led.close()
 
@@ -192,10 +193,10 @@ def read_now():
     if organ is None:
         return ("the mind is not reading (not running, or reading is off)", 503)
 
-    def fn():
-        with brain.mind_lock:
-            return organ.read(READ_PER_REQUEST)
-    return _start_job("read", fn)
+    # A switch, not a job: the mind's reading loop reads until the library is
+    # done (pausing for conversation), so the console's job slot stays free.
+    brain.reading_session = not getattr(brain, "reading_session", False)
+    return jsonify({"session": brain.reading_session})
 
 
 # ---- jobs ---------------------------------------------------------------------
