@@ -98,3 +98,29 @@ def test_temperament_comes_from_the_live_identity_or_a_seed(tmp_path, monkeypatc
     Identity.generate(seed=8).save(str(tmp_path / "id.json"))
     monkeypatch.setattr(C, "LIVE_IDENTITY", str(tmp_path / "id.json"))
     assert load_temperament(3) == Identity.generate(seed=8).temperament
+
+
+def test_long_prose_without_an_explicit_choice_is_unreadable():
+    prose = ("The red hue sings with a bold confidence that usually points to our familiar "
+             "anchor of option 3, yet those triangles introduce a sharp counterpoint")
+    assert parse_choice(prose, ["1", "2", "3", "4"]) == "3"          # explicit "option 3"
+    drift = ("The rhythm of the stars seems to hum a different tune, lighter and more "
+             "scattered than the 2 we saw before, whispering of something new")
+    assert parse_choice(drift, ["1", "2", "3", "4"]) is None         # an incidental number
+
+
+def test_gut_feeling_speaks_in_the_answer_options():
+    from ProvingGround.cognition.tasks import CardSort
+    task = CardSort(seed=0)
+    c = OrganContestant(TEMP, seed=0)
+    c.value.Q[("wcst", "colour")] = 0.8
+    line = c.gut_feeling(task, chat=True)
+    colour_card = str(task.key_for("colour") + 1)
+    assert f"{colour_card} +0.80" in line and "colour" not in line
+    c.close()
+
+
+def test_every_prompt_repeats_the_answer_format():
+    from ProvingGround.cognition.tasks import TASKS
+    for cls in TASKS.values():
+        assert "Answer with just" in cls(seed=0).prompt()

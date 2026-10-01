@@ -53,7 +53,7 @@ class IowaGambling:
         return ["A", "B", "C", "D"]
 
     def prompt(self) -> str:
-        return f"Pick {self.trial + 1}/{self.trials}: deck A, B, C or D?"
+        return f"Pick {self.trial + 1}/{self.trials}: deck A, B, C or D? Answer with just the letter."
 
     def organ_choices_for(self, choice: str) -> list[str]:
         return [str(choice).upper()]
@@ -121,7 +121,7 @@ class Reversal:
         return ["A", "B"]
 
     def prompt(self) -> str:
-        return f"Trial {self.trial + 1}/{self.trials}: A or B?"
+        return f"Trial {self.trial + 1}/{self.trials}: A or B? Answer with just A or B."
 
     def organ_choices_for(self, choice: str) -> list[str]:
         return [str(choice).upper()]
@@ -218,7 +218,7 @@ class CardSort:
         c, s, n = self.deck[self.trial]
         noun = self.SHAPES[s] + ("s" if n else "")
         return (f"Card {self.trial + 1}/{self.cards_total}: {n + 1} {self.COLOURS[c]} {noun}. "
-                "Which key card does it go with: 1, 2, 3 or 4?")
+                "Which key card does it go with: 1, 2, 3 or 4? Answer with just the number.")
 
     def act(self, choice: str) -> Outcome:
         key = self.key_for(choice) if choice in self.RULES else int(choice) - 1

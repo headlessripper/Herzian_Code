@@ -21,6 +21,7 @@ TEMP_MAX = setting("ALPHA_COG_TEMP_MAX", 1.0, "Choice temperature of a maximally
 HABIT_WEIGHT = setting("ALPHA_COG_HABIT_WEIGHT", 0.5, "How much habit strength adds to learned value.")
 CHAT_WINDOW = setting("ALPHA_COG_CHAT_WINDOW", 40, "Chat turns a model contestant keeps in view.")
 CHAT_MAX_TOKENS = 24
+SHORT_REPLY_WORDS = 12      # beyond this, only an explicit "deck C" / "card 3" counts
 
 LIVE_IDENTITY = os.path.join(STATE_DIR, "alpha_identity.json")   # read only
 
@@ -49,6 +50,8 @@ def parse_choice(reply: str, options: list[str]) -> str | None:
     m = re.search(rf"{_KEYWORD}({alts})\b", text, re.IGNORECASE)
     if m:
         return next(o for o in options if o.lower() == m.group(1).lower())
+    if len(text.split()) > SHORT_REPLY_WORDS:
+        return None             # a stray number in prose is not a choice (the mind drifted)
     for m in re.finditer(rf"\b({alts})\b", text):
         if m.group(1) == "A" and re.match(r"\s+[a-z]", text[m.end():]):
             continue                                   # "A good pick is D"
@@ -100,9 +103,18 @@ class OrganContestant:
     def feedback(self, task, choice, outcome) -> None:
         self.learn(task.situation(), choice, outcome.reward, task.reward_scale)
 
-    def gut_feeling(self, task) -> str:
+    def gut_feeling(self, task, chat: bool = False) -> str:
+        """Learned values as a line of text. With chat=True they are given per
+        answer option (a card gets the value of the rule that would pick it), so
+        the cortex never has to translate the organs' terms into its own."""
         s = task.situation()
-        vals = ", ".join(f"{a} {self.value.q(s, a):+.2f}" for a in task.options(organs=True))
+        if chat:
+            def val(o):
+                qs = [self.value.q(s, oc) for oc in task.organ_choices_for(o)]
+                return max(qs) if qs else 0.0
+            vals = ", ".join(f"{o} {val(o):+.2f}" for o in task.options(organs=False))
+        else:
+            vals = ", ".join(f"{a} {self.value.q(s, a):+.2f}" for a in task.options(organs=True))
         return f"Your gut feeling from past outcomes: {vals}."
 
     def close(self) -> None:
@@ -172,7 +184,7 @@ class MindContestant:
     def choose(self, task) -> str:
         opts = task.options(organs=False)
         parts = [p for p in (self._intro, self._last, task.prompt(),
-                             f"({self.organs.gut_feeling(task)})") if p]
+                             f"({self.organs.gut_feeling(task, chat=True)})") if p]
         self._intro = None
         reply = self.adapter.turn("\n".join(parts)).reply
         choice = parse_choice(reply, opts)
