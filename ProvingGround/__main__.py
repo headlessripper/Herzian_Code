@@ -21,6 +21,7 @@ from Core.config import setting  # noqa: E402
 DEFAULT_TRIALS = {
     "smoke": setting("ALPHA_PG_TRIALS_SMOKE", 1, "Trials per scenario x config in the smoke tier."),
     "full": setting("ALPHA_PG_TRIALS_FULL", 3, "Trials per scenario x config in the full tier."),
+    "cog": setting("ALPHA_PG_TRIALS_COG", 3, "Seeds per cognitive task x contestant in the cog tier."),
     "pc": 1,
 }
 
@@ -100,9 +101,10 @@ def main(argv=None) -> int:
         from .cognition.tier import COG_CONFIGS, run_cog_tier
 
         def cog_progress(ev):
-            print(f"[{ev['done']}/{ev['total']}] {ev['scenario']} {ev['config']}: "
+            print(f"[{ev['done']}/{ev['total']}] {ev['scenario']} {ev['config']} t{ev['trial']}: "
                   f"pass={ev['pass']} fail={ev['fail']} error={ev['error']}", flush=True)
         run_id = run_cog_tier(store, configs=args.configs.split(",") if args.configs else COG_CONFIGS,
+                              trials=args.trials or DEFAULT_TRIALS["cog"],
                               progress=cog_progress, notes=args.notes)
         print()
         return _report(store, run_id)
