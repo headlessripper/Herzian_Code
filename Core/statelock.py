@@ -28,10 +28,41 @@ def clear_lock(state_dir: str) -> None:
         pass
 
 
+def _alive(pid: int) -> bool:
+    """Whether a process exists: psutil when installed, else the OS directly
+    (not every machine has psutil)."""
+    try:
+        import psutil
+        return psutil.pid_exists(pid)
+    except ImportError:
+        pass
+    if os.name == "nt":
+        import ctypes
+        from ctypes import wintypes
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.OpenProcess.restype = wintypes.HANDLE
+        handle = kernel32.OpenProcess(0x1000, False, pid)        # PROCESS_QUERY_LIMITED_INFORMATION
+        if not handle:
+            return ctypes.get_last_error() == 5                  # access denied: it exists
+        try:
+            code = wintypes.DWORD()
+            kernel32.GetExitCodeProcess(handle, ctypes.byref(code))
+            return code.value == 259                             # STILL_ACTIVE
+        finally:
+            kernel32.CloseHandle(handle)
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
 def lock_holder(state_dir: str) -> int | None:
     """PID of a live mind using state_dir, or None. A lock whose process is
     gone (a mind that crashed or was killed) is stale: it is removed, so it
-    stops looking held. Without psutil, any lock counts (conservative)."""
+    stops looking held."""
     path = os.path.join(state_dir, LOCK_NAME)
     if not os.path.exists(path):
         return None
@@ -40,11 +71,7 @@ def lock_holder(state_dir: str) -> int | None:
             pid = int(f.read().strip() or 0)
     except Exception:
         return -1
-    try:
-        import psutil
-    except ImportError:
-        return pid or -1
-    if pid and psutil.pid_exists(pid):
+    if pid and _alive(pid):
         return pid
     try:
         os.remove(path)                              # stale: its process is gone
