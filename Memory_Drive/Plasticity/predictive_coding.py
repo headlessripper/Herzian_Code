@@ -130,8 +130,13 @@ PRETRAIN_BUDGET_S = setting("ALPHA_PC_PRETRAIN_BUDGET_S", 30.0,
                             "Most seconds one sleep spends pretraining (it resumes next sleep until done).")
 PRETRAIN_HELDOUT = setting("ALPHA_PC_PRETRAIN_HELDOUT_FRACTION", 0.05,
                            "Share of borrowed dialogues never trained on; they score the pretraining.")
-PRETRAIN_MAX = setting("ALPHA_PC_PRETRAIN_MAX_TRANSITIONS", 60000,
-                       "Most borrowed transitions held in memory (whole dialogues, evenly sampled).")
+PRETRAIN_MAX = setting("ALPHA_PC_PRETRAIN_MAX_TRANSITIONS", 400000,
+                       "Most borrowed transitions held in memory while pretraining (whole dialogues, "
+                       "evenly sampled).")
+REHEARSE_MAX = setting("ALPHA_PC_REHEARSE_MAX_TRANSITIONS", 50000,
+                       "Borrowed transitions kept once pretraining is done (replay rehearsal only).")
+HIST_WINDOW = setting("ALPHA_PC_PRETRAIN_HISTORY_WINDOW", 8,
+                      "Earlier turns summed into a borrowed transition's history (older ones are ~0).")
 PRETRAIN_SHARE = setting("ALPHA_PC_PRETRAIN_SHARE", 0.5,
                          "Share of each sleep-replay batch drawn from borrowed dialogue while the "
                          "user's own history is small (rehearsal; it shrinks as own history grows).")
@@ -228,6 +233,7 @@ class PredictiveCodingMemory:
         self.corpus = None                       # borrowed dialogue (see load_corpus)
         self._pre_steps = 0                      # pretraining progress on that corpus
         self._pre_id = None
+        self._pre_complete = False               # pretraining on _pre_id finished
         self._keys = None                        # episodic lookup cache
         self._keys_idx: list[int] = []
         self._keys_at = None
@@ -807,7 +813,9 @@ class PredictiveCodingMemory:
         """Load a dialogue corpus written by `tools/pc_pretrain.py prepare`.
         Every dialogue is read in BOTH roles: speaker A as the user and B as
         Alpha ((A_i, B_i) -> A_i+1), then the other way round. History is
-        rebuilt per dialogue; context and topic stay empty (unknown)."""
+        rebuilt per dialogue (on demand); context and topic stay empty.
+        Once pretraining on this corpus is complete, only a rehearsal-sized
+        sample is kept in memory."""
         try:
             with np.load(path, allow_pickle=False) as z:
                 E = z["E"]
@@ -824,58 +832,84 @@ class PredictiveCodingMemory:
         if self.cue_dim not in (self.out_dim, 2 * self.out_dim):
             log.error("pc corpus: cue width %d is neither one nor two turns: ignored", self.cue_dim)
             return False
+        if self._pre_id != ident:                # a new corpus starts over
+            self._pre_id, self._pre_steps, self._pre_complete = ident, 0, False
+        cap = REHEARSE_MAX if self._pre_complete else PRETRAIN_MAX
         n_dlg = len(off) - 1
         counts = np.maximum(0, (off[1:] - off[:-1]) - 2)          # transitions, both roles
         keep = np.arange(n_dlg)
-        if counts.sum() > PRETRAIN_MAX:                           # whole dialogues, evenly
-            keep = keep[np.arange(n_dlg) % int(np.ceil(counts.sum() / PRETRAIN_MAX)) == 0]
-        u, r, t, h, held = [], [], [], [], []
-        d = self.history_decay
+        if counts.sum() > cap:                                    # whole dialogues, evenly
+            keep = keep[np.arange(n_dlg) % int(np.ceil(counts.sum() / cap)) == 0]
+        u, r, t, prev, first, held = [], [], [], [], [], []
         for j in keep:
             turns = seq[off[j]:off[j + 1]]
             ho = ((j * _GOLDEN) % 1.0) < PRETRAIN_HELDOUT
             for role in (0, 1):
-                hist = None
+                before = -1                      # the previous transition in this role
                 for k in range(role, len(turns) - 2, 2):
-                    a = turns[k]
-                    u.append(a)
+                    prev.append(before)
+                    first.append(before < 0)
+                    before = len(u)
+                    u.append(turns[k])
                     r.append(turns[k + 1])
                     t.append(turns[k + 2])
                     held.append(ho)
-                    if self.hist_dim:
-                        h.append(np.zeros(self.out_dim, np.float16) if hist is None
-                                 else hist.astype(np.float16))
-                        ea = E[a].astype(np.float32)
-                        hist = ea.copy() if hist is None else d * hist + (1.0 - d) * ea
         if not u:
             log.error("pc corpus %s has no 3-turn dialogue: ignored", path)
             return False
+        # keep only the utterances these transitions use
+        u, r, t = np.asarray(u), np.asarray(r), np.asarray(t)
+        used, inv = np.unique(np.concatenate([u, r, t]), return_inverse=True)
+        n = len(u)
         held = np.asarray(held, dtype=bool)
         self.corpus = {
-            "E": E.astype(np.float16), "u": np.asarray(u), "r": np.asarray(r),
-            "t": np.asarray(t), "hist": np.stack(h) if h else None,
+            "E": E[used].astype(np.float16), "u": inv[:n], "r": inv[n:2 * n], "t": inv[2 * n:],
+            "prev": np.asarray(prev, dtype=np.int64), "first": np.asarray(first, dtype=bool),
             "train": np.flatnonzero(~held), "heldout": np.flatnonzero(held),
             "reply_aware": self.cue_dim == 2 * self.out_dim,
             "ident": ident, "model": model, "path": path,
         }
-        if self._pre_id != ident:                # a new corpus starts over
-            self._pre_id, self._pre_steps = ident, 0
-        log.info("pc corpus %s: %d transitions (%d held out) from %d dialogues, model=%s",
-                 ident, len(u), int(held.sum()), len(keep), model)
+        log.info("pc corpus %s: %d transitions (%d held out) from %d dialogues, "
+                 "%d utterances, model=%s%s", ident, n, int(held.sum()), len(keep), len(used),
+                 model, " (rehearsal sample)" if self._pre_complete else "")
         return True
+
+    def _corpus_hist(self, rows) -> np.ndarray:
+        """The leaky history of each transition's earlier user turns, exactly
+        as `learn` builds it (the first turn copied, later ones blended in),
+        summed over the last HIST_WINDOW turns."""
+        C = self.corpus
+        d = self.history_decay
+        h = np.zeros((len(rows), self.out_dim), dtype=np.float32)
+        cur = C["prev"][rows]
+        w = np.ones(len(rows), dtype=np.float32)
+        for _ in range(int(HIST_WINDOW)):
+            live = cur >= 0
+            if not live.any():
+                break
+            c = cur[live]
+            # a chain's first turn was copied in whole; later ones at (1 - d)
+            wt = w[live] * np.where(C["first"][c], 1.0, 1.0 - d)
+            h[live] += wt[:, None] * C["E"][C["u"][c]].astype(np.float32)
+            w[live] *= d
+            nxt = np.full(len(rows), -1, dtype=np.int64)
+            nxt[live] = C["prev"][c]
+            cur = nxt
+        return h
 
     def _corpus_x(self, rows) -> np.ndarray:
         """Full net inputs for corpus transitions."""
         C = self.corpus
-        parts = [C["E"][C["u"][rows]]]
+        rows = np.asarray(rows)
+        parts = [C["E"][C["u"][rows]].astype(np.float32)]
         if C["reply_aware"]:
-            parts.append(C["E"][C["r"][rows]])
+            parts.append(C["E"][C["r"][rows]].astype(np.float32))
         if self.hist_dim:
-            parts.append(C["hist"][rows])
+            parts.append(self._corpus_hist(rows))
         extra = self.context_dim + self.n_topics
         if extra:
-            parts.append(np.zeros((len(rows), extra), dtype=np.float16))
-        return np.concatenate(parts, axis=1).astype(np.float32)
+            parts.append(np.zeros((len(rows), extra), dtype=np.float32))
+        return np.concatenate(parts, axis=1)
 
     def _corpus_t(self, rows) -> np.ndarray:
         return self.corpus["E"][self.corpus["t"][rows]].astype(np.float32)
@@ -888,7 +922,8 @@ class PredictiveCodingMemory:
 
     @property
     def pretrain_done(self) -> bool:
-        return self.corpus is None or self._pre_steps >= self.pretrain_target_steps
+        return (self.corpus is None or self._pre_complete
+                or self._pre_steps >= self.pretrain_target_steps)
 
     def borrowed_share(self) -> float:
         """Share of a replay batch drawn from borrowed dialogue: PRETRAIN_SHARE
@@ -972,6 +1007,8 @@ class PredictiveCodingMemory:
             self.W, self.b = W_bak, b_bak
             stats["rolled_back"] = True
         stats["corpus_after"] = self._worst(self.corpus_skill())
+        if self._pre_steps >= self.pretrain_target_steps:
+            self._pre_complete = True
         stats["done"] = self.pretrain_done
         stats["progress"] = round(self._pre_steps / self.pretrain_target_steps, 3)
         return stats
@@ -995,7 +1032,8 @@ class PredictiveCodingMemory:
                 "hist": self._hist, "protos": self._protos[: self._n_protos].copy(),
                 "in_mu": self._in_mu, "in_var": self._in_var, "out_var": self._out_var,
                 "gate_err": self._gate_err,
-                "pretrain": {"corpus": self._pre_id, "steps": self._pre_steps},
+                "pretrain": {"corpus": self._pre_id, "steps": self._pre_steps,
+                             "complete": self._pre_complete},
             }, self.path)
         except Exception as e:
             log.error("pc save failed: %s", e)
@@ -1069,6 +1107,7 @@ class PredictiveCodingMemory:
                 self._gate_err = np.asarray(data["gate_err"], dtype=np.float64)
             pre = data.get("pretrain") or {}
             self._pre_id, self._pre_steps = pre.get("corpus"), int(pre.get("steps", 0))
+            self._pre_complete = bool(pre.get("complete", False))
             # hyper-parameters come from configuration, not the checkpoint
         except Exception as e:
             log.error("pc load failed (starting blank): %s", e)

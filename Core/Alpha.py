@@ -87,8 +87,9 @@ GENERALIZE_MAX_KEYWORDS = setting("ALPHA_SLEEP_FACT_KEYWORDS", 6,
                                   "Keywords a distilled fact is linked to.")
 ACTION_NOVELTY = setting("ALPHA_ACTION_TURN_NOVELTY", 0.5,
                          "Novelty an action (non-conversation) turn feeds the drives.")
-PC_SIZES = setting("ALPHA_PC_SIZES", [768, 256, 128, 384],
-                   "Predictive organ layers: cue (2x embedding = turn + reply) -> hidden -> next turn.")
+PC_SIZES = setting("ALPHA_PC_SIZES", [768, 1024, 384],
+                   "Predictive organ layers: cue (2x embedding = turn + reply) -> hidden -> next turn. "
+                   "One wide layer beat 256-128 on 383k borrowed transitions (+0.070 vs +0.046 skill).")
 
 # One logging config. basicConfig is a no-op once handlers exist, so the previous
 # six stacked calls only ever applied the first this is that one, made explicit.

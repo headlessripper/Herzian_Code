@@ -103,12 +103,13 @@ COMMANDS: list[dict] = [
              "recall and the v2/v3 organs on the planted curricula. Add --source live for your "
              "history or --source replay for the organ's buffer. Never touches the live organ.",
      "tags": [READ_ONLY]},
-    {"group": "Diagnostics", "title": "Prepare the pretraining corpus (DailyDialog)",
+    {"group": "Diagnostics", "title": "Prepare the pretraining corpus",
      "cmd": "{py} tools/pc_pretrain.py prepare",
-     "desc": "Downloads DailyDialog (3.7 MB, CC BY-NC-SA 4.0) into data/corpora, embeds every "
-             "utterance and writes data/pc_corpus.npz. Alpha's predictive organ then pretrains on "
-             "it while asleep. Use --source FILE_OR_DIR for your own dialogues. Run it on the "
-             "laptop that runs the mind.",
+     "desc": "Downloads DailyDialog, Topical-Chat, EmpatheticDialogues and BlendedSkillTalk "
+             "(~130 MB, non-commercial licences) into data/corpora, embeds every utterance "
+             "(cached per set) and writes data/pc_corpus.npz (~355 MB). Alpha's predictive organ "
+             "then pretrains on it while asleep. --source NAME picks sets; --source FILE_OR_DIR "
+             "adds your own dialogues. Run it on the laptop that runs the mind.",
      "tags": []},
     {"group": "Diagnostics", "title": "Does pretraining help?",
      "cmd": "{py} tools/pc_pretrain.py eval",
