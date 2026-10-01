@@ -18,8 +18,9 @@ log = logging.getLogger("alpha.reading")
 
 
 class ReadingOrgan:
-    def __init__(self, source, ledger, grounder, cache_dir: str | None = None):
+    def __init__(self, source, ledger, grounder, cache_dir: str | None = None, on_passage=None):
         self.source = source
+        self.on_passage = on_passage    # called after a passage is understood: (item, index, passages)
         self.ledger = ledger
         self.grounder = grounder
         self.cache_dir = cache_dir
@@ -119,6 +120,11 @@ class ReadingOrgan:
                 self.ledger.mark_done(item.id, idx)
                 stats["passages"] += 1
                 stats["facts"] += len(facts)
+                if self.on_passage is not None:
+                    try:
+                        self.on_passage(item, idx, passages, len(facts))
+                    except Exception as e:
+                        log.error("reading: on_passage failed: %s", e)
             else:
                 self.ledger.mark_failed(item.id, idx)
                 stats["failed"] += 1

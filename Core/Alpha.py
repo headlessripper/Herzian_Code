@@ -80,6 +80,13 @@ REPLAY_EPISODES = setting("ALPHA_SLEEP_REPLAY_EPISODES", 5,
 REPLAY_CUE_CHARS = setting("ALPHA_SLEEP_REPLAY_CUE_CHARS", 120,
                            "Characters of an episode used as its replay cue.")
 READ_PER_SLEEP = setting("ALPHA_READ_PER_SLEEP", 8, "Passages Alpha reads in each sleep.")
+PC_ASIDE_SAVE_EVERY = setting("ALPHA_PC_ASIDE_SAVE_EVERY", 10,
+                             "Reading lessons between saves of the predictor.")
+PC_LOG_EVERY = setting("ALPHA_PC_LOG_EVERY", 20, "Reading lessons between predictor telemetry events.")
+PC_SLEEP_PAIRS = setting("ALPHA_PC_SLEEP_PAIRS", 300,
+                         "Most pairs of real experience the predictor replays per sleep.")
+PC_SLEEP_GAP_S = setting("ALPHA_PC_SLEEP_GAP_S", 1800.0,
+                         "Two turns further apart than this are not one conversation (no sleep pair).")
 READ_QUIET_S = setting("ALPHA_READ_QUIET_S", 60.0,
                       "Seconds without a message before Alpha starts reading on its own.")
 READ_LOOP_PAUSE_S = setting("ALPHA_READ_LOOP_PAUSE_S", 2.0, "Pause between passages while reading.")
@@ -410,6 +417,7 @@ class Brain:
         if self.background:
             threading.Thread(target=self._spontaneity_loop, daemon=True).start()
             threading.Thread(target=self._reading_loop, daemon=True).start()
+            threading.Thread(target=self._autobench_loop, daemon=True).start()
         import atexit
         atexit.register(self._shutdown_memory)  # durable memory flush on exit
 
@@ -543,9 +551,113 @@ class Brain:
             self.reading = ReadingOrgan(LibrarySource(library_dir()),
                                         ReadingLedger(state_path("reading.sqlite")),
                                         Grounder(LazyLLM(), self.mind.memory),
-                                        cache_dir=state_path("reading_cache"))
+                                        cache_dir=state_path("reading_cache"),
+                                        on_passage=self._read_teaches)
         except Exception as e:
             logging.error(f"Reading unavailable: {e}")
+
+    def _predictor(self):
+        ws = getattr(self, "workspace", None)
+        pc = getattr(ws, "predictor", None) if ws is not None else None
+        return pc if pc is not None and hasattr(pc, "learn_aside") else None
+
+    def _embed(self, text):
+        try:
+            v = self.mind.memory.embedder.embed(text)
+            import numpy as _np
+            v = _np.asarray(v, dtype=_np.float32).ravel()
+            return v if v.size and _np.all(_np.isfinite(v)) else None
+        except Exception as e:
+            logging.error(f"Embed failed: {e}")
+            return None
+
+    def _read_teaches(self, item, idx, passages, n_facts=0):
+        """Phase 12-A: every passage read is also a lesson for the predictor:
+        from this passage, predict the next (in its own lane, aside from the
+        conversation). Phase 12-B: and a `read` event for the console."""
+        pc = self._predictor()
+        surprise = None
+        if pc is not None and idx + 1 < len(passages):
+            a, b = self._embed(passages[idx]), self._embed(passages[idx + 1])
+            if a is not None and b is not None:
+                surprise = pc.learn_aside(a, b, source="reading")
+        telemetry.record("read", book=item.title, passage=idx + 1, of=len(passages),
+                         facts=n_facts, surprise=surprise)
+        if surprise is None:
+            return
+        n = pc.lessons.get("reading", 0)
+        if n % max(1, int(PC_ASIDE_SAVE_EVERY)) == 0:
+            pc.save()
+        if n % max(1, int(PC_LOG_EVERY)) == 0:
+            self._log_predictor("reading")
+
+    def _log_predictor(self, why: str, replay: dict | None = None) -> None:
+        """Phase 12-A: what the predictor has learned, for the console."""
+        pc = self._predictor()
+        if pc is None:
+            return
+        try:
+            sk = pc.heldout_skill() or {}
+            telemetry.record("pc", why=why, **{f"lessons_{k}": v for k, v in pc.lessons.items()},
+                             surprise_talk=(pc.last_stats or {}).get("err_pc"),
+                             surprise_reading=pc.last_aside_surprise,
+                             skill_copy=sk.get("skill_copy"), skill_mean=sk.get("skill_mean"),
+                             **({f"replay_{k}": v for k, v in replay.items()
+                                 if isinstance(v, (int, float, bool)) or v is None} if replay else {}))
+        except Exception as e:
+            logging.error(f"Predictor telemetry failed: {e}")
+
+    def _sleep_sequences(self) -> list:
+        """Phase 12-A: real experience for the predictor to replay in sleep, as
+        the hippocampus replays the day's sequences: consecutive turns of a
+        conversation (from telemetry) and consecutive passages of books read."""
+        pairs: list[tuple[str, str]] = []
+        try:
+            turns = [e for e in telemetry.read("turn") if e.get("user")]
+            for a, b in zip(turns, turns[1:]):
+                if b["ts"] - a["ts"] <= PC_SLEEP_GAP_S:
+                    pairs.append((a["user"], b["user"]))
+        except Exception as e:
+            logging.error(f"Sleep turns failed: {e}")
+        try:
+            organ = getattr(self, "reading", None)
+            if organ is not None:
+                read_upto = {r["id"]: int(r.get("next_passage") or 0) for r in organ.ledger.rows()}
+                for item in organ.source.items():
+                    upto = read_upto.get(item.id, 0)
+                    if upto >= 2:
+                        ps = organ.passages(item)
+                        pairs += [(ps[j], ps[j + 1]) for j in range(min(upto, len(ps)) - 1)]
+        except Exception as e:
+            logging.error(f"Sleep passages failed: {e}")
+        pc = self._predictor()
+        rng = random.Random((pc.n_seen if pc is not None else 0) + len(pairs))
+        if len(pairs) > PC_SLEEP_PAIRS:
+            pairs = rng.sample(pairs, int(PC_SLEEP_PAIRS))
+        out = []
+        for a, b in pairs:
+            va, vb = self._embed(a), self._embed(b)
+            if va is not None and vb is not None:
+                out.append((va, vb))
+        return out
+
+    def _autobench_loop(self):
+        """Phase 12-C: benchmark itself, when quiet, one check at a time, in a
+        separate process (see ProvingGround.autobench)."""
+        import time as _t
+        from ProvingGround.autobench import CHECK_S, QUIET_S, AutoBench, cortex_ok, on_mains
+        bench = AutoBench(state_path("autobench.json"))
+        while True:
+            _t.sleep(CHECK_S)
+            try:
+                quiet = (not self.processing
+                         and _t.time() - getattr(self, "_last_user_at", 0.0) >= QUIET_S)
+                started = bench.tick(_t.time(), quiet, on_mains(), cortex_ok())
+                if started:
+                    telemetry.record("bench", check=started)
+                    _ui("thought", f"benchmarking myself: {started}")
+            except Exception as e:
+                logging.error(f"Self-benchmark loop error: {e}")
 
     def _reading_loop(self):
         """Read on its own: passage after passage whenever nobody has spoken for a
@@ -632,6 +744,9 @@ class Brain:
             r = self.inquirer.resolve(inq, terms, now=now,
                                       on_query=lambda q: _ui("thought", f"looking up: {q}"))
         r = dict(r, subject=inq.subject, origin=inq.origin)
+        telemetry.record("lookup", question=inq.question, origin=inq.origin, subject=inq.subject,
+                         status=r.get("status"), query=r.get("query"), title=r.get("title"),
+                         url=r.get("url", ""), facts=list(r.get("facts") or []))
         note = {"learned": f"learned from Wikipedia: {r.get('title')} ({len(r.get('facts') or [])} facts)",
                 "private": "skipped a search: it mentioned something personal",
                 "no_results": f"found nothing useful for: {r.get('query')}",
@@ -1029,8 +1144,10 @@ class Brain:
                             pre = pc.pretrain()
                             stats["pc_pretrain"] = pre
                             logging.info(f"Predictive pretraining: {pre}")
-                        r = pc.replay()
+                        r = pc.replay(extra=self._sleep_sequences()) if hasattr(pc, "learn_aside") \
+                            else pc.replay()
                         pc.save(replay=True)
+                    self._log_predictor("sleep", r)
                     stats["pc_replay"] = r
                     logging.info(f"Predictive replay: {r}")
             except Exception as e:
@@ -1063,6 +1180,10 @@ class Brain:
             except Exception as e:
                 logging.error(f"Wandering error: {e}")
 
+        try:
+            stats["memory"] = self.mind.memory.stats()
+        except Exception:
+            pass
         telemetry.record("consolidation", skipped=sorted(skip), **stats)
         return stats
 

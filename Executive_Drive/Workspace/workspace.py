@@ -615,10 +615,11 @@ class GlobalWorkspace:
         """Phase 11: a topic that hurt before comes back: wary before replying."""
         aversion = getattr(self, "aversion", None)
         appraisal = getattr(self, "_appraisal", None)
+        self._turn_fear = None
         if aversion is None or appraisal is None or self.affect is None:
             return
         try:
-            f = aversion.fear(appraisal.concepts)
+            f = self._turn_fear = aversion.fear(appraisal.concepts)
             if f > 0:
                 self.affect.shift(-FEAR_VALENCE * f, FEAR_AROUSAL * f)
                 worst = max(appraisal.concepts, key=lambda c: aversion.fear([c]))
@@ -869,6 +870,26 @@ class GlobalWorkspace:
                 fields["arousal"] = getattr(self.affect, "arousal", None)
             if self.drives is not None and hasattr(self.drives, "to_dict"):
                 fields["drives"] = self.drives.to_dict().get("levels")
+            if self.affect is not None:
+                fields["mood"] = getattr(self.affect, "mood", None)
+                try:
+                    fields["emotion"] = self.affect.emotion()
+                except Exception:
+                    pass
+            vol = getattr(self, "volatility", None)
+            if vol is not None:
+                fields["volatility"] = vol.level
+            lp = getattr(self, "progress", None)
+            if lp is not None:
+                aversion = getattr(self, "aversion", None)
+                best = lp.best(exclude=aversion.feared if aversion is not None else None)
+                if best:
+                    fields["interest_subject"], fields["interest"] = best
+            if appraisal is not None:
+                fields["intent"], fields["sentiment"] = appraisal.intent, appraisal.sentiment
+                fields["contradicts"] = getattr(appraisal, "contradicts", 0.0)
+                if getattr(self, "_turn_fear", None) is not None:
+                    fields["fear"] = self._turn_fear          # felt during the turn, before it weakened
             telemetry.record("turn", **fields)
         except Exception as e:
             log.error("turn telemetry failed: %s", e)
