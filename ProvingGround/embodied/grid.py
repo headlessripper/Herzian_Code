@@ -117,3 +117,27 @@ def describe_outcome(action: str, before: View, after: View, reward: float) -> s
     if b.kind == "door" and a.kind == "door" and a.state != b.state:
         return f"The {b.colour} door is now {a.state}."
     return "Nothing happened."
+
+
+def optic_flow(before: View, after: View) -> bool | None:
+    """Did a step forward move you? Self-motion from vision: if you moved, what
+    was one row further ahead is now one row closer. True / False, or None when
+    the views cannot tell (e.g. nose to a wall with nothing visible beyond)."""
+    shifted = same = n_shifted = n_same = 0
+    for c in range(VIEW_SIZE):
+        for r in range(VIEW_SIZE):
+            now = after.cells[c][r]
+            if (c, r) == AGENT or now.kind == "unseen":
+                continue
+            was = before.cells[c][r]
+            if was.kind != "unseen":
+                n_same += 1
+                same += was == now
+            if r >= 1 and before.cells[c][r - 1].kind != "unseen":
+                n_shifted += 1
+                shifted += before.cells[c][r - 1] == now
+    s = shifted / n_shifted if n_shifted else 0.0
+    u = same / n_same if n_same else 0.0
+    if abs(s - u) < 1e-9:
+        return None
+    return s > u
