@@ -157,16 +157,12 @@ class BareChatContestant:
         pass
 
 
-class MindContestant:
-    """The full mind in a sandbox, over chat, with its organs' learned values in
-    view; the organs learn from every outcome whatever the mind chose."""
-    name = "full"
+class MindSandbox:
+    """A full Brain in a throwaway state dir (temp state and library, empty web
+    fixture, seeded identity); close() restores the environment and deletes it."""
 
-    def __init__(self, temperament, seed: int = 0, adapter_factory=None):
+    def __init__(self, seed: int = 0, adapter_factory=None):
         from ProvingGround.configs import make_adapter
-        self.organs = OrganContestant(temperament, seed)
-        self.rng = random.Random(seed)
-        self.invalid = 0
         self._dir = tempfile.mkdtemp(prefix="cog_mind_")
         self._prev = {k: os.environ.get(k) for k in
                       ("ALPHA_STATE_DIR", "ALPHA_LIBRARY_DIR", "ALPHA_LOOKUP_FIXTURE", "ALPHA_IDENTITY_SEED")}
@@ -177,6 +173,33 @@ class MindContestant:
                            "ALPHA_LIBRARY_DIR": os.path.join(self._dir, "library"),
                            "ALPHA_LOOKUP_FIXTURE": fixture, "ALPHA_IDENTITY_SEED": str(seed)})
         self.adapter = (adapter_factory or make_adapter)("full", self._dir)
+
+    def turn(self, text: str) -> str:
+        return self.adapter.turn(text).reply
+
+    def close(self) -> None:
+        try:
+            self.adapter.close()
+        finally:
+            for k, v in self._prev.items():
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
+            shutil.rmtree(self._dir, ignore_errors=True)
+
+
+class MindContestant:
+    """The full mind in a sandbox, over chat, with its organs' learned values in
+    view; the organs learn from every outcome whatever the mind chose."""
+    name = "full"
+
+    def __init__(self, temperament, seed: int = 0, adapter_factory=None):
+        self.organs = OrganContestant(temperament, seed)
+        self.rng = random.Random(seed)
+        self.invalid = 0
+        self.sandbox = MindSandbox(seed, adapter_factory)
+        self.adapter = self.sandbox.adapter
 
     def begin(self, task) -> None:
         self._intro, self._last, self._organ_choices = task.instructions, None, []
@@ -203,15 +226,9 @@ class MindContestant:
 
     def close(self) -> None:
         try:
-            self.adapter.close()
+            self.sandbox.close()
         finally:
             self.organs.close()
-            for k, v in self._prev.items():
-                if v is None:
-                    os.environ.pop(k, None)
-                else:
-                    os.environ[k] = v
-            shutil.rmtree(self._dir, ignore_errors=True)
 
 
 def play(task, contestant) -> dict:

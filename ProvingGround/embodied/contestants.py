@@ -13,11 +13,13 @@ import tempfile
 from dataclasses import dataclass
 
 from Core.config import setting
+from Core.system_msg import render
 from Executive_Drive.WorldModel.cognitive_map import CognitiveMap, Target
 from Executive_Drive.WorldModel.value import ValueSystem
-from ProvingGround.cognition.contestants import HABIT_WEIGHT, TEMP_MAX, TEMP_MIN
+from ProvingGround.cognition.contestants import (CHAT_MAX_TOKENS, CHAT_WINDOW, HABIT_WEIGHT, TEMP_MAX,
+                                                 TEMP_MIN, MindSandbox, parse_choice)
 
-from .grid import ACTIONS, render_view
+from .grid import ACTIONS, describe_outcome, render_view
 
 GAMMA = setting("ALPHA_GRID_GAMMA", 0.9, "Discount on future reward between subgoals in the grid tier.")
 STEP_COST = setting("ALPHA_GRID_STEP_COST", 0.01, "Cost per step the grid organs learn from (time is effort).")
@@ -224,6 +226,87 @@ class RandomWalker:
 
     def close(self) -> None:
         pass
+
+
+_ACTION_LIST = "Actions: " + ", ".join(ACTIONS) + "."
+
+
+class GridChatContestant:
+    """The cortex alone: the rules, then one chat turn per step with what just
+    happened and what it sees now."""
+    name = "bare_llm"
+
+    def __init__(self, llm, seed: int = 0):
+        self.llm, self.rng, self.invalid = llm, random.Random(seed), 0
+
+    def begin_episode(self, view) -> None:
+        self.system = {"role": "system", "content": render("grid/instructions", mission=view.mission)}
+        self.history: list[dict] = []
+        self._last, self._view = None, view
+
+    def act(self, view) -> str:
+        self._view = view
+        text = "\n".join(p for p in (self._last, render_view(view), _ACTION_LIST) if p)
+        user = {"role": "user", "content": text}
+        reply = self.llm.chat([self.system, *self.history[-CHAT_WINDOW:], user],
+                              max_tokens=CHAT_MAX_TOKENS, temperature=0.2) or ""
+        self.history += [user, {"role": "assistant", "content": reply}]
+        choice = parse_choice(reply, ACTIONS)
+        if choice is None:
+            self.invalid += 1
+            choice = self.rng.choice(ACTIONS)
+        return choice
+
+    def feedback(self, action, view, reward, done) -> None:
+        self._last = describe_outcome(action, self._view, view, reward)
+
+    def end_episode(self) -> None:
+        pass
+
+    def close(self) -> None:
+        pass
+
+
+class GridMindContestant:
+    """The full mind in a sandbox, over chat, with its cognitive map and its
+    organs' suggested next step in view; the organs map and learn from every step
+    whatever the mind chose. One mind for all episodes, so it can remember them."""
+    name = "full"
+
+    def __init__(self, temperament, seed: int = 0, adapter_factory=None):
+        self.organs = MapOrganContestant(temperament, seed)
+        self.sandbox = MindSandbox(seed, adapter_factory)
+        self.rng, self.invalid = random.Random(seed), 0
+
+    def begin_episode(self, view) -> None:
+        self.organs.begin_episode(view)
+        self._intro = render("grid/instructions", mission=view.mission)
+        self._last, self._view = None, view
+
+    def act(self, view) -> str:
+        self._view = view
+        suggestion = self.organs.act(view)
+        turn = render("grid/mind_turn", map=self.organs.map.render(), feeling=self.organs.gut_feeling())
+        parts = [p for p in (self._intro, self._last, render_view(view), turn) if p]
+        self._intro = None
+        choice = parse_choice(self.sandbox.turn("\n".join(parts)), ACTIONS)
+        if choice is None:
+            self.invalid += 1
+            choice = suggestion                      # fall back on the sense of place
+        return choice
+
+    def feedback(self, action, view, reward, done) -> None:
+        self._last = describe_outcome(action, self._view, view, reward)
+        self.organs.feedback(action, view, reward, done)
+
+    def end_episode(self) -> None:
+        self.organs.end_episode()
+
+    def close(self) -> None:
+        try:
+            self.sandbox.close()
+        finally:
+            self.organs.close()
 
 
 def play_episode(env, contestant, episode: int) -> dict:
