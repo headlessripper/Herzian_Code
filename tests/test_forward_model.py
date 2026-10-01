@@ -113,3 +113,13 @@ def test_when_sure_predictions_fail_everything_becomes_uncertain_again():
         m.learn(cell, None, "forward", False, cell, None, turned="left")
     assert m.resets == before + 1
     assert m.uncertainty(WALL, None, "pickup") >= 0.5        # untouched, yet no longer trusted
+
+
+def test_a_frozen_model_keeps_its_bookkeeping_but_never_learns():
+    m = ForwardModel(plastic=False)
+    before = [w.clone() for net in m.nets.values() for w in net.W[1:]]
+    _train(m, steps=300)
+    m.sleep()
+    after = [w for net in m.nets.values() for w in net.W[1:]]
+    assert all((a == b).all() for a, b in zip(before, after))
+    assert m.errors and not m.can_enter(EMPTY)                 # it tallies, but it never learns to move

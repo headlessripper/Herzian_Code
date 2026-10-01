@@ -126,44 +126,56 @@ class CognitiveMap:
     def route(self, target: Target) -> list[str] | None:
         """Shortest turns and steps over known open cells: onto a goal, or to stand
         facing anything else. None if unreachable, [] if already in place."""
-        onto = target.kind == "goal"
+        found = self.route_to_any([target])
+        return None if found is None else found[1]
+
+    def route_to_any(self, targets) -> tuple[Target, list[str]] | None:
+        """(target, route) for whichever target is reached first: one search for
+        all of them, so many candidates cost no more than one."""
+        onto = {t.pos: t for t in targets if t.kind == "goal"}
+        facing = {t.pos: t for t in sorted(targets, key=lambda t: (t.kind, t.pos)) if t.kind != "goal"}
+        if not onto and not facing:
+            return None
 
         def arrived(pos, d):
-            return pos == target.pos if onto else self.front(pos, d) == target.pos
+            return onto.get(pos) or facing.get(self.front(pos, d))
 
         start = (self.pos, self.dir)
-        if arrived(*start):
-            return []
+        hit = arrived(*start)
+        if hit:
+            return hit, []
         m = self.physics.motor(self.carrying)
         if m is None:
             return None                                  # it does not know how to move yet
+        open_cache: dict = {}
+
+        def is_open(p):
+            if p not in open_cache:
+                open_cache[p] = self._open(p)
+            return open_cache[p]
+
         prev = {start: None}
         queue = deque([start])
         while queue:
             pos, d = queue.popleft()
             for act, nxt in ((m["left"], (pos, (d - 1) % 4)), (m["right"], (pos, (d + 1) % 4)),
                              (m["forward"], (self.front(pos, d), d))):
-                if nxt in prev or (act == m["forward"] and not self._open(nxt[0])):
+                if nxt in prev or (act == m["forward"] and not is_open(nxt[0])):
                     continue
                 prev[nxt] = ((pos, d), act)
-                if arrived(*nxt):
+                hit = arrived(*nxt)
+                if hit:
                     path, node = [], nxt
                     while prev[node] is not None:
                         node, a = prev[node]
                         path.append(a)
-                    return path[::-1]
+                    return hit, path[::-1]
                 queue.append(nxt)
         return None
 
     def nearest(self, kind: str):
         """(target, route) for the closest reachable target of a kind, or None."""
-        best = None
-        for t in self.targets():
-            if t.kind == kind:
-                r = self.route(t)
-                if r is not None and (best is None or len(r) < len(best[1])):
-                    best = (t, r)
-        return best
+        return self.route_to_any([t for t in self.targets() if t.kind == kind])
 
     def render(self) -> str:
         xs = [p[0] for p in self.cells] + [self.pos[0]]

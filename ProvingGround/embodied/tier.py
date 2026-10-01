@@ -71,6 +71,8 @@ def default_factory(cfg: str, seed: int):
         return MapOrganContestant(load_temperament(seed), seed)
     if cfg == "predictive_organs":
         return PredictiveOrganContestant(load_temperament(seed), seed)
+    if cfg == "predictive_frozen":              # ablation: the forward model's network never learns
+        return PredictiveOrganContestant(load_temperament(seed), seed, plastic=False)
     if cfg == "raw_organs":
         return RawOrganContestant(load_temperament(seed), seed)
     if cfg == "random":

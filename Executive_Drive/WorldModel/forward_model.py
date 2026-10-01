@@ -40,7 +40,8 @@ HELDOUT = setting("ALPHA_FWD_HELDOUT", 0.1, "Share of experience the forward mod
 ERROR_RATE = setting("ALPHA_FWD_ERROR_RATE", 0.5, "How fast the felt uncertainty of a situation follows its errors.")
 SLEEP_EPOCHS = setting("ALPHA_FWD_SLEEP_EPOCHS", 1.0,
                       "Passes over its experience the forward model replays between episodes.")
-SLEEP_S = setting("ALPHA_FWD_SLEEP_S", 10.0,
+SLEEP_BATCH = setting("ALPHA_FWD_SLEEP_BATCH", 64, "Experiences replayed per learning step in sleep.")
+SLEEP_S = setting("ALPHA_FWD_SLEEP_S", 120.0,
                   "Safety cap in seconds on one sleep (sleep is sized by passes, not time, so runs repeat).")
 RESET_ERRORS = setting("ALPHA_FWD_RESET_ERRORS", 2,
                        "Confident predictions that fail within the window and mean the world changed.")
@@ -86,7 +87,8 @@ class Prediction:
 
 
 class ForwardModel:
-    def __init__(self, hidden: int = HIDDEN, eta: float = ETA, heldout: float = HELDOUT):
+    def __init__(self, hidden: int = HIDDEN, eta: float = ETA, heldout: float = HELDOUT, plastic: bool = True):
+        self.plastic = plastic              # False: the ablation; the network's weights never change
         from Memory_Drive.Plasticity.predictive_coding import PredictiveCodingMemory
         self.nets = {a: PredictiveCodingMemory(sizes=[_IN, hidden, _OUT], eta=eta, delta=False, center=False,
                                                heldout_frac=heldout, device="cpu") for a in ACTIONS}
@@ -141,7 +143,8 @@ class ForwardModel:
                 self.errors[k] = max(self.errors[k], RESET_LEVEL)
             self._alarms.clear()
             self.resets += 1
-        self.nets[action].learn(self._x(cell, carrying), self._y(moved, turned, cell_after, carrying_after, hurt))
+        if self.plastic:
+            self.nets[action].learn(self._x(cell, carrying), self._y(moved, turned, cell_after, carrying_after, hurt))
         self._cache.clear()
         self._seen += 1
         self._right += right
@@ -164,6 +167,12 @@ class ForwardModel:
     def motor(self, carrying=None) -> dict | None:
         """Which action turns left, turns right and steps forward, as learned
         facing open floor; None until all three are known."""
+        key = ("motor", carried(carrying))
+        if key not in self._cache:
+            self._cache[key] = self._motor(carrying)
+        return self._cache[key]
+
+    def _motor(self, carrying) -> dict | None:
         roles: dict[str, str] = {}
         for a in ACTIONS:
             p = self.known(_FLOOR, carrying, a)
@@ -175,6 +184,12 @@ class ForwardModel:
         return roles if len(roles) == 3 else None
 
     def can_enter(self, cell, carrying=None) -> bool:
+        key = ("enter", category(cell), carried(carrying))
+        if key not in self._cache:
+            self._cache[key] = self._can_enter(cell, carrying)
+        return self._cache[key]
+
+    def _can_enter(self, cell, carrying) -> bool:
         m = self.motor(carrying)
         if cell is None or m is None or self.hurts(cell, carrying, m["forward"]):
             return False
@@ -194,7 +209,9 @@ class ForwardModel:
 
     def sleep(self) -> dict:
         """Replay the day; rolled back by the network if held-out predictions got worse."""
-        stats = {a: net.replay(epochs=SLEEP_EPOCHS, budget_s=SLEEP_S / len(self.nets))
+        if not self.plastic:
+            return {"rolled_back": False, "per_action": {}}
+        stats = {a: net.replay(epochs=SLEEP_EPOCHS, batch=int(SLEEP_BATCH), budget_s=SLEEP_S / len(self.nets))
                  for a, net in self.nets.items()}
         self._cache.clear()
         return {"rolled_back": any(st["rolled_back"] for st in stats.values()), "per_action": stats}
