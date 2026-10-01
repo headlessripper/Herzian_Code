@@ -4,7 +4,7 @@ from Executive_Drive.WorldModel.value import ValueSystem
 
 
 def _vs():
-    v = ValueSystem(alpha=1.0, gamma=0.0)
+    v = ValueSystem(alpha=1.0, gamma=0.0, adaptive=False)   # exact Q values for choice tests
     v.update("s", "a", 2.0, "s")
     v.update("s", "b", 0.0, "s")
     return v
