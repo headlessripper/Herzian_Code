@@ -105,3 +105,15 @@ def test_what_alpha_read_is_recalled_later(tmp_path):
     recalled = ws._recall_concepts("What is the capital of Veloria?")
     assert "(read in atlas) The capital of Veloria is Marnhollow." in recalled
     mem.close()
+
+
+def test_prepare_opens_books_ahead_so_reading_is_instant(tmp_path, monkeypatch):
+    paras = "\n\n".join(f"Paragraph {i}. " + "word " * 250 for i in range(2))
+    organ = _organ(tmp_path, StubGrounder(), a_md=paras, b_md=paras)
+    calls = []
+    real = organ.source.text
+    monkeypatch.setattr(organ.source, "text", lambda item: calls.append(item.id) or real(item))
+    organ.prepare()
+    assert sorted(calls) == ["a.md", "b.md"]
+    organ.read(4)
+    assert sorted(calls) == ["a.md", "b.md"]                      # reading opened nothing new

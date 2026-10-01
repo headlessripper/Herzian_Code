@@ -59,6 +59,25 @@ class ReadingOrgan:
         self._open[item.id] = (item.fingerprint, passages)
         return passages
 
+    def prepare(self) -> None:
+        """Open (extract and cache) every book still to read. Touches no memory,
+        so the mind runs it outside its lock: opening a 200 MB textbook can take
+        two minutes, and a conversation should not wait for it. Never raises."""
+        try:
+            pending = self.ledger.sync(self.source.items())
+        except Exception as e:
+            log.error("reading: listing sources failed: %s", e)
+            return
+        for item in pending:
+            hit = self._open.get(item.id)
+            if hit is not None and hit[0] == item.fingerprint:
+                continue
+            try:
+                self.passages(item)
+            except Exception as e:
+                log.exception("reading: cannot open %s: %s", item.id, e)
+                self.ledger.mark_unreadable(item.id)
+
     def read(self, n: int) -> dict:
         """Ground up to `n` passages (each attempt counts), one from each book in
         turn, least recently read first. Never raises."""

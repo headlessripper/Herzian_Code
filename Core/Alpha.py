@@ -560,6 +560,7 @@ class Brain:
                 quiet = _t.time() - getattr(self, "_last_user_at", 0.0) >= READ_QUIET_S
                 if not (quiet or self.reading_session):
                     continue
+                self.reading.prepare()            # open books outside the lock (can take minutes)
                 with self.mind_lock:
                     r = self.reading.read(1)
                 if r.get("items_done"):
