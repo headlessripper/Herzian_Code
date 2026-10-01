@@ -191,6 +191,8 @@ class PredictiveCodingMemory:
         self.eta_scale = 1.0            # raised while the world seems to have changed (volatility)
         self.last_topic = -1            # the topic of the last learned turn (-1: none)
         self.last_replay_old = 0        # old (uniformly drawn) transitions per replay step
+        self.lessons = {"talk": 0, "reading": 0, "replay": 0}   # Phase 12-A: how much it has learned, and from what
+        self.last_aside_surprise = None  # surprise of the last lesson learned aside (reading)
         self.replay_eta = float(replay_eta)
         self.gamma = float(gamma)
         self.infer_steps = int(infer_steps)
@@ -615,10 +617,10 @@ class PredictiveCodingMemory:
         w = self.gate_weights(x, ex)
         return np.sum([w[e] * ex[e] for e in w], axis=0).astype(np.float32), w
 
-    def _track_gate(self, x: np.ndarray, ex: dict, target_net: np.ndarray, pi) -> None:
+    def _track_gate(self, x: np.ndarray, ex: dict, target_net: np.ndarray, pi, rows=None) -> None:
         if not self.mixture:
             return
-        for r in (self._gate_key(x), -1):
+        for r in (rows if rows is not None else (self._gate_key(x), -1)):
             row = self._gate_err[r]
             for i, e in enumerate(EXPERTS):
                 if e in ex:
@@ -659,6 +661,7 @@ class PredictiveCodingMemory:
             with self._torch.no_grad():
                 X0, XL = self._rows([x], [tg])
                 self._step(X0, XL, self.eta * self.eta_scale)
+            self.lessons["talk"] = self.lessons.get("talk", 0) + 1
             self._track_gate(x, ex, target_net, pi)
             self._track_precision(target_net - ex["net"])
         self._remember(x, tg, surprise, heldout)
@@ -671,6 +674,54 @@ class PredictiveCodingMemory:
             k = self._gate_key(x)
             self.last_topic = k if k < self.n_topics else -1
         return surprise
+
+    def _aside_input(self, cue) -> np.ndarray | None:
+        """The full input for a lesson outside conversation (a book passage):
+        the cue in the turn slot, an empty reply slot, no history, a neutral
+        context and no topic, so the gate keeps it in the 'no topic' row and
+        the conversation's own state is not involved."""
+        c = self._vec(cue)
+        if c is None:
+            return None
+        if c.size == self.in_dim:
+            return c
+        if c.size == self.out_dim and self.cue_dim == 2 * self.out_dim:
+            c = np.concatenate([c, np.zeros(self.out_dim, dtype=np.float32)])
+        if c.size != self.cue_dim:
+            return None
+        parts = [c, np.zeros(self.hist_dim + self.context_dim + self.n_topics, dtype=np.float32)]
+        return np.concatenate(parts).astype(np.float32)
+
+    def learn_aside(self, cue, target, source: str = "reading") -> float:
+        """One lesson outside conversation (Phase 12-A): predict, compare,
+        learn, without moving the trackers that follow the conversation
+        (history, topics, input statistics, the average turn, the anchor
+        blend, precision) and without touching last_topic. Returns surprise."""
+        tg = self._vec(target)
+        x = self._aside_input(cue)
+        if x is None or tg is None or tg.size != self.out_dim:
+            return 0.0
+        ex = self._experts(x)
+        pred = self._predict_full(x, ex)
+        pi = self._pi()
+        tn = self._wnorm(tg, pi)
+        surprise = 1.0 if tn == 0.0 else max(0.0, min(1.0, self._wnorm(tg - pred, pi) / tn))
+        target_net = self._net_target(x, tg)
+        with self._torch.no_grad():
+            X0, XL = self._rows([x], [tg])
+            self._step(X0, XL, self.eta)
+        self._track_gate(x, ex, target_net, pi, rows=(self._gate_key(x),))
+        self.lessons[source] = self.lessons.get(source, 0) + 1
+        self.last_aside_surprise = surprise
+        return surprise
+
+    def _extra_skill(self, pairs) -> float | None:
+        """The net's skill on full-input pairs vs copy-last (1 - err/err_copy)."""
+        e_net = e_copy = 0.0
+        for x, tg in pairs:
+            e_net += float(np.linalg.norm(tg - self._from_net(x, self._net_out(x))))
+            e_copy += float(np.linalg.norm(tg - x[: tg.size]))
+        return _skill(e_net, e_copy)
 
     def learn_batch(self, cues, targets, eta: float | None = None) -> int:
         """Train on many transitions at once (replay). Cues may be the mind's
@@ -771,47 +822,63 @@ class PredictiveCodingMemory:
 
     def replay(self, epochs: int = REPLAY_EPOCHS, batch: int = REPLAY_BATCH,
                eta: float | None = None, budget_s: float = REPLAY_BUDGET_S,
-               margin: float = REPLAY_MARGIN, seed: int = 0) -> dict:
+               margin: float = REPLAY_MARGIN, seed: int = 0, extra=None) -> dict:
         """Sleep: surprise-prioritised mini-batch replay of the training
-        transitions, time-boxed, rolled back if the net's held-out skill drops
-        by more than `margin`. Returns what happened."""
+        transitions, plus `extra` (cue, target) pairs of real experience
+        replayed in sleep (Phase 12-A: consecutive turns and book passages,
+        hippocampal sequence replay), time-boxed, rolled back if held-out skill
+        drops by more than `margin` (the extra pairs' own held-out tenth judges
+        when the live buffer has too few held out). Returns what happened."""
         eta = self.replay_eta if eta is None else float(eta)
         train = [i for i, h in enumerate(self._buf_h) if not h]
+        pairs = []
+        for c, t in extra or []:
+            x, tg = self._aside_input(c), self._vec(t)
+            if x is not None and tg is not None and tg.size == self.out_dim:
+                pairs.append((x, tg))
+        ex_ho = [p for i, p in enumerate(pairs) if self._is_heldout(i)]
+        ex_tr = [p for i, p in enumerate(pairs) if not self._is_heldout(i)]
+        has_corpus = self.corpus is not None and len(self.corpus["train"]) > 0
         stats = {"transitions": len(train), "heldout": len(self._buf_h) - len(train),
+                 "extra": len(ex_tr), "extra_heldout": len(ex_ho),
                  "steps": 0, "rolled_back": False, "before": None, "after": None}
-        if len(train) < 2:
+        if len(train) + len(ex_tr) < 2 and not has_corpus:
             return stats
-        before = self.heldout_skill()
-        stats["before"] = self._worst(before, "net")
+        own_before = self.heldout_skill()
+        judge_extra = own_before is None and len(ex_ho) >= 3
+        stats["before"] = self._extra_skill(ex_ho) if judge_extra else self._worst(own_before, "net")
         W_bak = [None] + [w.clone() for w in self.W[1:]]
         b_bak = [None] + [bb.clone() for bb in self.b[1:]]
         rng = np.random.default_rng(seed + self.n_seen)
-        p = np.asarray([self._buf_s[i] for i in train], dtype=np.float64) + REPLAY_PRIORITY_FLOOR
-        p /= p.sum()
-        size = min(batch, len(train))
-        steps = max(1, int(epochs * len(train) / size))
+        pool_x = [self._buf_c[i] for i in train] + [x for x, _ in ex_tr]
+        pool_t = [self._buf_t[i] for i in train] + [t for _, t in ex_tr]
+        own_s = [self._buf_s[i] for i in train]
+        fill = float(np.mean(own_s)) if own_s else 1.0
+        p = np.asarray(own_s + [fill] * len(ex_tr), dtype=np.float64) + REPLAY_PRIORITY_FLOOR
+        p = p / p.sum() if len(p) else p
+        size = min(batch, len(pool_x)) if pool_x else 0
+        steps = max(1, int(epochs * len(pool_x) / size)) if size else max(1, int(epochs))
         share = self.borrowed_share()
-        n_b = int(round(size * share / (1.0 - share))) if share < 1.0 else size
+        n_b = (int(round(size * share / (1.0 - share))) if share < 1.0 else size) if size else \
+            (batch if has_corpus else 0)
         stats["borrowed_per_step"] = n_b
         n_old = min(size, int(round(size * OLD_SHARE)))       # new with old: some of every batch uniform
         stats["old_per_step"] = self.last_replay_old = n_old
         t0 = time.perf_counter()
         for _ in range(steps):
-            pick = list(rng.choice(len(train), size=size - n_old, replace=len(train) < size, p=p))
-            pick += list(rng.choice(len(train), size=n_old))
-            idx = [train[k] for k in pick]
-            cues = [self._buf_c[i] for i in idx]
-            tgts = [self._buf_t[i] for i in idx]
+            pick = list(rng.choice(len(pool_x), size=size - n_old, replace=len(pool_x) < size, p=p)) if size else []
+            pick += list(rng.choice(len(pool_x), size=n_old)) if size else []
+            cues = [pool_x[k] for k in pick]
+            tgts = [pool_t[k] for k in pick]
             if n_b > 0:                              # rehearse borrowed dialogue
                 rows = rng.choice(self.corpus["train"], size=n_b)
                 cues += list(self._corpus_x(rows))
                 tgts += list(self.corpus["E"][self.corpus["t"][rows]].astype(np.float32))
-            self.learn_batch(cues, tgts, eta)
+            self.lessons["replay"] = self.lessons.get("replay", 0) + self.learn_batch(cues, tgts, eta)
             stats["steps"] += 1
             if time.perf_counter() - t0 > budget_s:
                 break
-        after = self.heldout_skill()
-        stats["after"] = self._worst(after, "net")
+        stats["after"] = self._extra_skill(ex_ho) if judge_extra else self._worst(self.heldout_skill(), "net")
         if (stats["before"] is not None and stats["after"] is not None
                 and stats["after"] < stats["before"] - margin):
             self.W, self.b = W_bak, b_bak
@@ -1045,6 +1112,7 @@ class PredictiveCodingMemory:
                 "gate_err": self._gate_err,
                 "pretrain": {"corpus": self._pre_id, "steps": self._pre_steps,
                              "complete": self._pre_complete},
+                "lessons": dict(self.lessons),
             }, self.path)
         except Exception as e:
             log.error("pc save failed: %s", e)
@@ -1099,6 +1167,7 @@ class PredictiveCodingMemory:
                     raise ValueError("shape mismatch")
             self.W, self.b = W, b
             self.n_seen = int(data.get("n_seen", 0))
+            self.lessons.update({k: int(v) for k, v in (data.get("lessons") or {}).items()})
             self._a_num, self._a_den = (float(x) for x in data.get("anchor", (0.0, 0.0)))
             arr = lambda k: (None if data.get(k) is None
                              else np.asarray(data[k], dtype=np.float32))

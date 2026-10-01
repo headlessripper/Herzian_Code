@@ -162,6 +162,31 @@ def mind():
     return jsonify(view)
 
 
+@bp.route("/api/console/brain")
+def brain():
+    """Phase 12-B: what each organ did over time, for the Brain tab."""
+    from Core.paths import state_dir
+    from ProvingGround.forks import fork_path, ForkError
+    from ProvingGround.mindview import BRAIN_HOURS, brain_view
+    source = request.args.get("source", "live")
+    if source == "live":
+        sd = state_dir()
+    else:
+        try:
+            sd = fork_path(source)
+        except ForkError as e:
+            return (str(e), 400)
+        if not os.path.isdir(sd):
+            return ("no such fork", 404)
+    try:
+        hours = max(1.0, min(24.0 * 30, float(request.args.get("hours", BRAIN_HOURS))))
+    except ValueError:
+        hours = float(BRAIN_HOURS)
+    view = brain_view(sd, hours)
+    view["source"] = source
+    return jsonify(view)
+
+
 # ---- reading (Phase 8a) ---------------------------------------------------------
 @bp.route("/api/console/reading")
 def reading_status():
