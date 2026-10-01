@@ -72,6 +72,8 @@ HELDOUT_FRAC = setting("ALPHA_PC_HELDOUT_FRACTION", 0.1,
                        "Share of transitions never trained on; they judge whether sleep replay helped.")
 REPLAY_CAPACITY = setting("ALPHA_PC_REPLAY_CAPACITY", 3000, "Transitions kept for sleep replay.")
 REPLAY_EPOCHS = setting("ALPHA_PC_REPLAY_EPOCHS", 20, "Passes over the buffer per sleep.")
+OLD_SHARE = setting("ALPHA_PC_REPLAY_OLD_SHARE", 0.3,
+                    "Share of each sleep batch drawn uniformly from all past experience, not by surprise.")
 REPLAY_BATCH = setting("ALPHA_PC_REPLAY_BATCH", 16, "Transitions per replay step.")
 REPLAY_ETA = setting("ALPHA_PC_REPLAY_ETA", 0.2, "Learning rate during sleep replay.")
 REPLAY_BUDGET_S = setting("ALPHA_PC_REPLAY_BUDGET_S", 5.0, "Most seconds a sleep may spend replaying.")
@@ -188,6 +190,7 @@ class PredictiveCodingMemory:
         self.eta = float(eta)
         self.eta_scale = 1.0            # raised while the world seems to have changed (volatility)
         self.last_topic = -1            # the topic of the last learned turn (-1: none)
+        self.last_replay_old = 0        # old (uniformly drawn) transitions per replay step
         self.replay_eta = float(replay_eta)
         self.gamma = float(gamma)
         self.infer_steps = int(infer_steps)
@@ -790,9 +793,12 @@ class PredictiveCodingMemory:
         share = self.borrowed_share()
         n_b = int(round(size * share / (1.0 - share))) if share < 1.0 else size
         stats["borrowed_per_step"] = n_b
+        n_old = min(size, int(round(size * OLD_SHARE)))       # new with old: some of every batch uniform
+        stats["old_per_step"] = self.last_replay_old = n_old
         t0 = time.perf_counter()
         for _ in range(steps):
-            pick = rng.choice(len(train), size=size, replace=len(train) < size, p=p)
+            pick = list(rng.choice(len(train), size=size - n_old, replace=len(train) < size, p=p))
+            pick += list(rng.choice(len(train), size=n_old))
             idx = [train[k] for k in pick]
             cues = [self._buf_c[i] for i in idx]
             tgts = [self._buf_t[i] for i in idx]

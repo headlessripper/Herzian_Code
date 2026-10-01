@@ -54,6 +54,20 @@ class EpisodicMemory:
         # spreading activation, so recalled episodes report created=0.0.
         return [Episode(text=o, created=0.0) for o in observations[:k]]
 
+    def older(self, k: int, skip_recent: int, rng) -> list[Episode]:
+        """Up to k episodes from before the recent window, drawn by importance
+        (recalled often, still strong), for interleaved rehearsal in sleep: new
+        learning rehearsed alone overwrites the old (McClelland et al., 1995)."""
+        obs = sorted(self.memory.storage.observations_with_meta(), key=lambda o: o.id)   # with recall counts
+        pool = list(obs[:-skip_recent] if skip_recent > 0 else obs)
+        out = []
+        while pool and len(out) < k:
+            weights = [(1 + o.recall_count) * max(o.strength, 1e-3) for o in pool]
+            o = rng.choices(pool, weights=weights, k=1)[0]
+            pool.remove(o)
+            out.append(Episode(text=o.content, created=o.created))
+        return out
+
     def recent(self, k: int = RECENT_K) -> list[Episode]:
         obs = self.memory.storage.all_observations()  # insertion order (ascending id)
         latest = obs[-k:][::-1]                        # newest first, deterministic

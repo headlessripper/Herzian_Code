@@ -6,6 +6,7 @@ interface is a separate web app (WebUI/); this module never depends on it.
 """
 # This is Alpha is the optical part for the brain simulation system. it is the one stop solution for Ai memory simulation it is one of the the most advanced memory simulation pat.h 
 import logging
+import random
 import re
 import os
 import asyncio
@@ -71,6 +72,8 @@ DEFAULT_RETENTION = setting("ALPHA_DEFAULT_MEMORY_RETENTION", 0.98,
                             "Per-sleep edge decay factor when no identity/temperament is loaded.")
 AUTOBIO_EPISODES = setting("ALPHA_AUTOBIOGRAPHY_EPISODES", 6,
                            "Recent episodes a sleep reflects on for its autobiography chapter.")
+REPLAY_OLD_SHARE = setting("ALPHA_REPLAY_OLD_SHARE", 1.0,
+                           "Older important episodes rehearsed in sleep per recent one (new with old).")
 REPLAY_EPISODES = setting("ALPHA_SLEEP_REPLAY_EPISODES", 5,
                           "Recent episodes re-activated (replayed) during sleep.")
 REPLAY_CUE_CHARS = setting("ALPHA_SLEEP_REPLAY_CUE_CHARS", 120,
@@ -905,8 +908,15 @@ class Brain:
         if "replay" not in skip:
             try:
                 # Replay: re-activate salient recent episodes (strengthens their links).
-                for ep in epi.recent(k=REPLAY_EPISODES):
+                # Phase 11: new with old. Older important episodes are rehearsed
+                # alongside the recent ones, so new learning does not wear them away.
+                recent = epi.recent(k=REPLAY_EPISODES)
+                n_old = int(round(REPLAY_OLD_SHARE * len(recent)))
+                old = epi.older(n_old, skip_recent=REPLAY_EPISODES,
+                                rng=random.Random(len(self.mind.memory.storage.all_observations())))
+                for ep in recent + old:
                     self.mind.memory.recall(ep.text[:REPLAY_CUE_CHARS])
+                stats["replayed_old"] = len(old)
             except Exception as e:
                 logging.error(f"Replay error: {e}")
         if "generalize" not in skip:
