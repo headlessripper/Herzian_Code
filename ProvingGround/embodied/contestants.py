@@ -27,7 +27,6 @@ STEP_COST = setting("ALPHA_GRID_STEP_COST", 0.01, "Cost per step the grid organs
 TERMINAL = "end"
 INTERACT = {"key": "pickup", "ball": "pickup", "box": "pickup", "door": "toggle"}
 MAX_OPTION_TRIES = 8
-NOVELTY_TRIES = 10            # nearest unknown things tried when looking for a route to one
 
 
 class _Organs:
@@ -195,9 +194,11 @@ class PredictiveOrganContestant(MapOrganContestant):
     flow; sleep replays each episode."""
     name = "predictive_organs"
 
-    def __init__(self, temperament, seed: int = 0):
+    def __init__(self, temperament, seed: int = 0, plastic: bool = True):
         super().__init__(temperament, seed)
-        self.model = ForwardModel()
+        self.model = ForwardModel(plastic=plastic)
+        if not plastic:
+            self.name = "predictive_frozen"             # the ablation: everything but the network's learning
         self.map = CognitiveMap(physics=self.model)
         self.episode_accuracy: list = []
         self._view = None
@@ -212,21 +213,19 @@ class PredictiveOrganContestant(MapOrganContestant):
         return self.model.use_action(self.map.cells.get(o.target.pos), self.map.carrying)
 
     def _unknown(self, cell) -> bool:
-        return max(self.model.uncertainty(cell, self.map.carrying, a) for a in ACTIONS) > CONFIDENT
+        carrying = self.map.carrying
+        return max((self.model.uncertainty(cell, carrying, a) for a in ACTIONS
+                    if not self.model.hurts(cell, carrying, a)), default=0.0) > CONFIDENT
 
     def _novelty(self):
         """The nearest seen thing whose outcomes it cannot predict yet: information
         is a goal in itself (the epistemic drive of active inference)."""
         here = self.map.pos
-        near = sorted((abs(p[0] - here[0]) + abs(p[1] - here[1]), p) for p, c in self.map.cells.items()
-                      if p != here and c.kind != "unseen" and self._unknown(c))
-        for _, p in near[:NOVELTY_TRIES]:
-            c = self.map.cells[p]
-            t = Target("novelty", p, c.colour, c.state)
-            r = self.map.route(t)
-            if r is not None:
-                return t, r
-        return None
+        unknown: dict = {}                              # one verdict per kind of thing
+        found = [Target("novelty", p, c.colour, c.state) for p, c in self.map.cells.items()
+                 if p != here and c.kind != "unseen"
+                 and unknown.setdefault((c.kind, c.state), self._unknown(c))]
+        return self.map.route_to_any(found)
 
     def _options(self) -> dict:
         out = super()._options()
@@ -244,24 +243,30 @@ class PredictiveOrganContestant(MapOrganContestant):
     def act(self, view) -> str:
         self._view = view
         cell, carrying = self.map.cells.get(self.map.front()), self.map.carrying
-        doubt = {a: self.model.uncertainty(cell, carrying, a) for a in ACTIONS}
-        most = max(doubt.values())
+        doubt = {a: self.model.uncertainty(cell, carrying, a) for a in ACTIONS
+                 if not self.model.hurts(cell, carrying, a)}       # never twice what hurt
+        most = max(doubt.values(), default=0.0)
         if most > CONFIDENT:                            # babble: find out what this does
             self.planned = self.organs.rng.choice([a for a, d in doubt.items() if d == most])
+            return self.planned
+        if self.model.motor(carrying) is None:          # it does not know how to move: try anything safe
+            self.planned = self.organs.rng.choice(list(doubt) or ACTIONS)
             return self.planned
         return super().act(view)
 
     def _observe(self, action, view) -> None:
         front, cell, carrying = self.map.front(), self.map.cells.get(self.map.front()), self.map.carrying
+        turned = {3: "left", 1: "right"}.get((int(view.direction) - self.map.dir) % 4, "none")
         moved = False
-        if action == "forward":
+        if turned == "none":                            # one effect per action: a turn never moves
             moved = optic_flow(self._view, view)
             if moved is None:                           # vision can't tell: trust the model
-                moved = self.model.predict(cell, carrying, "forward").move >= 0.5
+                k = self.model.known(cell, carrying, action)
+                moved = k is not None and k.move >= 0.5
         self.map.note_action(action)
         self.map.observe(view, moved=moved)
         after = cell if moved else self.map.cells.get(front)
-        self.model.learn(cell, carrying, action, moved, after, view.carrying)
+        self.model.learn(cell, carrying, action, moved, after, view.carrying, turned=turned, hurt=view.hurt)
         self._view = view
 
     def end_episode(self) -> None:

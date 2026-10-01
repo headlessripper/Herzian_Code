@@ -114,6 +114,10 @@ class _Nothing:
     def can_enter(cell, carrying=None):
         return False
 
+    @staticmethod
+    def motor(carrying=None):
+        return {"left": "left", "right": "right", "forward": "forward"}
+
 
 def test_physics_decide_what_routes_may_enter():
     from Executive_Drive.WorldModel.cognitive_map import InnatePhysics

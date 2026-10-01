@@ -3,6 +3,7 @@
   python -m ProvingGround run --tier smoke [--configs full,bare_llm] [--trials 3]
                               [--scenario ID ...] [--keep] [--judge] [--notes TEXT]
   python -m ProvingGround run --tier grid [--envs empty,doorkey] [--episodes N] [--watch]
+  python -m ProvingGround run --tier climb [--configs map_organs,predictive_organs] [--trials N] [--watch]
   python -m ProvingGround report [--run ID]
   python -m ProvingGround list
 
@@ -45,7 +46,7 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="python -m ProvingGround")
     sub = ap.add_subparsers(dest="cmd", required=True)
     r = sub.add_parser("run", help="run a tier of scenarios across configs")
-    r.add_argument("--tier", default="smoke", choices=["smoke", "full", "pc", "cog", "grid"])
+    r.add_argument("--tier", default="smoke", choices=["smoke", "full", "pc", "cog", "grid", "climb"])
     r.add_argument("--configs", default=None, help="comma list (default: all)")
     r.add_argument("--trials", type=int, default=None)
     r.add_argument("--scenario", action="append", default=None)
@@ -110,6 +111,20 @@ def main(argv=None) -> int:
         run_id = run_cog_tier(store, configs=args.configs.split(",") if args.configs else COG_CONFIGS,
                               trials=args.trials or DEFAULT_TRIALS["cog"],
                               progress=cog_progress, notes=args.notes)
+        print()
+        return _report(store, run_id)
+
+    if args.tier == "climb":
+        # the climbing curriculum: harder worlds, mazes, new physics on every rung (Phase 9b-D)
+        from .embodied.climb import CLIMB_CONFIGS, LADDER, run_climb_tier
+
+        def climb_progress(ev):
+            print(f"{ev['config']} t{ev['trial']}: rung {ev['rung']}/{len(LADDER)} {ev['name']} [{ev['rules']}] "
+                  f"{'promoted' if ev['promoted'] else 'PLATEAU'} after {ev['episodes']} episodes "
+                  f"({ev['solved']} solved)", flush=True)
+        run_id = run_climb_tier(store, configs=args.configs.split(",") if args.configs else CLIMB_CONFIGS,
+                                trials=args.trials or 1, progress=climb_progress, notes=args.notes,
+                                watch=args.watch)
         print()
         return _report(store, run_id)
 

@@ -71,6 +71,8 @@ def default_factory(cfg: str, seed: int):
         return MapOrganContestant(load_temperament(seed), seed)
     if cfg == "predictive_organs":
         return PredictiveOrganContestant(load_temperament(seed), seed)
+    if cfg == "predictive_frozen":              # ablation: the forward model's network never learns
+        return PredictiveOrganContestant(load_temperament(seed), seed, plastic=False)
     if cfg == "raw_organs":
         return RawOrganContestant(load_temperament(seed), seed)
     if cfg == "random":
@@ -85,6 +87,7 @@ def default_factory(cfg: str, seed: int):
 
 def _play(env_name: str, contestant, episodes: int, seed: int, watch: bool = False) -> list[dict]:
     env = GridEnv(ENVS[env_name], seed, watch=watch)
+    env.caption = f"{getattr(contestant, 'name', 'contestant')} | {env_name}"
     try:
         return [play_episode(env, contestant, k) for k in range(episodes)]
     finally:

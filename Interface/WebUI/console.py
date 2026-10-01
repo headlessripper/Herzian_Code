@@ -253,7 +253,7 @@ def launch_run():
     from ProvingGround.scenario import load_dir
     data = request.get_json(silent=True) or {}
     tier = data.get("tier", "smoke")
-    if tier not in ("smoke", "full", "pc", "cog", "grid"):
+    if tier not in ("smoke", "full", "pc", "cog", "grid", "climb"):
         return ("unknown tier", 400)
     if tier == "pc":
         return _launch_pc(data)
@@ -261,6 +261,8 @@ def launch_run():
         return _launch_cog(data)
     if tier == "grid":
         return _launch_grid(data)
+    if tier == "climb":
+        return _launch_climb(data)
     configs = data.get("configs") or DEFAULT_CONFIGS
     bad = [c for c in configs if c not in CONFIGS]
     if bad:
@@ -341,6 +343,22 @@ def _launch_grid(data):
             store.close()
 
     return _start_job("run", fn, tier="grid", configs=configs, trials=1, fork=None)
+
+
+def _launch_climb(data):
+    """Phase 9b-D: the climbing curriculum (organs only, no window)."""
+    from ProvingGround.embodied.climb import CLIMB_CONFIGS, run_climb_tier
+    configs = [c for c in (data.get("configs") or []) if c in CLIMB_CONFIGS] or CLIMB_CONFIGS
+    notes = str(data.get("notes") or "")[:200]
+
+    def fn():
+        store = _store()
+        try:
+            return {"run_id": run_climb_tier(store, configs=configs, progress=_progress, notes=notes)}
+        finally:
+            store.close()
+
+    return _start_job("run", fn, tier="climb", configs=configs, trials=1, fork=None)
 
 
 # ---- forks --------------------------------------------------------------------

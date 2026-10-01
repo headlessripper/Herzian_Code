@@ -53,3 +53,20 @@ def test_its_map_stays_true_while_it_learns():
         c.end_episode()
     env.close()
     c.close()
+
+
+def test_it_relearns_when_the_actions_are_shuffled():
+    from ProvingGround.embodied.physics import RuleSet
+    c = PredictiveOrganContestant(TEMP, 0)
+    env = GridEnv(ENVS["empty"], 0)
+    for k in range(8):
+        play_episode(env, c, k)
+    env.close()
+    shuffled = RuleSet(motor=(("left", "forward"), ("right", "turn_left"), ("forward", "turn_right"),
+                              ("pickup", "use"), ("toggle", "pickup")))
+    env = GridEnv(ENVS["empty"], 1, rules=shuffled)
+    eps = [play_episode(env, c, k) for k in range(20)]
+    env.close()
+    c.close()
+    assert _mean([e["solved"] for e in eps[10:]]) >= 0.8
+    assert c.model.motor() == {"forward": "left", "left": "right", "right": "forward"}
