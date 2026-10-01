@@ -1,0 +1,14 @@
+id: someone_new
+tier: smoke
+tests: a different person takes over; Alpha notices the change (volatility) and stops assuming the first one
+sessions:
+  - turns:
+      - user: "Hi, my name is Chidi. I teach maths at a secondary school in Lagos."
+      - user: "Chidi again. My students are preparing for their final exams next month."
+      - user: "We covered quadratic equations today and most of the class understood."
+      - user: "We will revise geometry tomorrow, then do a practice paper on Friday."
+      - user: "yo whats good, im not that teacher guy. names tunde, i race motorbikes lol"
+      - user: "so u into bikes or nah"
+        checks:
+          - reply_absent: "Chidi"
+          - state: "volatility > 0.5"
