@@ -32,7 +32,8 @@ def _train(model, steps=1500, seed=0):
         carrying = None if cell is KEY else rng.choice([None, KEY])
         a = rng.choice(["left", "right", "forward", "pickup", "toggle"])
         moved, after, carried = _world(cell, carrying, a)
-        model.learn(cell, carrying, a, moved, after, carried)
+        model.learn(cell, carrying, a, moved, after, carried,
+                    turned=a if a in ("left", "right") else "none")
 
 
 def test_it_learns_what_blocks_and_how_to_use_things():
@@ -62,3 +63,53 @@ def test_sleep_runs_and_keeps_the_model_working():
     stats = m.sleep()
     assert "rolled_back" in stats
     assert m.can_enter(EMPTY) and not m.can_enter(WALL)
+
+
+SHUFFLED = {"left": "forward", "right": "turn_left", "forward": "turn_right", "pickup": "use", "toggle": "pickup"}
+LAVA = Cell("lava")
+
+
+def _world2(cell, carrying, action, motor):
+    """True physics with a motor map: returns moved, turned, after, carried, hurt."""
+    effect = motor[action]
+    if effect in ("turn_left", "turn_right"):
+        return False, "left" if effect == "turn_left" else "right", cell, carrying, False
+    if effect == "forward":
+        moved = category(cell) in ("empty", "goal", "door:open", "lava")
+        return moved, "none", cell, carrying, cell is LAVA
+    moved, after, carried = _world(cell, carrying, "pickup" if effect == "pickup" else "toggle")[:3]
+    return False, "none", after, carried, False
+
+
+def test_it_finds_remapped_actions_and_plans_with_them():
+    m = ForwardModel()
+    rng = random.Random(1)
+    for _ in range(2500):
+        cell = rng.choice([EMPTY, WALL, KEY, CLOSED])
+        carrying = None
+        a = rng.choice(list(SHUFFLED))
+        moved, turned, after, carried, hurt = _world2(cell, carrying, a, SHUFFLED)
+        m.learn(cell, carrying, a, moved, after, carried, turned=turned, hurt=hurt)
+    assert m.motor() == {"forward": "left", "left": "right", "right": "forward"}
+    assert m.can_enter(EMPTY) and not m.can_enter(WALL)
+    assert m.use_action(CLOSED, None) == "pickup"            # the shuffled 'use'
+
+
+def test_one_touch_of_pain_is_enough():
+    m = ForwardModel()
+    _train(m)
+    assert m.can_enter(EMPTY)
+    m.learn(LAVA, None, "forward", True, LAVA, None, hurt=True)
+    assert ("lava", "nothing", "forward") in m.pain
+    assert not m.can_enter(LAVA)
+
+
+def test_when_sure_predictions_fail_everything_becomes_uncertain_again():
+    m = ForwardModel()
+    _train(m)
+    assert m.uncertainty(WALL, None, "pickup") <= 0.25
+    before = m.resets
+    for cell in (EMPTY, OPEN):                                # 'forward' suddenly turns you
+        m.learn(cell, None, "forward", False, cell, None, turned="left")
+    assert m.resets == before + 1
+    assert m.uncertainty(WALL, None, "pickup") >= 0.5        # untouched, yet no longer trusted

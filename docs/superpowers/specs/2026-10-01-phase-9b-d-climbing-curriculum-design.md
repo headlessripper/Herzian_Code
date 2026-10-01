@@ -50,7 +50,8 @@ Both organs now solve the three 9b worlds, so those worlds stopped measuring any
 ### 4.5 Map and organs
 - `CognitiveMap.route` plans with `physics.motor()` (a None motor → no routes); `InnatePhysics.motor()` is the identity, so A is unchanged.
 - `PredictiveOrganContestant._observe`: optic flow after **every** action (a remapped action may move it), turn from the sensed direction, hurt from `view.hurt`; learns all of it.
-- Relearning needs nothing new: on a new rung, prediction errors rise, uncertainty rises, curiosity and the novelty subgoal switch back on by themselves.
+- **World-changed reset** (found in testing): after the actions were shuffled, C kept pressing the one button it had re-learned and never re-tested the others, because it was still confident about them (stale rules, so no motor map and no routes). Like the locus coeruleus's noradrenaline network reset on unexpected uncertainty (Yu & Dayan 2005; Bouret & Sara 2005), `ALPHA_FWD_RESET_ERRORS` (2) confident-but-wrong predictions within `ALPHA_FWD_RESET_WINDOW` (20) reset every situation's uncertainty to at least `ALPHA_FWD_RESET_LEVEL` (0.5), so curiosity re-tests everything; and when no motor map is known C tries a random safe action instead of a fixed name. With it C solved 20 of 20 episodes after the shuffle and recovered the true motor map.
+- Relearning then needs nothing new: on a new rung, prediction errors rise, uncertainty rises, curiosity and the novelty subgoal switch back on by themselves.
 
 ### 4.6 The ladder and the `climb` tier (`ProvingGround/embodied/climb.py`)
 Ladder (17 rungs): 1 empty-6x6, 2 door-key 5x5, 3 two rooms (N2-S4), 4 door-key 6x6, 5 wall crossing S9N1, 6 wall crossing S9N3, 7 door-key 8x8, 8 lava crossing S9N1, 9 four-room chain (N4-S5), 10 four rooms, 11 maze 9, 12 maze 13, 13 wall crossing S11N5, 14 maze 17, 15 maze 21 with key and door, 16 door-key 16x16, 17 six-room chain (N6).

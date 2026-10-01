@@ -212,7 +212,9 @@ class PredictiveOrganContestant(MapOrganContestant):
         return self.model.use_action(self.map.cells.get(o.target.pos), self.map.carrying)
 
     def _unknown(self, cell) -> bool:
-        return max(self.model.uncertainty(cell, self.map.carrying, a) for a in ACTIONS) > CONFIDENT
+        carrying = self.map.carrying
+        return max((self.model.uncertainty(cell, carrying, a) for a in ACTIONS
+                    if not self.model.hurts(cell, carrying, a)), default=0.0) > CONFIDENT
 
     def _novelty(self):
         """The nearest seen thing whose outcomes it cannot predict yet: information
@@ -244,24 +246,30 @@ class PredictiveOrganContestant(MapOrganContestant):
     def act(self, view) -> str:
         self._view = view
         cell, carrying = self.map.cells.get(self.map.front()), self.map.carrying
-        doubt = {a: self.model.uncertainty(cell, carrying, a) for a in ACTIONS}
-        most = max(doubt.values())
+        doubt = {a: self.model.uncertainty(cell, carrying, a) for a in ACTIONS
+                 if not self.model.hurts(cell, carrying, a)}       # never twice what hurt
+        most = max(doubt.values(), default=0.0)
         if most > CONFIDENT:                            # babble: find out what this does
             self.planned = self.organs.rng.choice([a for a, d in doubt.items() if d == most])
+            return self.planned
+        if self.model.motor(carrying) is None:          # it does not know how to move: try anything safe
+            self.planned = self.organs.rng.choice(list(doubt) or ACTIONS)
             return self.planned
         return super().act(view)
 
     def _observe(self, action, view) -> None:
         front, cell, carrying = self.map.front(), self.map.cells.get(self.map.front()), self.map.carrying
+        turned = {3: "left", 1: "right"}.get((int(view.direction) - self.map.dir) % 4, "none")
         moved = False
-        if action == "forward":
+        if turned == "none":                            # one effect per action: a turn never moves
             moved = optic_flow(self._view, view)
             if moved is None:                           # vision can't tell: trust the model
-                moved = self.model.predict(cell, carrying, "forward").move >= 0.5
+                k = self.model.known(cell, carrying, action)
+                moved = k is not None and k.move >= 0.5
         self.map.note_action(action)
         self.map.observe(view, moved=moved)
         after = cell if moved else self.map.cells.get(front)
-        self.model.learn(cell, carrying, action, moved, after, view.carrying)
+        self.model.learn(cell, carrying, action, moved, after, view.carrying, turned=turned, hurt=view.hurt)
         self._view = view
 
     def end_episode(self) -> None:

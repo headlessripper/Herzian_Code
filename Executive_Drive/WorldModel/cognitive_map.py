@@ -43,6 +43,11 @@ class InnatePhysics:
     def can_enter(cell, carrying=None) -> bool:
         return passable(cell)
 
+    @staticmethod
+    def motor(carrying=None) -> dict:
+        """Which action turns left, turns right and steps forward: built in."""
+        return {"left": "left", "right": "right", "forward": "forward"}
+
 
 def char(cell) -> str:
     return _DOOR_CHAR.get(cell.state, "d") if cell.kind == "door" else _CHAR.get(cell.kind, "?")
@@ -90,8 +95,8 @@ class CognitiveMap:
         if self._pending == "forward":
             if moved is None:
                 moved = passable(self.cells.get(self.front()))
-            if moved:
-                self.pos = self.front()
+        if moved:
+            self.pos = self.front()
         self._pending = None
         self.dir, self.carrying = int(view.direction), view.carrying   # head direction is sensed
         for col in range(VIEW_SIZE):
@@ -129,13 +134,16 @@ class CognitiveMap:
         start = (self.pos, self.dir)
         if arrived(*start):
             return []
+        m = self.physics.motor(self.carrying)
+        if m is None:
+            return None                                  # it does not know how to move yet
         prev = {start: None}
         queue = deque([start])
         while queue:
             pos, d = queue.popleft()
-            for act, nxt in (("left", (pos, (d - 1) % 4)), ("right", (pos, (d + 1) % 4)),
-                             ("forward", (self.front(pos, d), d))):
-                if nxt in prev or (act == "forward" and not self._open(nxt[0])):
+            for act, nxt in ((m["left"], (pos, (d - 1) % 4)), (m["right"], (pos, (d + 1) % 4)),
+                             (m["forward"], (self.front(pos, d), d))):
+                if nxt in prev or (act == m["forward"] and not self._open(nxt[0])):
                     continue
                 prev[nxt] = ((pos, d), act)
                 if arrived(*nxt):
