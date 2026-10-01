@@ -7,7 +7,7 @@ never in a View. MiniGrid's encoding is copied here so views render without the
 package; GridEnv imports it lazily. watch=True opens MiniGrid's own window."""
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from Core.config import setting
 from Executive_Drive.WorldModel.cognitive_map import AGENT, LEGEND, VIEW_SIZE, Cell, char, passable
@@ -31,6 +31,7 @@ class View:
     direction: int            # 0 east, 1 south, 2 west, 3 north
     carrying: Cell | None
     mission: str
+    hurt: bool = False        # the step ended the episode badly: pain
 
     def ahead(self) -> Cell:
         return self.cells[AGENT[0]][AGENT[1] - 1]
@@ -51,7 +52,7 @@ def from_obs(obs) -> View:
 
 
 class GridEnv:
-    def __init__(self, env_id: str, seed: int = 0, watch: bool = False):
+    def __init__(self, env_id: str, seed: int = 0, watch: bool = False, rules=None):
         import gymnasium as gym
         import minigrid  # noqa: F401  (registers the environments)
         from .mazes import register
@@ -60,6 +61,9 @@ class GridEnv:
         self.env = gym.make(env_id, **kw)
         if watch:
             self.env.unwrapped.metadata["render_fps"] = WATCH_FPS
+        if rules is not None:
+            from .physics import PhysicsEnv
+            self.env = PhysicsEnv(self.env, rules)
         self.env_id, self.seed = env_id, seed
 
     @property
@@ -72,7 +76,10 @@ class GridEnv:
 
     def step(self, action: str) -> tuple[View, float, bool]:
         obs, reward, terminated, truncated, _ = self.env.step(_ACTION_ID[action])
-        return from_obs(obs), float(reward), bool(terminated or truncated)
+        view = from_obs(obs)
+        if terminated and reward <= 0:                 # the episode ended badly: pain
+            view = replace(view, hurt=True)
+        return view, float(reward), bool(terminated or truncated)
 
     def close(self) -> None:
         self.env.close()
