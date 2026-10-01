@@ -60,3 +60,6 @@ library/*
 
 # The llama.cpp server binaries stay local (.env.local is committed, by choice: private repo)
 tools/llama.cpp/
+
+# Phase 7.6b: borrowed dialogue corpora (third-party licences) stay local
+data/

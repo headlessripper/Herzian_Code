@@ -97,6 +97,24 @@ COMMANDS: list[dict] = [
              "held-out turns against 'same as last turn' and 'average turn', with a "
              "shuffled control. Never touches the live organ.",
      "tags": [READ_ONLY]},
+    {"group": "Diagnostics", "title": "Nonlinear or linear? History or not?",
+     "cmd": "{py} tools/pc_capacity.py",
+     "desc": "Ridge regression vs a backprop MLP (with and without history), nearest-neighbour "
+             "recall and the v2/v3 organs on the planted curricula. Add --source live for your "
+             "history or --source replay for the organ's buffer. Never touches the live organ.",
+     "tags": [READ_ONLY]},
+    {"group": "Diagnostics", "title": "Prepare the pretraining corpus (DailyDialog)",
+     "cmd": "{py} tools/pc_pretrain.py prepare",
+     "desc": "Downloads DailyDialog (3.7 MB, CC BY-NC-SA 4.0) into data/corpora, embeds every "
+             "utterance and writes data/pc_corpus.npz. Alpha's predictive organ then pretrains on "
+             "it while asleep. Use --source FILE_OR_DIR for your own dialogues. Run it on the "
+             "laptop that runs the mind.",
+     "tags": []},
+    {"group": "Diagnostics", "title": "Does pretraining help?",
+     "cmd": "{py} tools/pc_pretrain.py eval",
+     "desc": "Fresh organs with vs without pretraining, scored on held-out borrowed dialogue, "
+             "the planted curricula and your history. Never touches the live organ.",
+     "tags": [READ_ONLY]},
     {"group": "Diagnostics", "title": "Evaluate a fork's history",
      "cmd": "{py} tools/pc_eval.py --state ProvingGround/forks/NAME",
      "desc": "The same evaluation on a fork's state instead of the live one.",

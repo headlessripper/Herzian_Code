@@ -93,25 +93,56 @@ def shuffled(n, seed=0):
     return ex
 
 
+def history(n, seed=0):
+    """cooking -> travel -> cooking -> music -> cooking -> travel ...: what
+    follows cooking depends on the turn BEFORE it, so neither this turn nor
+    Alpha's (random) reply says which comes next. Learnable only with history."""
+    rng = random.Random(seed)
+    pattern = ["cooking", "travel", "cooking", "music"]
+    return [(_line(rng, pattern[i % 4]), rng.choice(REPLY[rng.choice(list(TOPICS))]))
+            for i in range(n)]
+
+
+def combo(n, seed=0):
+    """The next topic is (user topic + reply topic) mod 4: it depends on the
+    two TOGETHER, not on either alone, so no map that adds a user term to a
+    reply term can get it (an XOR-like task): it needs a nonlinear organ."""
+    rng = random.Random(seed)
+    names = list(TOPICS)
+    out, u = [], rng.randrange(4)
+    for _ in range(n):
+        r = rng.randrange(4)
+        out.append((_line(rng, names[u]), rng.choice(REPLY[names[r]])))
+        u = (u + r) % 4
+    return out
+
+
 CURRICULA = {
     "pc_cross_topic": cross_topic,
     "pc_ritual": ritual,
     "pc_follow_reply": follow_reply,
+    "pc_history": history,
+    "pc_combo": combo,
     "pc_shuffled": shuffled,
 }
 CONTROLS = {"pc_shuffled"}
-PC_CONFIGS = ["pc_v1", "pc_v2_user", "pc_v2"]
+PC_CONFIGS = ["pc_v1", "pc_v2_user", "pc_v2", "pc_v3"]
+REPLY_AWARE = {"pc_v2", "pc_v3"}
 
 
 def make_net(config: str, dim: int):
-    from Memory_Drive.Plasticity.predictive_coding import PredictiveCodingMemory
+    from Memory_Drive.Plasticity.predictive_coding import PredictiveCodingMemory, V2_PROFILE
     if config == "pc_v1":
-        return PredictiveCodingMemory(device="cpu", sizes=[dim, 256, 128, dim], eta=0.2,
-                                      delta=False, center=False, heldout_frac=0.0)
+        return PredictiveCodingMemory(device="cpu", sizes=[dim, 256, 128, dim],
+                                      **{**V2_PROFILE, "eta": 0.2, "delta": False,
+                                         "center": False, "heldout_frac": 0.0})
     if config == "pc_v2_user":
         return PredictiveCodingMemory(device="cpu", sizes=[dim, 256, 128, dim],
-                                      heldout_frac=0.0)
+                                      **{**V2_PROFILE, "heldout_frac": 0.0})
     if config == "pc_v2":
+        return PredictiveCodingMemory(device="cpu", sizes=[2 * dim, 256, 128, dim],
+                                      **{**V2_PROFILE, "heldout_frac": 0.0})
+    if config == "pc_v3":
         return PredictiveCodingMemory(device="cpu", sizes=[2 * dim, 256, 128, dim],
                                       heldout_frac=0.0)
     raise ValueError(config)
@@ -122,7 +153,7 @@ def evaluate_stream(user_vecs, reply_vecs, config: str, split: float = TRAIN_SPL
     """Train `config`'s organ on the first `split` of the stream, score the rest.
     Skills vs copy-last and vs the training mean (1 - err/base; > 0 beats it)."""
     dim = len(user_vecs[0])
-    reply_aware = config == "pc_v2"
+    reply_aware = config in REPLY_AWARE
     cues = [np.concatenate([u, r]) if reply_aware else u
             for u, r in zip(user_vecs[:-1], reply_vecs[:-1])]
     targets = list(user_vecs[1:])

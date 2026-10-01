@@ -41,7 +41,19 @@
       "kind": "fact",
       "ts": 1790781566.9988914,
       "count": 1
+    },
+    {
+      "text": "surname is Great",
+      "kind": "fact",
+      "ts": 1790800982.163286,
+      "count": 1
+    },
+    {
+      "text": "first name is Samuel",
+      "kind": "fact",
+      "ts": 1790800982.163286,
+      "count": 1
     }
   ],
-  "updated": 1790781870.92262
+  "updated": 1790845331.541297
 }

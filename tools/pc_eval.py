@@ -33,9 +33,15 @@ def _default_net():
 
 def v1_net():
     """The 7.2 organ's dynamics: raw space, no delta, one step per turn at 0.2."""
-    from Memory_Drive.Plasticity.predictive_coding import PredictiveCodingMemory
-    return PredictiveCodingMemory(device="cpu", eta=0.2, delta=False, center=False,
-                                  heldout_frac=0.0)
+    from Memory_Drive.Plasticity.predictive_coding import PredictiveCodingMemory, V2_PROFILE
+    return PredictiveCodingMemory(device="cpu", **{**V2_PROFILE, "eta": 0.2}, delta=False,
+                                  center=False, heldout_frac=0.0)
+
+
+def v2_net():
+    """The 7.5 organ: centred residual prediction, nothing v3 added."""
+    from Memory_Drive.Plasticity.predictive_coding import PredictiveCodingMemory, V2_PROFILE
+    return PredictiveCodingMemory(device="cpu", **V2_PROFILE, heldout_frac=0.0)
 
 
 def evaluate(seq, split: float = 0.8, make_net=_default_net, epochs: int = 1,
@@ -113,8 +119,9 @@ def main(argv=None) -> int:
     fmt = lambda v: "  n/a" if v is None else f"{v:+.3f}"
     print(f"{'organ':<22}{'order':<10}{'skill_copy':>12}{'skill_mean':>12}")
     rows = [("v1 (7.2 dynamics)", dict(make_net=v1_net)),
-            ("v2 online only", dict(make_net=_default_net)),
-            ("v2 + sleep replay", dict(make_net=_default_net, sleep=True))]
+            ("v2 + sleep replay", dict(make_net=v2_net, sleep=True)),
+            ("v3 online only", dict(make_net=_default_net)),
+            ("v3 + sleep replay", dict(make_net=_default_net, sleep=True))]
     verdicts = {}
     for name, kw in rows:
         real = evaluate(seq, split=args.split, epochs=args.epochs, **kw)

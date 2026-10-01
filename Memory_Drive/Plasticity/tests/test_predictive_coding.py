@@ -89,11 +89,11 @@ def test_persistence_roundtrip(tmp_path):
     a, b = _unit(1), _unit(2)
     for _ in range(5):
         m.learn(a, b)
-    m.save()
+    m.save(replay=True)                       # the episodic expert recalls the buffer
     cue = _unit(7)
     expected = m.predict(cue)
     m2 = _organ(path=p)
-    assert np.allclose(m2.predict(cue), expected, atol=1e-5)
+    assert np.allclose(m2.predict(cue), expected, atol=1e-3)   # buffer is float16 on disk
 
 
 def test_missing_file_starts_blank_and_usable(tmp_path):
