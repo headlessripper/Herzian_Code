@@ -71,6 +71,17 @@ DECAY_FLOOR = setting("ALPHA_CONSOLIDATION_DECAY_FLOOR", 0.05,
                       "Edge weight below which a decayed link is pruned during sleep.")
 DEFAULT_RETENTION = setting("ALPHA_DEFAULT_MEMORY_RETENTION", 0.98,
                             "Per-sleep edge decay factor when no identity/temperament is loaded.")
+SLEEP_CHECK_S = setting("ALPHA_SLEEP_CHECK_S", 300.0, "Seconds between checks of whether Alpha needs to sleep.")
+SLEEP_PRESSURE = setting("ALPHA_SLEEP_PRESSURE", 20.0,
+                         "Sleep pressure (new experience since the last sleep) that makes Alpha sleep.")
+SLEEP_IDLE_S = setting("ALPHA_SLEEP_IDLE_S", 600.0, "Quiet seconds needed before Alpha sleeps.")
+SLEEP_MAX_S = setting("ALPHA_SLEEP_MAX_S", 21600.0,
+                      "Longest Alpha stays awake once it has anything new to consolidate.")
+SLEEP_READ_WEIGHT = setting("ALPHA_SLEEP_READ_WEIGHT", 0.2, "Sleep pressure added per passage read (a turn adds 1).")
+NARRATIVE_MIN_SIM = setting("ALPHA_NARRATIVE_MIN_SIM", 0.5,
+                            "Least a new self-story must match the current one to replace it at once.")
+NARRATIVE_PERSIST = setting("ALPHA_NARRATIVE_PERSIST", 3,
+                            "Sleeps in a row a far-off self-story must recur before identity moves to it.")
 AUTOBIO_EPISODES = setting("ALPHA_AUTOBIOGRAPHY_EPISODES", 6,
                            "Recent episodes a sleep reflects on for its autobiography chapter.")
 REPLAY_OLD_SHARE = setting("ALPHA_REPLAY_OLD_SHARE", 1.0,
@@ -575,6 +586,7 @@ class Brain:
         """Phase 12-A: every passage read is also a lesson for the predictor:
         from this passage, predict the next (in its own lane, aside from the
         conversation). Phase 12-B: and a `read` event for the console."""
+        self.note_experience(SLEEP_READ_WEIGHT)
         pc = self._predictor()
         surprise = None
         if pc is not None and idx + 1 < len(passages):
@@ -850,6 +862,7 @@ class Brain:
                     thresholds = ThresholdStore(state_path("alpha_thresholds.json"))
                 except Exception as e:
                     logging.error("threshold store init failed: %s", e)
+            from Emotion_Drive.Arousal.expectation import Expectations
             self.workspace = GlobalWorkspace(
                 llm=LazyLLM(),
                 memory=self.mind.memory,
@@ -870,6 +883,7 @@ class Brain:
                 progress=self._organ("progress"),
                 aversion=self._organ("aversion"),
                 anticipate="anticipation" not in ablate,
+                expectations=Expectations.load(state_path("alpha_expectations.json")),
                 retriever=self._organ("retriever"),
             )
             if "graph_recall" in ablate:
@@ -1007,14 +1021,51 @@ class Brain:
                 logging.error(f"Spontaneity loop error: {e}")
 
     def consolidation_loop(self):
-        """Sleep-like memory consolidation. Replaces the old 24h wipe: instead of
-        destroying everything, gently decay the associative graph so weak,
-        unreinforced links fade while used knowledge persists. This is forgetting,
-        not amnesia the memory now survives across sessions."""
+        """Sleep-like memory consolidation, driven by sleep pressure (Borbely's
+        process S): pressure builds with new experience (each turn, each passage
+        read) and Alpha sleeps once it is high and things are quiet, or once it
+        has been awake too long with anything new. No experience, no sleep."""
         import time
+        self._last_sleep = time.time()
         while True:
-            time.sleep(self.consolidation_interval)
-            self.consolidate_once()
+            time.sleep(SLEEP_CHECK_S)
+            if self.sleep_due():
+                self.consolidate_once()
+
+    def note_experience(self, amount: float = 1.0) -> None:
+        self._sleep_pressure = getattr(self, "_sleep_pressure", 0.0) + amount
+
+    def sleep_due(self, now: float | None = None) -> bool:
+        now = time.time() if now is None else now
+        pressure = getattr(self, "_sleep_pressure", 0.0)
+        if pressure <= 0.0 or getattr(self, "processing", False):
+            return False
+        quiet = now - getattr(self, "_last_user_at", 0.0) >= SLEEP_IDLE_S
+        awake = now - getattr(self, "_last_sleep", now)
+        return (pressure >= SLEEP_PRESSURE and quiet) or awake >= SLEEP_MAX_S
+
+    def _accept_narrative(self, narrative: str) -> bool:
+        """Self-continuity: a new self-story close to the current one replaces it;
+        a far-off one must come back several sleeps in a row first, so identity
+        changes the way a person's does (slowly), not with each night's reading."""
+        import numpy as np
+        old = getattr(self.identity, "self_narrative", "") or ""
+        ab = self.autobiography
+        if not old.strip():
+            ab.drift_streak = 0
+            return True
+        a, b = self._embed(old), self._embed(narrative)
+        sim = (float(np.dot(a, b) / ((np.linalg.norm(a) * np.linalg.norm(b)) or 1.0))
+               if a is not None and b is not None else 1.0)
+        if sim >= NARRATIVE_MIN_SIM:
+            ab.drift_streak = 0
+            return True
+        ab.drift_streak += 1
+        if ab.drift_streak >= NARRATIVE_PERSIST:
+            ab.drift_streak = 0
+            return True
+        logging.info("self-story too far from the current one (%.2f); kept the current one", sim)
+        return False
 
     def consolidate_once(self, skip=frozenset()):
         """One night's sleep: every consolidation pass, in order, each fail-soft on
@@ -1029,6 +1080,7 @@ class Brain:
         if self.mind is None:
             return stats
         from Memory_Drive.Episodic.episodic import EpisodicMemory
+        self._sleep_pressure, self._last_sleep = 0.0, time.time()
 
         if "decay" not in skip:
             try:
@@ -1047,16 +1099,18 @@ class Brain:
         # and let it refresh the living self-narrative.
         if "autobiography" not in skip:
             try:
-                episodes = EpisodicMemory(self.mind.memory).recent(k=AUTOBIO_EPISODES)
+                # The story of its life is made from what it lived, not what it read.
+                episodes = EpisodicMemory(self.mind.memory).recent(k=AUTOBIO_EPISODES, lived_only=True)
                 feeling = self.mind.affect.emotion() if getattr(self.mind, "affect", None) else None
                 llm = LazyLLM()
                 wrote = bool(self.autobiography.write_chapter(episodes, feeling, llm))
                 stats["chapter"] = wrote
                 if wrote:
                     narrative = self.autobiography.distill_narrative(llm)
-                    if narrative and self.identity is not None:
+                    if narrative and self.identity is not None and self._accept_narrative(narrative):
                         self.identity.update_self_narrative(narrative)
                         self.identity.save(state_path("alpha_identity.json"))
+                    self.autobiography.save()
             except Exception as e:
                 logging.error(f"Autobiography update error: {e}")
 
@@ -1085,7 +1139,7 @@ class Brain:
         if "generalize" not in skip:
             try:
                 # Generalize: distill repeated recent episodes into 0-2 durable facts.
-                recent_text = "\n".join(f"- {e.text}" for e in epi.recent(k=GENERALIZE_EPISODES))
+                recent_text = "\n".join(f"- {e.text}" for e in epi.recent(k=GENERALIZE_EPISODES, lived_only=True))
                 learned = 0
                 if recent_text.strip():
                     facts = local_llm_chat(render("core/generalize", moments=recent_text))
@@ -1511,6 +1565,7 @@ class Brain:
             self._reply_buffer = []
             self.processing = True
             self._last_user_at = time.time()       # reading waits for a quiet spell
+            self.note_experience(1.0)
             try:
                 self.think(text)
                 return "\n".join(self._reply_buffer).strip()

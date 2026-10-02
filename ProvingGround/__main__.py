@@ -22,7 +22,7 @@ SCENARIOS_DIR = os.path.join(HERE, "scenarios")
 from Core.config import setting  # noqa: E402
 
 DEFAULT_TRIALS = {
-    "smoke": setting("ALPHA_PG_TRIALS_SMOKE", 1, "Trials per scenario x config in the smoke tier."),
+    "smoke": setting("ALPHA_PG_TRIALS_SMOKE", 3, "Trials per scenario x config in the smoke tier."),
     "full": setting("ALPHA_PG_TRIALS_FULL", 3, "Trials per scenario x config in the full tier."),
     "cog": setting("ALPHA_PG_TRIALS_COG", 3, "Seeds per cognitive task x contestant in the cog tier."),
     "pc": 1,
@@ -78,6 +78,10 @@ def main(argv=None) -> int:
                 ret = "-" if ev["retention"] is None else f"{ev['retention']:.2f}"
                 print(f"  {ev['status']}: {ev['facts']} facts, quiz {ev['quiz']:.2f}, "
                       f"retention {ret}", flush=True)
+        from .autobench import cortex_ok
+        if not cortex_ok():
+            print("not run: the cortex is unreachable (python -m tools.cortex_server)")
+            return 2
         r = grow(args.fork, args.stages, gate=not args.no_gate, progress=grow_progress)
         print(f"\nverdict: {r['verdict']}" + (f" (stopped: {r['stopped']})" if r.get("stopped") else ""))
         if r.get("gate") and r["gate"]["fell"]:
@@ -187,14 +191,22 @@ def main(argv=None) -> int:
     trials = args.trials or DEFAULT_TRIALS.get(args.tier, 1)
 
     def progress(ev):
+        if ev["event"] == "aborted":
+            print(f"ABORTED after {ev['done']}/{ev['total']}: {ev['reason']} (run left unfinished)", flush=True)
         if ev["event"] == "done":
             print(f"[{ev['done']}/{ev['total']}] {ev['scenario']} {ev['config']} "
                   f"t{ev['trial']}: pass={ev['pass']} fail={ev['fail']} "
                   f"error={ev['error']} skip={ev['skip']}", flush=True)
 
-    run_id = run_matrix(scenarios, configs, trials, store, tier=args.tier,
-                        judge=local_judge if args.judge else None, keep=args.keep,
-                        progress=progress, notes=args.notes, fork=args.fork)
+    from .autobench import cortex_ok
+    from .runner import CortexDown
+    try:
+        run_id = run_matrix(scenarios, configs, trials, store, tier=args.tier,
+                            judge=local_judge if args.judge else None, keep=args.keep,
+                            progress=progress, notes=args.notes, fork=args.fork, cortex_check=cortex_ok)
+    except CortexDown as e:
+        print(f"not run: {e}")
+        return 2
     print()
     return _report(store, run_id)
 

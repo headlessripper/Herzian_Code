@@ -25,6 +25,8 @@ ENCODE_BASE_CHAT = setting("ALPHA_APPRAISAL_ENCODE_BASE_CHAT", 0.3,
                            "Encode pressure for ordinary chat.")
 RELEVANCE_RECALLED = setting("ALPHA_APPRAISAL_RELEVANCE_RECALLED", 5,
                              "Recalled memories compared against the turn for relevance.")
+HISTORY_CHARS = setting("ALPHA_APPRAISAL_HISTORY_CHARS", 800,
+                        "Recent conversation the appraisal sees, so a reply like 'yes it does' is read in context.")
 _VALID_INTENTS = {"chat", "question", "problem", "request", "self_disclosure"}
 
 _SYS = msg("workspace/appraisal")
@@ -70,8 +72,10 @@ class Appraiser:
         novelty = _clamp(surprise, 0.0, 1.0) if surprise is not None else 0.0
         relevance = self._relevance(user_text, recalled)
         try:
+            recent = (history or "").strip()[-HISTORY_CHARS:] if isinstance(history, str) else ""
             data = self.llm.json(
-                f"Turn: {user_text}" + (f"\nWhat you believe about the speaker:\n{known}" if known else ""),
+                (f"Recent conversation (for context only; judge the turn):\n{recent}\n\n" if recent else "")
+                + f"Turn: {user_text}" + (f"\nWhat you believe about the speaker:\n{known}" if known else ""),
                 system=_SYS,
                 max_tokens=self.max_tokens, temperature=0.0,
             )

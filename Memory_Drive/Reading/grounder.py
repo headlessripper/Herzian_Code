@@ -57,7 +57,8 @@ class Grounder:
         if not isinstance(raw, dict):
             return GroundResult()
         concepts = [c.lower() for c in _strings(raw.get("concepts"), MAX_CONCEPTS, 60)]
-        facts = _strings(raw.get("facts"), MAX_FACTS, MAX_FACT_CHARS)
+        from .filler import is_filler_fact
+        facts = [f for f in _strings(raw.get("facts"), MAX_FACTS, MAX_FACT_CHARS) if not is_filler_fact(f)]
         stored = []
         for fact in facts:
             try:

@@ -23,6 +23,17 @@ BRIDGE_DECAY = setting("ALPHA_SPREAD_BRIDGE_DECAY", 0.5,
                        "Extra damping when activation crosses a category (is_a) link.")
 
 
+def fan_factor(graph, node, fan_ref) -> float:
+    """The fan effect (Anderson, 1974): the more things a concept is linked to,
+    the less any one cue through it means. A node with more than `fan_ref`
+    links receives activation scaled by sqrt(fan_ref/degree), so a hub like
+    "name" cannot pull in everything."""
+    if not fan_ref:
+        return 1.0
+    deg = graph.degree(node) if node in graph else 0
+    return 1.0 if deg <= fan_ref else (fan_ref / deg) ** 0.5
+
+
 def spread_activation(
     graph: nx.DiGraph,
     seeds: dict[int, float],
@@ -34,6 +45,7 @@ def spread_activation(
     bridge_decay: float = BRIDGE_DECAY,
     fan_out_cap: int | None = None,
     track_bridged: bool = False,
+    fan_ref: float | None = None,
 ) -> dict[int, float] | tuple[dict[int, float], set[int]]:
     """Propagate activation from `seeds` outward.
 
@@ -75,7 +87,7 @@ def spread_activation(
                 # Signal received is proportional to this synapse's share of the
                 # node's outgoing strength, times the incoming activation and the
                 # per-hop attenuation.
-                delta = act * (w / total_w) * hop_decay
+                delta = act * (w / total_w) * hop_decay * fan_factor(graph, neighbor, fan_ref)
                 if is_bridge:
                     delta *= bridge_decay
                 if delta <= 1e-9:

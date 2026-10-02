@@ -49,4 +49,6 @@ def test_reflect_reinforces_the_chosen_arm(tmp_path):
     # a gated turn: _respond will choose an arm and stash it; positive-sentiment user text -> reward>0
     ws._respond("why is this so good and great", recalled=[], confidence=None)
     ws._reflect("why is this so good and great", "ok", recalled=[], cues=[])
+    assert not calls                     # the reply's outcome is the user's NEXT message
+    ws._reflect("that was great, thank you", "glad", recalled=[], cues=[])
     assert calls and calls[-1][0] == "cue:why" and calls[-1][1] == "reason" and calls[-1][2] > 0

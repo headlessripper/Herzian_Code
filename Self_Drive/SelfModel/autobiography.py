@@ -53,6 +53,7 @@ class Autobiography:
         self.path = path
         self.max_chapters = max_chapters
         self._chapters: list[Chapter] = []
+        self.drift_streak = 0      # sleeps in a row whose new self-story was too far from the old
 
     def write_chapter(self, episodes, feeling, llm) -> "Chapter | None":
         moments = [_episode_text(e) for e in (episodes or []) if _episode_text(e).strip()]
@@ -100,7 +101,8 @@ class Autobiography:
         try:
             tmp = self.path + ".tmp"
             payload = {"chapters": [{"text": c.text, "created": c.created}
-                                    for c in self._chapters]}
+                                    for c in self._chapters],
+                       "drift_streak": self.drift_streak}
             with open(tmp, "w", encoding="utf-8") as f:
                 json.dump(payload, f, indent=2)
             os.replace(tmp, self.path)
@@ -115,6 +117,7 @@ class Autobiography:
                 data = json.load(f)
             ab._chapters = [Chapter(text=str(c["text"]), created=float(c.get("created", 0.0)))
                             for c in data.get("chapters", []) if c.get("text")]
+            ab.drift_streak = int(data.get("drift_streak", 0))
         except (FileNotFoundError, json.JSONDecodeError):
             pass
         except Exception as e:

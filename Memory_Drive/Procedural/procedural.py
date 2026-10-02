@@ -20,14 +20,19 @@ log = logging.getLogger("alpha.cognition")
 
 
 class ProceduralMemory:
+    NODE = "habit"     # habits live in the graph as their own node type, never as concepts to recall
+
     def __init__(self, memory, relation: str = "habit"):
         self.memory = memory
         self.relation = relation
 
+    def _relate(self, situation, action, delta):
+        self.memory.relate(situation, self.relation, action, src_type=self.NODE, dst_type=self.NODE,
+                           weight_delta=delta)
+
     def record(self, situation: str, action: str, success: bool) -> None:
         try:
-            delta = 1.0 if success else -1.0
-            self.memory.relate(situation, self.relation, action, weight_delta=delta)
+            self._relate(situation, action, 1.0 if success else -1.0)
         except Exception as e:
             log.error("procedural record failed: %s", e)
 
@@ -38,13 +43,14 @@ class ProceduralMemory:
         try:
             delta = max(-1.0, min(1.0, float(reward)))
             if delta != 0.0:
-                self.memory.relate(situation, self.relation, action, weight_delta=delta)
+                self._relate(situation, action, delta)
         except Exception as e:
             log.error("procedural reinforce failed: %s", e)
 
     def bias(self, situation: str, action: str) -> float:
         try:
-            w = self.memory.edge_strength(situation, action, self.relation)
+            w = self.memory.edge_strength(situation, action, self.relation,
+                                          src_type=self.NODE, dst_type=self.NODE)
         except Exception:
             w = 0.0
         if w <= 0.0:

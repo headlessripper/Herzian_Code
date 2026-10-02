@@ -16,6 +16,17 @@ RECALL_K = setting("ALPHA_EPISODIC_RECALL_K", 3, "Episodes recalled per cue.")
 RECENT_K = setting("ALPHA_EPISODIC_RECENT_K", 3, "Default number of most recent episodes.")
 
 
+DAYDREAM_PREFIX = "A daydream of mine: "      # Executive_Drive/Imagination/wandering.py
+
+
+def is_lived(text: str) -> bool:
+    """A memory of Alpha's own experience: not a fact read in a book or on the
+    web, not one of its daydreams."""
+    from Memory_Drive.GraphMemory.graph_memory import is_read
+    t = text or ""
+    return not is_read(t) and not t.startswith(DAYDREAM_PREFIX)
+
+
 @dataclass
 class Episode:
     text: str
@@ -50,9 +61,12 @@ class EpisodicMemory:
             observations = self.memory.recall(cue).observations
         except Exception:
             observations = []
-        # RecallResult.observations is list[str]; timestamps aren't carried through
-        # spreading activation, so recalled episodes report created=0.0.
-        return [Episode(text=o, created=0.0) for o in observations[:k]]
+        top = observations[:k]
+        try:
+            when = self.memory.storage.created_for(top)     # when each happened
+        except Exception:
+            when = {}
+        return [Episode(text=o, created=when.get(o, 0.0)) for o in top]
 
     def older(self, k: int, skip_recent: int, rng) -> list[Episode]:
         """Up to k episodes from before the recent window, drawn by importance
@@ -68,7 +82,11 @@ class EpisodicMemory:
             out.append(Episode(text=o.content, created=o.created))
         return out
 
-    def recent(self, k: int = RECENT_K) -> list[Episode]:
+    def recent(self, k: int = RECENT_K, lived_only: bool = False) -> list[Episode]:
+        """Newest first. lived_only: only what Alpha lived through (conversation),
+        not what it read or daydreamed, e.g. for the story of its own life."""
         obs = self.memory.storage.all_observations()  # insertion order (ascending id)
+        if lived_only:
+            obs = [o for o in obs if is_lived(o.content)]
         latest = obs[-k:][::-1]                        # newest first, deterministic
         return [Episode(text=o.content, created=o.created) for o in latest]

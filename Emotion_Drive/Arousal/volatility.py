@@ -30,6 +30,8 @@ HIGH = setting("ALPHA_VOL_HIGH", 0.5, "Volatility at which Alpha treats its pict
 AROUSAL = setting("ALPHA_VOL_AROUSAL", 0.3, "Arousal added per unit of volatility (alert, not calm).")
 BELIEF_GAIN = setting("ALPHA_VOL_BELIEF_GAIN", 1.0, "Volatility added by a fully broken belief about the speaker.")
 BELIEF_MIN = setting("ALPHA_VOL_BELIEF_MIN", 0.5, "How strongly a turn must contradict a belief to count.")
+HALF_LIFE_S = setting("ALPHA_VOL_HALF_LIFE_S", 1800.0,
+                      "Seconds for volatility to halve with time alone (an alarm fades between talks).")
 LEARN_GAIN = setting("ALPHA_VOL_LEARN_GAIN", 2.0, "Predictor learning-rate boost per unit of volatility.")
 
 
@@ -45,6 +47,16 @@ class VolatilityMonitor:
         self.level = 0.0
         self.n = 0
         self.risen_at: float | None = None
+        self.ts: float | None = None       # when the level was last brought up to date
+
+    def relax(self, now: float | None = None) -> float:
+        """Let the alarm fade with time, not only with turns: without this a
+        spike at the end of one talk is still there at the start of the next."""
+        now = time.time() if now is None else now
+        if self.ts is not None and HALF_LIFE_S > 0 and now > self.ts:
+            self.level = _clamp(self.level * 0.5 ** ((now - self.ts) / HALF_LIFE_S))
+        self.ts = now
+        return self.level
 
     @property
     def high(self) -> bool:
@@ -52,6 +64,7 @@ class VolatilityMonitor:
 
     def update(self, surprise: float, now: float | None = None) -> float:
         s = _clamp(surprise)
+        self.relax(now)
         was_high = self.high
         if self.mean is None:
             self.mean = s
@@ -69,6 +82,7 @@ class VolatilityMonitor:
         """A belief about the speaker was broken (they say they are someone
         else): surprise in the model that is actually wrong, so volatility rises
         at once, no warm-up and no comparison with the usual surprise."""
+        self.relax(now)
         was_high = self.high
         self.level = _clamp(self.level + BELIEF_GAIN * max(0.0, strength))
         if self.high and not was_high:
@@ -76,7 +90,8 @@ class VolatilityMonitor:
         return self.level
 
     def to_dict(self) -> dict:
-        return {"mean": self.mean, "dev": self.dev, "level": self.level, "n": self.n, "risen_at": self.risen_at}
+        return {"mean": self.mean, "dev": self.dev, "level": self.level, "n": self.n, "risen_at": self.risen_at,
+                "ts": self.ts}
 
     def save(self) -> None:
         if not self.path:
@@ -97,6 +112,7 @@ class VolatilityMonitor:
                 d = json.load(f)
             v.mean, v.dev, v.level = d.get("mean"), float(d.get("dev", 0.0)), float(d.get("level", 0.0))
             v.n, v.risen_at = int(d.get("n", 0)), d.get("risen_at")
+            v.ts = d.get("ts", v.risen_at)
         except FileNotFoundError:
             pass
         except Exception as e:

@@ -79,7 +79,8 @@ def emotional_congruence(valence, arousal, affect) -> float:
     return max(0.0, 1.0 - dist / _DIST_MAX)
 
 
-def rerank_by_recency_emotion(recall_result, affect, memory=None) -> list[str]:
+def rerank_by_recency_emotion(recall_result, affect, memory=None, base: dict | None = None,
+                              weight: float = 1.0) -> list[str]:
     """Order a GraphMemory RecallResult's observations by recency + emotional
     congruence the parts of the old fusion worth keeping now that concept-spread
     recall (GraphMemory.recall) is the single conversational retrieval path.
@@ -89,7 +90,10 @@ def rerank_by_recency_emotion(recall_result, affect, memory=None) -> list[str]:
     observation back to its row by content, the same trick `_activation` already
     uses) for real recency (ForgettingCurve.retention) and mood congruence.
     Fails soft to the input order: no `memory`, an empty result, or any lookup
-    error all just return the observations as GraphMemory ranked them."""
+    error all just return the observations as GraphMemory ranked them.
+
+    `base` (Phase 14): each observation's match to the cue. When given, it
+    leads and recency + mood congruence only nudge it (times `weight`)."""
     obs = list(getattr(recall_result, "observations", None) or [])
     if not obs or memory is None:
         return obs
@@ -102,9 +106,11 @@ def rerank_by_recency_emotion(recall_result, affect, memory=None) -> list[str]:
         def _score(text: str) -> float:
             r = meta.get(text)
             if r is None:
-                return 0.0
+                return base.get(text, 0.0) if base is not None else 0.0
             rec = forgetting.retention(r.strength, r.last_accessed, now)
             cong = emotional_congruence(r.valence, r.arousal, affect)
+            if base is not None:
+                return base.get(text, 0.0) + weight * (rec + cong)
             return rec + cong
 
         return sorted(obs, key=_score, reverse=True)

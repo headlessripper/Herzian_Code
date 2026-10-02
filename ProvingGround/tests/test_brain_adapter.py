@@ -53,6 +53,8 @@ def fake_cortex(monkeypatch):
 
 
 def test_full_vs_no_recall_through_the_real_brain(fake_cortex, tmp_path):
+    from Core.statelock import lock_holder
+    live_running = lock_holder(STATE_DIR) is not None   # a live mind writes its own state meanwhile
     live_before = sorted(os.listdir(STATE_DIR))
     live_mtimes = {n: os.path.getmtime(os.path.join(STATE_DIR, n)) for n in live_before}
     store = ResultStore(str(tmp_path / "r.sqlite"))
@@ -65,10 +67,11 @@ def test_full_vs_no_recall_through_the_real_brain(fake_cortex, tmp_path):
     assert rates[("bees", "recalled_contains:Enugu", "-graph_recall")]["rate"] == 0.0
     assert rates[("bees", "state:graph.observations > 0", "full")]["rate"] == 1.0
     assert rates[("bees", "metric:recalled.count >= 2", "full")]["rate"] == 1.0
-    # live state untouched
-    assert sorted(os.listdir(STATE_DIR)) == live_before
-    for n, m in live_mtimes.items():
-        assert os.path.getmtime(os.path.join(STATE_DIR, n)) == m, n
+    # live state untouched (only checkable while no live mind is writing to it)
+    if not live_running:
+        assert sorted(os.listdir(STATE_DIR)) == live_before
+        for n, m in live_mtimes.items():
+            assert os.path.getmtime(os.path.join(STATE_DIR, n)) == m, n
     assert os.environ.get("ALPHA_STATE_DIR") is None
 
 
