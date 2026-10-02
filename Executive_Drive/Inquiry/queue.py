@@ -11,6 +11,7 @@ import time
 from dataclasses import dataclass
 
 from Core.config import setting
+from Core import clock
 
 SILENCE_S = setting("ALPHA_LOOKUP_SILENCE_S", 120,
                     "Seconds Alpha waits for an answer to its question before looking it up itself.")
@@ -55,7 +56,7 @@ class InquiryQueue:
         subject = " ".join(str(subject or "").split())
         if not on or not subject:
             return None
-        now = time.time() if now is None else now
+        now = clock.now() if now is None else now
         with self._lock:
             dup = self._db.execute(
                 "SELECT 1 FROM inquiries WHERE lower(subject)=lower(?) AND status!='dropped' "
@@ -78,10 +79,10 @@ class InquiryQueue:
 
     def user_spoke(self, now=None):
         self._exec("UPDATE inquiries SET status='cancelled', note='the user answered', updated=? "
-                   "WHERE status='open' AND origin='unanswered'", (time.time() if now is None else now,))
+                   "WHERE status='open' AND origin='unanswered'", (clock.now() if now is None else now,))
 
     def next_due(self, now=None):
-        now = time.time() if now is None else now
+        now = clock.now() if now is None else now
         with self._lock:
             row = self._db.execute(
                 "SELECT id, subject, question, origin, depth, tries FROM inquiries "
@@ -91,7 +92,7 @@ class InquiryQueue:
 
     def _close(self, inquiry_id, status, note):
         self._exec("UPDATE inquiries SET status=?, note=?, updated=? WHERE id=?",
-                   (status, note, time.time(), inquiry_id))
+                   (status, note, clock.now(), inquiry_id))
 
     def done(self, inquiry_id, note=""):
         self._close(inquiry_id, "done", note)
@@ -100,7 +101,7 @@ class InquiryQueue:
         self._close(inquiry_id, "dropped", note)
 
     def retry(self, inquiry_id, now=None):
-        now = time.time() if now is None else now
+        now = clock.now() if now is None else now
         with self._lock:
             row = self._db.execute("SELECT tries FROM inquiries WHERE id=?", (inquiry_id,)).fetchone()
         tries = (row[0] if row else 0) + 1

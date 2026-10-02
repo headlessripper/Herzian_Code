@@ -28,6 +28,7 @@ from dataclasses import dataclass, field
 
 import networkx as nx
 import numpy as np
+from Core import clock
 
 log = logging.getLogger("alpha.memory")
 
@@ -416,7 +417,7 @@ class GraphMemory:
         ranked_obs = self._rank_observations(q, obs, min_sim, acts)
         try:
             self.storage.touch_observations([r[0] for r in ranked_obs[:RECALL_BOOST_TOP]],
-                                            now=time.time(), boost=RECALL_BOOST)
+                                            now=clock.now(), boost=RECALL_BOOST)
         except Exception as e:
             log.debug("recall boost skipped: %s", e)
         return RecallResult(query=query, concepts=concepts,

@@ -16,6 +16,7 @@ import time
 from dataclasses import dataclass
 
 from Core.system_msg import msg
+from Core import clock
 
 log = logging.getLogger("alpha.cognition")
 
@@ -67,7 +68,7 @@ class Autobiography:
             text = (text or "").strip()
             if not text:
                 return None
-            ch = Chapter(text=text, created=time.time())
+            ch = Chapter(text=text, created=clock.now())
             self._chapters.append(ch)
             if len(self._chapters) > self.max_chapters:
                 self._chapters = self._chapters[-self.max_chapters:]

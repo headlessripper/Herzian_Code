@@ -5,6 +5,7 @@
   python -m ProvingGround run --tier grid [--envs empty,doorkey] [--episodes N] [--watch]
   python -m ProvingGround run --tier climb [--configs map_organs,predictive_organs] [--trials N] [--watch]
   python -m ProvingGround run --tier transfer [--configs predictive_organs,predictive_fused] [--trials N] [--watch]
+  python -m ProvingGround run --tier long [--life month] [--days N] [--configs full,bare_llm] [--trials N]
   python -m ProvingGround report [--run ID]
   python -m ProvingGround list
 
@@ -48,7 +49,7 @@ def main(argv=None) -> int:
     sub = ap.add_subparsers(dest="cmd", required=True)
     r = sub.add_parser("run", help="run a tier of scenarios across configs")
     r.add_argument("--tier", default="smoke", choices=["smoke", "full", "pc", "cog", "grid", "climb",
-                                                                "transfer"])
+                                                                "transfer", "long"])
     r.add_argument("--configs", default=None, help="comma list (default: all)")
     r.add_argument("--trials", type=int, default=None)
     r.add_argument("--scenario", action="append", default=None)
@@ -59,6 +60,8 @@ def main(argv=None) -> int:
     r.add_argument("--envs", default=None, help="grid tier: comma list of empty,doorkey,multiroom")
     r.add_argument("--episodes", type=int, default=None, help="grid tier: episodes per environment")
     r.add_argument("--watch", action="store_true", help="grid tier: show MiniGrid's window while playing")
+    r.add_argument("--life", default="month", help="long tier: the life script (ProvingGround/longrun/lives)")
+    r.add_argument("--days", type=int, default=None, help="long tier: live only the first N days")
     p = sub.add_parser("report", help="print a run's scorecard")
     p.add_argument("--run", type=int, default=None)
     sub.add_parser("list", help="list scenarios and recent runs")
@@ -107,6 +110,35 @@ def main(argv=None) -> int:
             print("no finished runs yet")
             return 2
         return _report(store, run_id)
+
+    if args.tier == "long":
+        # a month of simulated life (Phase 15-B)
+        from .autobench import cortex_ok
+        from .configs import cortex_model_id
+        from .longrun import compile_life, load_life, run_long
+        from .longrun.run import render_summary
+        from .runner import CortexDown
+        schedule = compile_life(load_life(args.life), args.days)
+        configs = args.configs.split(",") if args.configs else ["full", "bare_llm"]
+        print(f"life {schedule.life.id}: {schedule.days} days, {len(schedule.conversations())} conversations, "
+              f"{len(schedule.probes())} probes; configs {', '.join(configs)}", flush=True)
+
+        def long_progress(ev):
+            if ev["event"] == "day":
+                print(f"{ev['config']} t{ev['trial']}: day {ev['day']}/{ev['of']} "
+                      f"({ev['passed']}/{ev['probes']} checks passed so far)", flush=True)
+            elif ev["event"] == "aborted":
+                print(f"ABORTED ({ev['config']} t{ev['trial']}): {ev['reason']} (run left unfinished)", flush=True)
+        try:
+            run_id, summaries = run_long(schedule, configs, args.trials or 1, store, keep=args.keep,
+                                         cortex_check=cortex_ok, notes=args.notes, progress=long_progress,
+                                         model_id_fn=cortex_model_id)
+        except CortexDown as e:
+            print(f"not run: {e}")
+            return 2
+        code = _report(store, run_id)
+        print(render_summary(summaries))
+        return code
 
     if args.tier == "cog":
         # classic cognitive tasks: organs vs bare model vs full mind (Phase 9a)

@@ -28,6 +28,7 @@ from .naming import generate_name
 from .temperament import Temperament
 from .traits import BigFive, describe_trait
 from .values import sample_values, top_values
+from Core import clock
 
 
 @dataclass
@@ -99,7 +100,7 @@ class Identity:
             traits=BigFive(**d["traits"]),
             values=d["values"],
             temperament=Temperament(**d["temperament"]),
-            born_at=d.get("born_at", time.time()),
+            born_at=d.get("born_at", clock.now()),
             tagline=d.get("tagline", ""),
             persona=d.get("persona", ""),
             manner=d.get("manner", ""),

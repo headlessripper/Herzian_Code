@@ -21,6 +21,7 @@ import logging
 import os
 import re
 import time
+from Core import clock
 
 log = logging.getLogger("alpha.cognition")
 
@@ -169,7 +170,7 @@ class UserModel:
         value = (value or "").strip()
         if not value:
             return
-        ts = time.time() if now is None else now
+        ts = clock.now() if now is None else now
 
         if kind in ("name", "surname"):
             # A name is singular: supersede any previous name. Bump count only if it's
@@ -256,14 +257,14 @@ class UserModel:
         """The live facts about the user, plain (for the appraisal to check a turn against)."""
         said = {"name": "name is {}", "surname": "surname is {}"}
         return [said.get(r["kind"], "{}").format(r["text"])
-                for r in self._live_facts(time.time() if now is None else now)]
+                for r in self._live_facts(clock.now() if now is None else now)]
 
     def summary(self, now: float | None = None, uncertain: bool = False,
                 changed_at: float | None = None) -> str:
         """uncertain: something seems to have changed (volatility is high), so the
         impression is framed as possibly out of date and a name is only used if
         it was heard again since the change (changed_at)."""
-        now = time.time() if now is None else now
+        now = clock.now() if now is None else now
         live = self._live_facts(now)
         if not live:
             return ""
@@ -298,7 +299,7 @@ class UserModel:
         try:
             tmp = self.path + ".tmp"
             with open(tmp, "w", encoding="utf-8") as f:
-                json.dump({"facts": self._facts, "updated": time.time()}, f, indent=2)
+                json.dump({"facts": self._facts, "updated": clock.now()}, f, indent=2)
             os.replace(tmp, self.path)
         except Exception as e:
             log.error("user model save failed: %s", e)

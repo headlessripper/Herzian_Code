@@ -14,6 +14,7 @@ import logging
 import sqlite3
 import threading
 import time
+from Core import clock
 
 log = logging.getLogger(__name__)
 
@@ -89,7 +90,7 @@ def record(kind: str, **fields) -> None:
             if _conn is None:
                 return
             _conn.execute("INSERT INTO events(ts, kind, fields_json) VALUES (?, ?, ?)",
-                          (time.time(), str(kind), payload))
+                          (clock.now(), str(kind), payload))
             _conn.commit()
     except Exception as e:
         log.error("telemetry record failed: %s", e)

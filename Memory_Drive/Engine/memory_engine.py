@@ -28,6 +28,7 @@ import numpy as np
 
 from Memory_Drive.Episodic.forgetting import ForgettingCurve
 from Core.config import setting
+from Core import clock
 
 log = logging.getLogger("alpha.memory")
 
@@ -101,7 +102,7 @@ def rerank_by_recency_emotion(recall_result, affect, memory=None, base: dict | N
         rows = memory.storage.observations_with_meta()
         meta = {r.content: r for r in rows}
         forgetting = ForgettingCurve()
-        now = time.time()
+        now = clock.now()
 
         def _score(text: str) -> float:
             r = meta.get(text)
@@ -137,7 +138,7 @@ class MemoryController:
             return []
         if not rows:
             return []
-        now = time.time() if now is None else now
+        now = clock.now() if now is None else now
 
         sem = self._semantic(cue, rows)
         act = self._activation(cue, rows)

@@ -20,6 +20,7 @@ from Core.config import setting
 from Core.system_msg import msg, render
 
 from .progress import SPARK as _INTEREST_SPARK
+from Core import clock
 
 log = logging.getLogger("alpha.cognition")
 
@@ -155,7 +156,7 @@ class DriveSystem:
         """Curiosity as a reflex: if something sparked a wonder and curiosity is off its
         randomized cooldown, fire it NOW (same-turn), carrying the specific subject so
         Alpha wonders about the real thing, not a generic 'ask me something'."""
-        now = time.time() if now is None else now
+        now = clock.now() if now is None else now
         if (self._spark_subject and self._levels["curiosity"] >= _THRESHOLD
                 and now >= self._cooldown_until["curiosity"]):
             subject = self._spark_subject
@@ -175,7 +176,7 @@ class DriveSystem:
         """Homeostatic self-initiation for the background loop: boredom and social need
         rise with time and fire when they cross threshold (past a randomized cooldown).
         Curiosity is not here it is a same-turn reflex (see reflex())."""
-        now = time.time() if now is None else now
+        now = clock.now() if now is None else now
         for name in ("social", "boredom"):
             if self._levels[name] >= _THRESHOLD and now >= self._cooldown_until[name]:
                 self._cooldown_until[name] = now + self._rng.uniform(COOLDOWN_MIN, COOLDOWN_MAX)
@@ -184,7 +185,7 @@ class DriveSystem:
         return None
 
     def to_dict(self) -> dict:
-        return {"levels": self._levels, "cooldowns": self._cooldown_until, "updated": time.time()}
+        return {"levels": self._levels, "cooldowns": self._cooldown_until, "updated": clock.now()}
 
     def save(self) -> None:
         if not self.path:

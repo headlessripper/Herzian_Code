@@ -26,6 +26,7 @@ from Core.system_msg import msg, render
 from Emotion_Drive.Arousal.volatility import AROUSAL as VOL_AROUSAL, BELIEF_MIN as VOL_BELIEF_MIN
 from Emotion_Drive.Arousal.volatility import LEARN_GAIN as VOL_LEARN_GAIN
 from Emotion_Drive.Affect.aversion import AROUSAL as FEAR_AROUSAL, VALENCE as FEAR_VALENCE
+from Core import clock
 
 # ---- settings (.env) ----------------------------------------------------------
 REPLY_MAX_TOKENS = setting("ALPHA_WS_REPLY_MAX_TOKENS", 200, "Token budget for Alpha's reply.")
@@ -409,7 +410,7 @@ class GlobalWorkspace:
         SESSION_GAP_S of silence. A restart within the gap continues the
         conversation the newest lived memory belongs to."""
         from Memory_Drive.GraphMemory.graph_memory import SESSION_GAP_S
-        now = time.time() if now is None else now
+        now = clock.now() if now is None else now
         last = getattr(self, "_last_turn_at", None)
         if getattr(self, "_session", None) is None:
             try:
@@ -428,7 +429,7 @@ class GlobalWorkspace:
     def begin_session(self, now: float | None = None) -> str:
         """Start a new conversation explicitly (the Proving Ground's sessions,
         which follow each other within seconds)."""
-        now = time.time() if now is None else now
+        now = clock.now() if now is None else now
         self._session, self._last_turn_at = f"s{int(now * 1000)}", now
         return self._session
 
@@ -460,7 +461,7 @@ class GlobalWorkspace:
             meta = self.memory.storage.meta_for(list(recalled))
         except Exception:
             meta = {}
-        now = time.time()
+        now = clock.now()
         last = getattr(self, "_from_last_talk", set())
         prev = getattr(self, "_prev_session", None)
         lines = []
@@ -902,7 +903,7 @@ class GlobalWorkspace:
                         self._say_thought(f"surprise {learned_surprise:.2f}")
                         self._track_volatility(learned_surprise)
                     self._last_cue = self._next_cue(cue, reply)
-                    self._last_ctx = (self._mind_state(), time.time())
+                    self._last_ctx = (self._mind_state(), clock.now())
                     try:
                         self.predictor.save()
                     except Exception:
@@ -1050,7 +1051,7 @@ class GlobalWorkspace:
         # threshold, reasoning choice): that message is the outcome, this one is
         # what the reply answered. Credit goes to the turn that earned it.
         self._pending = {
-            "ts": time.time(),
+            "ts": clock.now(),
             "relevance": turn_relevance,
             "recall_cands": list(getattr(self, "_last_recall_cands", []) or []),
             "reasoning": self._reasoning_choice,
@@ -1110,7 +1111,7 @@ class GlobalWorkspace:
         to mind fitted AND the user did not react badly; its reasoning choice is
         rewarded by that reaction against what Alpha expected."""
         pending, self._pending = getattr(self, "_pending", None), None
-        if not pending or time.time() - pending["ts"] > REACTION_GAP_S:
+        if not pending or clock.now() - pending["ts"] > REACTION_GAP_S:
             return
         reaction = appraisal.sentiment if appraisal is not None else _valence(user_text)
         recall_thr = getattr(self, "_recall_thr", None)
@@ -1220,7 +1221,7 @@ class GlobalWorkspace:
         if not getattr(self.predictor, "context_dim", 0) or self._last_ctx is None:
             return None
         state, t0 = self._last_ctx
-        gap = max(0.0, time.time() - t0)
+        gap = max(0.0, clock.now() - t0)
         return state + [min(1.0, math.log1p(gap) / math.log1p(PC_GAP_SCALE_S))]
 
     def _embed_turn(self, text: str):
