@@ -7,6 +7,7 @@ import threading
 import time
 
 from Core.config import setting
+from Core import clock
 
 MAX_FAILURES = setting("ALPHA_READ_MAX_FAILURES", 2, "Tries at grounding a passage before Alpha skips it.")
 OPEN_TRIES = setting("ALPHA_READ_OPEN_TRIES", 3,
@@ -67,12 +68,12 @@ class ReadingLedger:
     def set_length(self, item_id, n):
         self._write("UPDATE items SET n_passages=? WHERE id=?", (n, item_id))
         if n <= self.position(item_id):
-            self._write("UPDATE items SET status='done', updated=? WHERE id=?", (time.time(), item_id))
+            self._write("UPDATE items SET status='done', updated=? WHERE id=?", (clock.now(), item_id))
 
     def _advance(self, item_id, index):
         self._write("UPDATE items SET next_passage=?, failures=0, updated=?, status=CASE "
                     "WHEN n_passages IS NOT NULL AND ? >= n_passages THEN 'done' ELSE status END "
-                    "WHERE id=?", (index + 1, time.time(), index + 1, item_id))
+                    "WHERE id=?", (index + 1, clock.now(), index + 1, item_id))
 
     def mark_done(self, item_id, index):
         self._advance(item_id, index)
@@ -84,7 +85,7 @@ class ReadingLedger:
             self._advance(item_id, index)          # give up on this passage
         else:
             self._write("UPDATE items SET failures=?, updated=? WHERE id=?",
-                        (failures, time.time(), item_id))
+                        (failures, clock.now(), item_id))
 
     def mark_unreadable(self, item_id):
         """It could not be opened. Often temporary (still downloading, open in
@@ -94,7 +95,7 @@ class ReadingLedger:
         tries = (row[0] if row and row[0] is not None else 0) + 1
         status = "skipped" if tries >= OPEN_TRIES else "reading"
         self._write("UPDATE items SET open_failures=?, status=?, updated=? WHERE id=?",
-                    (tries, status, time.time(), item_id))
+                    (tries, status, clock.now(), item_id))
 
     def rows(self):
         with self._lock:

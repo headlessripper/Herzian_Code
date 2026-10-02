@@ -8,6 +8,7 @@ import threading
 import time
 
 from .quiz import QuizItem
+from Core import clock
 
 
 class CurriculumRecord:
@@ -34,7 +35,7 @@ class CurriculumRecord:
 
     def start_stage(self, stage) -> int:
         return self._w("INSERT INTO stages (name, goal, topics_json, started) VALUES (?, ?, ?, ?)",
-                       (stage.name, stage.goal, json.dumps(stage.topics), time.time())).lastrowid
+                       (stage.name, stage.goal, json.dumps(stage.topics), clock.now())).lastrowid
 
     def add_quiz(self, stage_id: int, items) -> None:
         with self._lock:
@@ -48,7 +49,7 @@ class CurriculumRecord:
 
     def finish_stage(self, stage_id, facts, quiz_score, retention, status) -> None:
         self._w("UPDATE stages SET facts=?, quiz_score=?, retention=?, status=?, finished=? WHERE id=?",
-                (facts, quiz_score, retention, status, time.time(), stage_id))
+                (facts, quiz_score, retention, status, clock.now(), stage_id))
 
     def history(self) -> list[dict]:
         return [{"stage": n, "topics": json.loads(t or "[]"), "score": s} for n, t, s in self._q(

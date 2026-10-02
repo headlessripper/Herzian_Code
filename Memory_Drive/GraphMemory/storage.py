@@ -24,6 +24,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from Core.config import setting
+from Core import clock
 
 STRENGTH_CAP = setting("ALPHA_MEMORY_STRENGTH_CAP", 3.0,
                        "Strength ceiling for a memory, however often it is recalled.")
@@ -192,7 +193,7 @@ class Storage:
         self, name: str, type: str = "concept", embedding: np.ndarray | None = None
     ) -> int:
         """Insert an entity or return the existing one, refreshing last_seen."""
-        now = time.time()
+        now = clock.now()
         cur = self.conn.execute(
             "SELECT id FROM entities WHERE name=? AND type=?", (name, type)
         )
@@ -251,7 +252,7 @@ class Storage:
         self, src: int, dst: int, type: str = "related_to", weight_delta: float = 1.0
     ) -> int:
         """Create an edge or strengthen it by weight_delta (Hebbian reinforcement)."""
-        now = time.time()
+        now = clock.now()
         row = self.conn.execute(
             "SELECT id, weight FROM relations WHERE src=? AND dst=? AND type=?",
             (src, dst, type),
@@ -341,7 +342,7 @@ class Storage:
         person: str = "",
         session: str = "",
     ) -> int:
-        now = time.time()
+        now = clock.now()
         if self._has_emotion_cols:
             cur = self.conn.execute(
                 "INSERT INTO observations(content, embedding, created, last_accessed, strength, recall_count, "

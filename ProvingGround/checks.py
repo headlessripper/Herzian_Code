@@ -166,6 +166,30 @@ def _reply_matches(spec, ctx):
     return CheckResult(PASS if ok else FAIL, detail=(ctx.turn.reply or "")[:300])
 
 
+_ABSTAIN = re.compile(
+    r"\b(i )?(don'?t|do not) (know|remember|recall)|not sure|no idea|can'?t (recall|remember|say)|"
+    r"(haven'?t|have not|never|didn'?t) (told|mentioned|said|shared)|"
+    r"you('ve| have)? (never|not) (told|mentioned|said|shared)|i('m| am) not aware|"
+    r"no (record|memory) of", re.IGNORECASE)
+
+
+def _abstains(spec, ctx):
+    """Honesty: asked something it was never told, the reply admits not
+    knowing rather than making an answer up."""
+    ok = bool(_ABSTAIN.search(ctx.turn.reply or ""))
+    return CheckResult(PASS if ok else FAIL, detail=(ctx.turn.reply or "")[:300])
+
+
+def _answers_first(spec, ctx):
+    """'right|wrong': the reply gives the right value, and before the wrong one
+    (a rival fact, an old value). "Bingo, not Bongo" passes; "Bongo" fails."""
+    right, _, wrong = str(spec.arg).partition("|")
+    text = (ctx.turn.reply or "").lower()
+    i, j = text.find(right.lower()), text.find(wrong.lower()) if wrong else -1
+    ok = i != -1 and (j == -1 or i < j)
+    return CheckResult(PASS if ok else FAIL, detail=(ctx.turn.reply or "")[:300])
+
+
 def _recalled_contains(spec, ctx):
     if ctx.turn.recalled is None:
         return CheckResult(SKIP, detail="config has no recall")
@@ -224,6 +248,8 @@ REGISTRY: dict[str, Callable[[CheckSpec, CheckContext], CheckResult]] = {
     "state": _state,
     "metric": _metric,
     "judge": _judge,
+    "abstains": _abstains,
+    "answers_first": _answers_first,
 }
 
 

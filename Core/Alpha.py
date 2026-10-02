@@ -34,7 +34,7 @@ import time
 
 from Core.paths import state_path, config_path, log_path, state_dir, library_dir
 from Core.system_msg import msg, render
-from Core import telemetry, statelock
+from Core import clock, telemetry, statelock
 from Core.config import setting
 
 # ---- settings (.env) ----------------------------------------------------------
@@ -663,8 +663,8 @@ class Brain:
             _t.sleep(CHECK_S)
             try:
                 quiet = (not self.processing
-                         and _t.time() - getattr(self, "_last_user_at", 0.0) >= QUIET_S)
-                started = bench.tick(_t.time(), quiet, on_mains(), cortex_ok())
+                         and clock.now() - getattr(self, "_last_user_at", 0.0) >= QUIET_S)
+                started = bench.tick(clock.now(), quiet, on_mains(), cortex_ok())
                 if started:
                     telemetry.record("bench", check=started)
                     _ui("thought", f"benchmarking myself: {started}")
@@ -681,7 +681,7 @@ class Brain:
             try:
                 if getattr(self, "reading", None) is None or self.suspended or self.processing:
                     continue
-                quiet = _t.time() - getattr(self, "_last_user_at", 0.0) >= READ_QUIET_S
+                quiet = clock.now() - getattr(self, "_last_user_at", 0.0) >= READ_QUIET_S
                 if not (quiet or self.reading_session):
                     continue
                 self.reading.prepare()            # open books outside the lock (can take minutes)
@@ -746,7 +746,7 @@ class Brain:
         if policy is None or queue is None or not policy.enabled:
             return None
         import time as _time
-        now = _time.time() if now is None else now
+        now = clock.now() if now is None else now
         inq = queue.next_due(now)
         if inq is None:
             return None
@@ -1026,7 +1026,7 @@ class Brain:
         read) and Alpha sleeps once it is high and things are quiet, or once it
         has been awake too long with anything new. No experience, no sleep."""
         import time
-        self._last_sleep = time.time()
+        self._last_sleep = clock.now()
         while True:
             time.sleep(SLEEP_CHECK_S)
             if self.sleep_due():
@@ -1036,7 +1036,7 @@ class Brain:
         self._sleep_pressure = getattr(self, "_sleep_pressure", 0.0) + amount
 
     def sleep_due(self, now: float | None = None) -> bool:
-        now = time.time() if now is None else now
+        now = clock.now() if now is None else now
         pressure = getattr(self, "_sleep_pressure", 0.0)
         if pressure <= 0.0 or getattr(self, "processing", False):
             return False
@@ -1080,7 +1080,7 @@ class Brain:
         if self.mind is None:
             return stats
         from Memory_Drive.Episodic.episodic import EpisodicMemory
-        self._sleep_pressure, self._last_sleep = 0.0, time.time()
+        self._sleep_pressure, self._last_sleep = 0.0, clock.now()
 
         if "decay" not in skip:
             try:
@@ -1157,7 +1157,7 @@ class Brain:
                 # Prune: conservatively forget faded, old, unretrieved memories.
                 import time as _t
                 removed = self.mind.memory.storage.prune_conservative(
-                    _t.time(), self.forgetting.base_halflife, self.forgetting.retention_k,
+                    clock.now(), self.forgetting.base_halflife, self.forgetting.retention_k,
                     self.forgetting.min_age, self.forgetting.keep_recalls)
                 stats["pruned"] = removed
                 if removed:
@@ -1565,7 +1565,7 @@ class Brain:
         with self.mind_lock:
             self._reply_buffer = []
             self.processing = True
-            self._last_user_at = time.time()       # reading waits for a quiet spell
+            self._last_user_at = clock.now()       # reading waits for a quiet spell
             self.note_experience(1.0)
             try:
                 self.think(text)

@@ -32,7 +32,7 @@ import yaml
 TIERS = ("smoke", "full", "pc", "curriculum")
 BETWEEN = ("sleep", "restart", "idle")
 CHECK_KINDS = ("reply_contains", "reply_matches", "reply_absent",
-               "recalled_contains", "bridged", "state", "metric", "judge")
+               "recalled_contains", "bridged", "state", "metric", "judge", "abstains", "answers_first")
 
 
 class ScenarioError(ValueError):
@@ -88,7 +88,7 @@ def _check(raw, where: str) -> CheckSpec:
     (kind, arg), = raw.items()
     if kind not in CHECK_KINDS:
         raise ScenarioError(f"{where}: unknown check kind {kind!r}")
-    if kind != "bridged" and (arg is None or arg == ""):
+    if kind not in ("bridged", "abstains") and (arg is None or arg == ""):
         raise ScenarioError(f"{where}: check {kind!r} needs an argument")
     return CheckSpec(kind=kind, arg=arg)
 

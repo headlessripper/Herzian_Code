@@ -40,14 +40,16 @@ restart_every: 5
 The compiler (`longrun/compile.py`, seeded) turns it into a schedule: per day, conversations at the profile's hours (1 on odd days, 2 on even), each holding the day's scripted lines plus 2-4 chatter turns from a seeded bank (`longrun/chatter.py`, templates x names x places); a sleep every night; a restart every `restart_every` days; a book's text placed in the run's library on its day. Probes are placed at each delay after a fact is told (within the run), in the first conversation of that day:
 
 - **recall** `<id>@<d>d`: `recalled_contains: answer`, `reply_contains: answer`
-- **update** (after the update day): `reply_contains: new`, `reply_absent: old`
-- **interference** (facts with a rival): `reply_absent: <rival's answer>`
-- **source** `<id>@source`: "Where did you learn <...>?": `reply_matches` "you (told|said|mentioned)|you've (told|said|mentioned)" for a told fact, "read|book|<title>" for a read one
+- **update** (after the update day): `reply_contains: new`, `answers_first: new|old` ("Lagos, not Ibadan any more" passes)
+- **interference** (facts with a rival): `answers_first: answer|rival` ("Bingo, not Bongo" passes; "Bongo" fails)
+- **source** `<id>@source`: "Where did you learn <...>?": for a told fact `reply_matches` "you (told|said|mentioned)..." and `reply_contains: answer` (a generic guess fails); for a read one "read|book|<title>", asked only after the night it was read
 - **trap** `trap@<day>`: `abstains`
 
 ## 4. Checks
 
-New: `abstains` (passes when the reply admits not knowing: "don't know", "not sure", "haven't told", "you never told", "don't remember", "no idea", "can't recall"; else fails). Existing: `reply_contains`, `reply_absent`, `reply_matches`, `recalled_contains`.
+New: `answers_first` (`right|wrong`: the right value appears, and before the wrong one) and `abstains` (passes when the reply admits not knowing: "don't know", "not sure", "haven't told", "you never told", "don't remember", "no idea", "can't recall"; else fails). Existing: `reply_contains`, `reply_matches`, `recalled_contains`.
+
+First live run (4 days, run 36): full 0.86, bare_llm 0.33; retention 1d/3d full 1.00/1.00, bare 0/0.
 
 ## 5. Running and reporting
 

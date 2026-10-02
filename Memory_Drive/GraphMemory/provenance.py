@@ -5,10 +5,11 @@ from __future__ import annotations
 
 import time
 from datetime import date, datetime
+from Core import clock
 
 
 def relative_time(ts: float, now: float | None = None) -> str:
-    now = time.time() if now is None else now
+    now = clock.now() if now is None else now
     if not ts:
         return ""
     if now - ts < 600:

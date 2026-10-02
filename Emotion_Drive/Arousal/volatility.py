@@ -17,6 +17,7 @@ import os
 import time
 
 from Core.config import setting
+from Core import clock
 
 log = logging.getLogger("alpha.cognition")
 
@@ -52,7 +53,7 @@ class VolatilityMonitor:
     def relax(self, now: float | None = None) -> float:
         """Let the alarm fade with time, not only with turns: without this a
         spike at the end of one talk is still there at the start of the next."""
-        now = time.time() if now is None else now
+        now = clock.now() if now is None else now
         if self.ts is not None and HALF_LIFE_S > 0 and now > self.ts:
             self.level = _clamp(self.level * 0.5 ** ((now - self.ts) / HALF_LIFE_S))
         self.ts = now
@@ -75,7 +76,7 @@ class VolatilityMonitor:
             self.mean += RATE * (s - self.mean)
         self.n += 1
         if self.high and not was_high:
-            self.risen_at = time.time() if now is None else now
+            self.risen_at = clock.now() if now is None else now
         return self.level
 
     def jolt(self, strength: float, now: float | None = None) -> float:
@@ -86,7 +87,7 @@ class VolatilityMonitor:
         was_high = self.high
         self.level = _clamp(self.level + BELIEF_GAIN * max(0.0, strength))
         if self.high and not was_high:
-            self.risen_at = time.time() if now is None else now
+            self.risen_at = clock.now() if now is None else now
         return self.level
 
     def to_dict(self) -> dict:

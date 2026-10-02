@@ -12,6 +12,7 @@ import logging
 import time
 
 from Core.config import setting
+from Core import clock
 
 log = logging.getLogger("alpha.cognition")
 
@@ -32,7 +33,7 @@ class Reconsolidator:
                 oid, existing = hit
                 # Keep the richer text; reconsolidation integrates detail.
                 merged = text if len(text) > len(existing or "") else existing
-                self.memory.storage.update_observation_content(oid, merged, now=time.time())
+                self.memory.storage.update_observation_content(oid, merged, now=clock.now())
                 try:
                     if mentions:
                         ids = [self.memory.add_concept(m) for m in mentions]
