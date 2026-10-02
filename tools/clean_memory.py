@@ -25,34 +25,36 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from Core.paths import state_path  # noqa: E402
-from Memory_Drive.GraphMemory.graph_memory import READ_PREFIX, valid_concept  # noqa: E402
+from Memory_Drive.GraphMemory.graph_memory import LEARNED, parse_legacy, valid_concept  # noqa: E402
 from Memory_Drive.GraphMemory.storage import MAX_WEIGHT  # noqa: E402
 from Memory_Drive.Reading.filler import is_filler_fact  # noqa: E402
 
 _WORD = re.compile(r"[A-Za-z]{2,}")
 
 
-def _read_body(text: str) -> str | None:
-    """The fact itself, for a "(read in Title) fact" memory; None otherwise."""
-    if not text.startswith(READ_PREFIX):
-        return None
-    close = text.find(") ")
-    return text[close + 2:] if close != -1 else ""
+def _read_body(text: str, source: str | None) -> str | None:
+    """The fact itself, for a memory learned from text; None otherwise."""
+    if source in LEARNED:
+        return text
+    body, legacy, _ = parse_legacy(text)
+    return body if legacy in LEARNED else None
 
 
 def plan(conn) -> dict:
     """What would be removed or changed (ids), without changing anything."""
     junk = [(i, n) for i, n in conn.execute("SELECT id, name FROM entities") if not valid_concept(n)]
     heavy = conn.execute("SELECT COUNT(*) FROM relations WHERE weight > ?", (MAX_WEIGHT,)).fetchone()[0]
-    rows = conn.execute("SELECT id, content FROM observations ORDER BY id").fetchall()
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(observations)")}
+    src = "source" if "source" in cols else "NULL"
+    rows = conn.execute(f"SELECT id, content, {src} FROM observations ORDER BY id").fetchall()
     first: dict[str, int] = {}
     dupes, filler, tiny = [], [], []
-    for oid, text in rows:
+    for oid, text, source in rows:
         if text in first:
             dupes.append((oid, first[text]))
             continue
         first[text] = oid
-        body = _read_body(text)
+        body = _read_body(text, source)
         if body is not None and is_filler_fact(body):
             filler.append((oid, text))
         elif len(_WORD.findall(text)) < 3:

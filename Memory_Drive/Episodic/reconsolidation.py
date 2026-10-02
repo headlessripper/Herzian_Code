@@ -24,7 +24,7 @@ class Reconsolidator:
         self.memory = memory
         self.threshold = threshold
 
-    def encode(self, text: str, mentions=None, valence=None, arousal=None) -> tuple[str, int]:
+    def encode(self, text: str, mentions=None, valence=None, arousal=None, **provenance) -> tuple[str, int]:
         text = (text or "").strip()
         try:
             hit = self.memory.find_similar_observation(text, threshold=self.threshold)
@@ -39,8 +39,16 @@ class Reconsolidator:
                         self.memory.storage.add_mentions(oid, ids)
                 except Exception:
                     pass
+                if provenance.get("session"):      # it came up again: it belongs to this conversation too
+                    try:
+                        self.memory.storage.set_provenance(oid, session=provenance["session"],
+                                                           person=provenance.get("person", ""))
+                        self.memory.storage.conn.commit()
+                    except Exception:
+                        pass
                 return ("merged", oid)
         except Exception as e:
             log.error("reconsolidation lookup failed, inserting fresh: %s", e)
-        oid = self.memory.remember(text, mentions=mentions or None, valence=valence, arousal=arousal)
+        oid = self.memory.remember(text, mentions=mentions or None, valence=valence, arousal=arousal,
+                                   **provenance)
         return ("new", oid)

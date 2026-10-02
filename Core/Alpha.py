@@ -1147,7 +1147,7 @@ class Brain:
                         fact = line.strip("-* ").strip()
                         if fact and fact.lower() != "none" and len(fact) > GENERALIZE_MIN_FACT_CHARS:
                             kws = [w for w in re.findall(r"[a-zA-Z]{4,}", fact.lower())][:GENERALIZE_MAX_KEYWORDS]
-                            self.mind.memory.remember(fact, mentions=kws or None)
+                            self.mind.memory.remember(fact, mentions=kws or None, source="general")
                             learned += 1
                 stats["facts"] = learned
             except Exception as e:
@@ -1241,7 +1241,8 @@ class Brain:
                 logging.error(f"Wandering error: {e}")
 
         try:
-            stats["memory"] = self.mind.memory.stats()
+            stats["memory"] = dict(self.mind.memory.stats(),
+                                   by_source=self.mind.memory.storage.counts_by_source())
         except Exception:
             pass
         telemetry.record("consolidation", skipped=sorted(skip), **stats)

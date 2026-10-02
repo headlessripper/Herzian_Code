@@ -74,5 +74,8 @@ def test_reply_prompt_explains_read_facts(tmp_path):
     from Executive_Drive.Workspace.workspace import GlobalWorkspace
     llm = CaptureLLM()
     ws = GlobalWorkspace(llm=llm, memory=GraphMemory(str(tmp_path / "m.sqlite")))
-    ws._respond("capital of Veloria?", ["(read in atlas) The capital of Veloria is Marnhollow."])
+    mem = ws.memory
+    mem.remember("The capital of Veloria is Marnhollow.", source="read", origin="atlas")
+    ws._respond("capital of Veloria?", ["The capital of Veloria is Marnhollow."])
     assert '"(read in ...)"' in llm.systems[-1]
+    assert "(read in atlas, just now) The capital of Veloria is Marnhollow." in llm.systems[-1]

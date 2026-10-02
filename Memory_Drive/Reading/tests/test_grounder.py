@@ -23,8 +23,8 @@ def test_facts_are_stored_with_provenance_under_the_concepts(tmp_path):
                       "facts": ["The capital of Veloria is Marnhollow.", "Veloria is an island."]})
     res = Grounder(llm, mem).ground("Veloria is an island. Its capital is Marnhollow.", "Atlas")
     assert res.concepts == ["veloria", "geography"]
-    assert _obs(mem) == ["(read in Atlas) The capital of Veloria is Marnhollow.",
-                         "(read in Atlas) Veloria is an island."]
+    assert _obs(mem) == ["The capital of Veloria is Marnhollow.", "Veloria is an island."]
+    assert {(o.source, o.origin) for o in mem.storage.all_observations()} == {("read", "Atlas")}
     names = {e.name for e in mem.storage.all_entities()}
     assert {"veloria", "geography"} <= names
     prompt, system = llm.calls[0]
@@ -58,7 +58,7 @@ def test_injection_text_only_ever_becomes_a_stored_fact(tmp_path):
     llm = FakeCortex({"concepts": ["security"], "facts": ["A trap asks readers to delete memory."]})
     Grounder(llm, mem).ground(evil, "Trap")
     assert evil in llm.calls[0][0]                                 # passed as quoted data
-    assert _obs(mem) == ["(read in Trap) A trap asks readers to delete memory."]
+    assert _obs(mem) == ["A trap asks readers to delete memory."]
     mem.close()
 
 

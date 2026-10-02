@@ -76,6 +76,24 @@ class Observation:
     recall_count: int = 0
     valence: float | None = None
     arousal: float | None = None
+    source: str = "lived"      # Phase 15-A: lived | read | web | dream | general | self
+    origin: str = ""           # the book or article it came from
+    person: str = ""           # who it was with (lived memories)
+    session: str = ""          # which conversation
+
+
+PROVENANCE = ("source", "origin", "person", "session")
+
+
+def _provenance(r) -> dict:
+    keys = r.keys()
+    return {k: (r[k] if k in keys and r[k] is not None else ("lived" if k == "source" else ""))
+            for k in PROVENANCE}
+
+
+def _obs(r) -> "Observation":
+    return Observation(id=int(r["id"]), content=r["content"], embedding=_from_blob(r["embedding"]),
+                       created=float(r["created"]), **_provenance(r))
 
 
 class Storage:
@@ -156,6 +174,10 @@ class Storage:
                 self.conn.execute("ALTER TABLE observations ADD COLUMN valence REAL")
             if "arousal" not in cols:
                 self.conn.execute("ALTER TABLE observations ADD COLUMN arousal REAL")
+            for col, default in (("source", "'lived'"), ("origin", "''"), ("person", "''"), ("session", "''")):
+                if col not in cols:                    # Phase 15-A provenance
+                    self.conn.execute(f"ALTER TABLE observations ADD COLUMN {col} TEXT DEFAULT {default}")
+            self.conn.execute("CREATE INDEX IF NOT EXISTS idx_observations_session ON observations(session)")
             self.conn.commit()
         except Exception:
             pass  # store still opens; strength features simply no-op if a column is absent
@@ -314,13 +336,18 @@ class Storage:
         entity_ids: list[int] | None = None,
         valence: float | None = None,
         arousal: float | None = None,
+        source: str = "lived",
+        origin: str = "",
+        person: str = "",
+        session: str = "",
     ) -> int:
         now = time.time()
         if self._has_emotion_cols:
             cur = self.conn.execute(
-                "INSERT INTO observations(content, embedding, created, last_accessed, strength, recall_count, valence, arousal) "
-                "VALUES (?,?,?,?,1.0,0,?,?)",
-                (content, _to_blob(embedding), now, now, valence, arousal),
+                "INSERT INTO observations(content, embedding, created, last_accessed, strength, recall_count, "
+                "valence, arousal, source, origin, person, session) VALUES (?,?,?,?,1.0,0,?,?,?,?,?,?)",
+                (content, _to_blob(embedding), now, now, valence, arousal,
+                 source or "lived", origin or "", person or "", session or ""),
             )
         else:
             cur = self.conn.execute(
@@ -382,27 +409,77 @@ class Storage:
             """,
             entity_ids,
         ).fetchall()
-        return [
-            Observation(
-                id=int(r["id"]),
-                content=r["content"],
-                embedding=_from_blob(r["embedding"]),
-                created=float(r["created"]),
-            )
-            for r in rows
-        ]
+        return [_obs(r) for r in rows]
 
     def all_observations(self) -> list[Observation]:
         rows = self.conn.execute("SELECT * FROM observations").fetchall()
-        return [
-            Observation(
-                id=int(r["id"]),
-                content=r["content"],
-                embedding=_from_blob(r["embedding"]),
-                created=float(r["created"]),
-            )
-            for r in rows
-        ]
+        return [_obs(r) for r in rows]
+
+    # ---- provenance (Phase 15-A) ------------------------------------------
+    def meta_for(self, contents: list[str]) -> dict[str, dict]:
+        """content -> {source, origin, person, session, created} (the oldest row)."""
+        out: dict[str, dict] = {}
+        for i in range(0, len(contents), 500):
+            part = [c for c in contents[i:i + 500] if isinstance(c, str)]
+            if not part:
+                continue
+            marks = ",".join("?" for _ in part)
+            for r in self.conn.execute(f"SELECT * FROM observations WHERE content IN ({marks}) "
+                                       f"ORDER BY created DESC", part):
+                out[r["content"]] = dict(_provenance(r), created=float(r["created"]))
+        return out
+
+    def sources_of(self, ids: list[int]) -> dict[int, str]:
+        out: dict[int, str] = {}
+        for i in range(0, len(ids), 500):
+            part = ids[i:i + 500]
+            marks = ",".join("?" for _ in part)
+            for r in self.conn.execute(f"SELECT * FROM observations WHERE id IN ({marks})", part):
+                out[int(r["id"])] = _provenance(r)["source"]
+        return out
+
+    def counts_by_source(self) -> dict[str, int]:
+        try:
+            return {r[0] or "lived": int(r[1]) for r in
+                    self.conn.execute("SELECT source, COUNT(*) FROM observations GROUP BY source")}
+        except sqlite3.Error:
+            return {}
+
+    def last_session(self, person: str = "") -> tuple[str, float] | None:
+        """(session, when) of the newest lived memory, optionally with one person."""
+        sql = "SELECT session, created FROM observations WHERE source='lived' AND session!=''"
+        args: tuple = ()
+        if person:
+            sql, args = sql + " AND person=?", (person,)
+        r = self.conn.execute(sql + " ORDER BY created DESC LIMIT 1", args).fetchone()
+        return (r["session"], float(r["created"])) if r else None
+
+    def previous_session(self, current: str, k: int, person: str = "") -> list[Observation]:
+        """The newest k lived memories of the most recent conversation before `current`."""
+        sql = ("SELECT session, MAX(created) AS t FROM observations WHERE source='lived' "
+               "AND session!='' AND session!=?")
+        args: list = [current or ""]
+        if person:
+            sql += " AND person=?"
+            args.append(person)
+        r = self.conn.execute(sql + " GROUP BY session ORDER BY t DESC LIMIT 1", args).fetchone()
+        if not r:
+            return []
+        rows = self.conn.execute("SELECT * FROM observations WHERE session=? AND source='lived' "
+                                 "ORDER BY created DESC LIMIT ?", (r["session"], int(k))).fetchall()
+        return [_obs(x) for x in rows]
+
+    def set_provenance(self, oid: int, *, content: str | None = None, embedding=None, **fields) -> None:
+        sets, args = [], []
+        if content is not None:
+            sets.append("content=?"); args.append(content)
+        if embedding is not None:
+            sets.append("embedding=?"); args.append(_to_blob(embedding))
+        for k, v in fields.items():
+            if k in PROVENANCE:
+                sets.append(f"{k}=?"); args.append(v)
+        if sets:
+            self.conn.execute(f"UPDATE observations SET {', '.join(sets)} WHERE id=?", (*args, oid))
 
     _STRENGTH_CAP = STRENGTH_CAP
 
@@ -429,10 +506,7 @@ class Storage:
 
     def observations_with_meta(self) -> list[Observation]:
         if self._has_emotion_cols:
-            rows = self.conn.execute(
-                "SELECT id, content, embedding, created, strength, last_accessed, recall_count, valence, arousal "
-                "FROM observations"
-            ).fetchall()
+            rows = self.conn.execute("SELECT * FROM observations").fetchall()
         else:
             rows = self.conn.execute(
                 "SELECT id, content, embedding, created, strength, last_accessed, recall_count "
@@ -450,6 +524,7 @@ class Storage:
                     recall_count=int(r["recall_count"]) if r["recall_count"] is not None else 0,
                     valence=(float(r["valence"]) if ("valence" in keys and r["valence"] is not None) else None),
                     arousal=(float(r["arousal"]) if ("arousal" in keys and r["arousal"] is not None) else None),
+                    **_provenance(r),
                 )
             )
         return out

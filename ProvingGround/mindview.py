@@ -227,7 +227,10 @@ def brain_view(state_dir: str, hours: float = BRAIN_HOURS, now: float | None = N
                    "interest": [_num(e.get("interest")) for e in turns]},
         "memory": {"ts": [e["ts"] for e in ev["consolidation"]],
                    **{k: [_num((e.get("memory") or {}).get(k)) if isinstance(e.get("memory"), dict) else None
-                          for e in ev["consolidation"]] for k in ("observations", "entities", "relations")}},
+                          for e in ev["consolidation"]] for k in ("observations", "entities", "relations")},
+                   **{f"src_{k}": [_num(((e.get("memory") or {}).get("by_source") or {}).get(k))
+                                   if isinstance(e.get("memory"), dict) else None for e in ev["consolidation"]]
+                      for k in ("lived", "read", "web", "dream", "general")}},
         "predictor": {"ts": [e["ts"] for e in ev["pc"]],
                       **{k: [_num(e.get(k)) for e in ev["pc"]]
                          for k in ("lessons_talk", "lessons_reading", "lessons_replay",

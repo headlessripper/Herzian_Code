@@ -32,7 +32,7 @@ def test_reply_prompt_presents_recall_as_usable_memories_of_this_person(tmp_path
     system = llm.systems[-1]
     assert "Enugu" in system
     assert "don't quote them" not in system
-    assert "earlier conversations with this person" in system
+    assert "something this person said or shared" in system
     assert "answer from them" in system
 
 
@@ -49,6 +49,6 @@ def test_dream_is_stored_as_alpha_own_daydream(tmp_path):
     mem = GraphMemory(str(tmp_path / "m.sqlite"))
     w = Wanderer(mem)
     w.integrate(Dream(text="The farm reminds me of a quiet library.", a="farm", b="library"))
-    texts = [o.content for o in mem.storage.all_observations()]
-    assert texts == ["A daydream of mine: The farm reminds me of a quiet library."]
+    rows = [(o.content, o.source) for o in mem.storage.all_observations()]
+    assert rows == [("The farm reminds me of a quiet library.", "dream")]     # marked by source (15-A)
     mem.close()

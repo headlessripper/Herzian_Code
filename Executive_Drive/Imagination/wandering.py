@@ -87,6 +87,6 @@ class Wanderer:
             mem.relate(dream.a, "wondered", dream.b, weight_delta=DREAM_EDGE_WEIGHT)
             # Marked as Alpha's own so a recalled dream is never read as a fact
             # about the person (it is first-person: "It reminds me of...").
-            mem.remember(DREAM_PREFIX + dream.text, mentions=[dream.a, dream.b])
+            mem.remember(dream.text, mentions=[dream.a, dream.b], source="dream")
         except Exception as e:
             log.error("dream integrate failed: %s", e)

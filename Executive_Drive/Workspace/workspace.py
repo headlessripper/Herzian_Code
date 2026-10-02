@@ -57,6 +57,11 @@ RECALL_BRIDGED = setting("ALPHA_WS_RECALL_BRIDGED", 1,
                          "Associative leaps per turn: a memory reached only by spreading activation (a concept "
                          "that passed the recall/bridge gate but not the cue itself), kept even when its words "
                          "do not match the turn.")
+SESSION_RECALL_K = setting("ALPHA_SESSION_RECALL_K", 3,
+                           "Memories of the previous conversation brought in when a turn asks about the past.")
+PERSON = "user"            # who is talking; Phase 15-C tells people apart
+_PAST_CUES = ("last time", "before", "yesterday", "earlier", "remember when", "what did we talk",
+              "previous", "last week", "the other day", "we talked", "we spoke", "did i tell you")
 RECALL_CONTEXT_WEIGHT = setting("ALPHA_WS_RECALL_CONTEXT_WEIGHT", 0.1,
                                 "How much recency and mood can reorder memories that match the turn.")
 SEMANTIC_RECALL_K = setting("ALPHA_WS_SEMANTIC_RECALL_K", 4, "Observations from flat semantic recall.")
@@ -195,6 +200,9 @@ class GlobalWorkspace:
             expectations = Expectations()
         self.expectations = expectations  # Phase 14: what is usual (surprise) and expected (outcome)
         self._pending = None              # Phase 14: last reply, judged by the user's next message
+        self._session = None              # Phase 15-A: this conversation's id
+        self._last_turn_at = None
+        self._from_last_talk = set()      # memories brought in from the previous conversation
         self.anticipate = anticipate    # Phase 13: the predictor's guess is a memory query
         self.retriever = retriever      # Phase 13: a learned head for which memory will help
         self.inquiry = inquiry          # Phase 8b: wonders kept as questions to look up
@@ -261,6 +269,7 @@ class GlobalWorkspace:
                 log.error("inquiry user_spoke failed: %s", e)
 
         self._reasoning_choice = None
+        self._track_session()
         if getattr(self, "volatility", None) is not None:
             try:
                 self.volatility.relax()          # the alarm fades between talks, not only per turn
@@ -309,6 +318,7 @@ class GlobalWorkspace:
         if recalled:
             self._say_thought("recalling: " + "; ".join(recalled[:2]))
         recalled += self._predictive_recall(user_text, recalled)
+        recalled += self._last_conversation(user_text, recalled)
         self._last_recalled = list(recalled)
 
         confidence = self._confidence(recalled, self._feeling())
@@ -394,6 +404,73 @@ class GlobalWorkspace:
                 log.error("learned recall failed: %s", e)
         return added
 
+    def _track_session(self, now: float | None = None) -> str:
+        """Which conversation this turn belongs to: a new one after
+        SESSION_GAP_S of silence. A restart within the gap continues the
+        conversation the newest lived memory belongs to."""
+        from Memory_Drive.GraphMemory.graph_memory import SESSION_GAP_S
+        now = time.time() if now is None else now
+        last = getattr(self, "_last_turn_at", None)
+        if getattr(self, "_session", None) is None:
+            try:
+                prev = self.memory.storage.last_session(PERSON)
+            except Exception:
+                prev = None
+            if prev and now - prev[1] <= SESSION_GAP_S:
+                self._session = prev[0]
+        elif last is not None and now - last > SESSION_GAP_S:
+            self._session = None
+        if getattr(self, "_session", None) is None:
+            self._session = f"s{int(now)}"
+        self._last_turn_at = now
+        return self._session
+
+    def begin_session(self, now: float | None = None) -> str:
+        """Start a new conversation explicitly (the Proving Ground's sessions,
+        which follow each other within seconds)."""
+        now = time.time() if now is None else now
+        self._session, self._last_turn_at = f"s{int(now * 1000)}", now
+        return self._session
+
+    def _last_conversation(self, user_text: str, recalled: list[str]) -> list[str]:
+        """A turn about the past ("what did we talk about last time?") brings in
+        the gists of the previous conversation, from memory, not a guess."""
+        self._from_last_talk = set()
+        self._prev_session = None
+        t = (user_text or "").lower()
+        if not any(c in t for c in _PAST_CUES):
+            return []
+        try:
+            prev = self.memory.storage.previous_session(getattr(self, "_session", "") or "",
+                                                        SESSION_RECALL_K, PERSON)
+        except Exception as e:
+            log.debug("previous conversation unavailable: %s", e)
+            return []
+        added = [o.content for o in prev if o.content not in recalled]
+        self._from_last_talk = set(added)
+        self._prev_session = prev[0].session if prev else None
+        if added:
+            self._say_thought("last time: " + "; ".join(added[:2]))
+        return added
+
+    def _render_memories(self, recalled: list[str]) -> str:
+        """Each memory with where it came from and when (Phase 15-A)."""
+        from Memory_Drive.GraphMemory.provenance import label
+        try:
+            meta = self.memory.storage.meta_for(list(recalled))
+        except Exception:
+            meta = {}
+        now = time.time()
+        last = getattr(self, "_from_last_talk", set())
+        prev = getattr(self, "_prev_session", None)
+        lines = []
+        for r in recalled:
+            m = meta.get(r)
+            from_last = r in last or (prev is not None and m is not None and m.get("session") == prev)
+            tag = label(m, now, last_conversation=from_last)
+            lines.append(f"- {tag} {r}" if tag else f"- {r}")
+        return "\n".join(lines)
+
     def _teach_retriever(self, recalled: list[str]) -> None:
         """Phase 13: a turn whose recall paid off is a lesson for the learned
         retriever: from this turn, to the recalled memory closest to it."""
@@ -472,7 +549,11 @@ class GlobalWorkspace:
                                             base=scores or None, weight=RECALL_CONTEXT_WEIGHT)
         except Exception:
             pass
-        from Memory_Drive.GraphMemory.graph_memory import is_read
+        from Memory_Drive.GraphMemory.graph_memory import LEARNED, is_read
+        try:
+            sources = {t: m.get("source") for t, m in self.memory.storage.meta_for(list(obs)).items()}
+        except Exception:
+            sources = {}
         leaps = []
         spread = sorted((c for c in concepts if not getattr(c, "similarity", 0.0)),
                         key=lambda c: c.activation, reverse=True)       # reached by association only
@@ -492,7 +573,7 @@ class GlobalWorkspace:
         for o in obs:                        # lived memories first; reading cannot crowd them out
             if len(picked) >= RECALL_K - len(leaps):
                 break
-            if is_read(o):
+            if sources.get(o) in LEARNED or is_read(o):
                 if reads >= RECALL_MAX_READ:
                     continue
                 reads += 1
@@ -550,7 +631,7 @@ class GlobalWorkspace:
         narrates each as a thought). Fails soft to [] the caller then answers directly."""
         parts = []
         if recalled:
-            parts.append("Relevant things you recall:\n" + "\n".join(f"- {r}" for r in recalled[:RECALL_K]))
+            parts.append("Relevant things you recall:\n" + self._render_memories(recalled))
         if history:
             parts.append(history)
         parts.append("Question:\n" + user_text)
@@ -617,8 +698,7 @@ class GlobalWorkspace:
             # Provenance, not just content: say these are memories of this person
             # (their facts are theirs, not Alpha's) and that they may answer the
             # question. "Don't quote them" made the cortex ignore a recalled fact.
-            context_bits.append(msg("workspace/memory_header") + "\n"
-                                + "\n".join(f"- {r}" for r in recalled[:RECALL_K]))
+            context_bits.append(msg("workspace/memory_header") + "\n" + self._render_memories(recalled))
 
         appraisal = getattr(self, "_appraisal", None)
         if appraisal is not None and appraisal.emotion:
@@ -860,9 +940,14 @@ class GlobalWorkspace:
                 # appraiser=None this is byte-identical to before: mentions=cues.
                 mentions = ((appraisal.concepts or cues) if appraisal is not None
                            else cues)
-                self.episodic.encode(user_text, reply, feeling, mentions=mentions,
-                                     valence=val, arousal=aro,
-                                     gist=self._gist(user_text, reply, feeling))
+                gist = self._gist(user_text, reply, feeling)
+                try:
+                    self.episodic.encode(user_text, reply, feeling, mentions=mentions,
+                                         valence=val, arousal=aro, gist=gist, person=PERSON,
+                                         session=getattr(self, "_session", None) or "")
+                except TypeError:            # an episodic store without provenance
+                    self.episodic.encode(user_text, reply, feeling, mentions=mentions,
+                                         valence=val, arousal=aro, gist=gist)
                 if appraisal is not None:
                     self._seed_similar(appraisal.concepts)   # semantic seeding edges
                 self.memory.checkpoint()

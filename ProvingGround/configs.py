@@ -59,6 +59,7 @@ class BrainAdapter:
         self.state_dir = state_dir
         self.ablate, self.skip = spec
         self.brain = None
+        self._new_session = False
         self._build()
 
     def _build(self):
@@ -72,6 +73,7 @@ class BrainAdapter:
         self.brain = Alpha.Brain(background=False, ablate=self.ablate)
 
     def turn(self, text: str) -> TurnRecord:
+        self._new_session = False
         ws = self.brain.workspace
         if ws is not None:
             ws._last_recalled = []           # an action-path turn never touches recall
@@ -92,6 +94,10 @@ class BrainAdapter:
         if ws is not None:
             ws.working.clear()
             ws._last_cue = None
+            begin = getattr(ws, "begin_session", None)
+            if begin is not None:
+                begin()                      # a separate conversation, though seconds apart
+        self._new_session = True
 
     def sleep(self) -> dict:
         return self.brain.consolidate_once(skip=self.skip)
@@ -116,6 +122,8 @@ class BrainAdapter:
     def restart(self) -> None:
         self.close()
         self._build()
+        if self._new_session:                # restarted between two conversations
+            self.new_session()
 
     def telemetry_rows(self) -> list[dict]:
         from Core import telemetry
