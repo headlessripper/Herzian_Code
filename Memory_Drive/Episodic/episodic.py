@@ -16,21 +16,13 @@ RECALL_K = setting("ALPHA_EPISODIC_RECALL_K", 3, "Episodes recalled per cue.")
 RECENT_K = setting("ALPHA_EPISODIC_RECENT_K", 3, "Default number of most recent episodes.")
 
 
-DAYDREAM_PREFIX = "A daydream of mine: "      # Executive_Drive/Imagination/wandering.py
-
-
-def is_lived(text: str) -> bool:
-    """A memory of Alpha's own experience: not a fact read in a book or on the
-    web, not one of its daydreams."""
-    from Memory_Drive.GraphMemory.graph_memory import is_read
-    t = text or ""
-    return not is_read(t) and not t.startswith(DAYDREAM_PREFIX)
-
-
 @dataclass
 class Episode:
     text: str
     created: float
+    source: str = "lived"        # Phase 15-A provenance
+    person: str = ""
+    session: str = ""
 
 
 class EpisodicMemory:
@@ -41,7 +33,8 @@ class EpisodicMemory:
     def encode(self, user_text: str, reply: str, feeling: str | None = None,
                mentions: list[str] | None = None,
                valence: float | None = None, arousal: float | None = None,
-               gist: str | None = None) -> int:
+               gist: str | None = None, person: str = "", session: str = "") -> int:
+        """A lived moment, with whom (person) and in which conversation (session)."""
         if gist:
             text = gist                                   # store the gist (embedded + recalled)
         else:
@@ -50,11 +43,13 @@ class EpisodicMemory:
         if self.reconsolidator is not None:
             try:
                 _mode, oid = self.reconsolidator.encode(
-                    text, mentions=mentions or None, valence=valence, arousal=arousal)
+                    text, mentions=mentions or None, valence=valence, arousal=arousal,
+                    source="lived", person=person, session=session)
                 return oid
             except Exception:
                 pass  # fall through to a plain insert
-        return self.memory.remember(text, mentions=mentions or None, valence=valence, arousal=arousal)
+        return self.memory.remember(text, mentions=mentions or None, valence=valence, arousal=arousal,
+                                    source="lived", person=person, session=session)
 
     def recall(self, cue: str, k: int = RECALL_K) -> list[Episode]:
         try:
@@ -63,10 +58,13 @@ class EpisodicMemory:
             observations = []
         top = observations[:k]
         try:
-            when = self.memory.storage.created_for(top)     # when each happened
+            meta = self.memory.storage.meta_for(top)          # when, where from, with whom
         except Exception:
-            when = {}
-        return [Episode(text=o, created=when.get(o, 0.0)) for o in top]
+            meta = {}
+        return [Episode(text=o, created=meta.get(o, {}).get("created", 0.0),
+                        source=meta.get(o, {}).get("source", "lived"),
+                        person=meta.get(o, {}).get("person", ""),
+                        session=meta.get(o, {}).get("session", "")) for o in top]
 
     def older(self, k: int, skip_recent: int, rng) -> list[Episode]:
         """Up to k episodes from before the recent window, drawn by importance
@@ -79,7 +77,8 @@ class EpisodicMemory:
             weights = [(1 + o.recall_count) * max(o.strength, 1e-3) for o in pool]
             o = rng.choices(pool, weights=weights, k=1)[0]
             pool.remove(o)
-            out.append(Episode(text=o.content, created=o.created))
+            out.append(Episode(text=o.content, created=o.created, source=o.source,
+                               person=o.person, session=o.session))
         return out
 
     def recent(self, k: int = RECENT_K, lived_only: bool = False) -> list[Episode]:
@@ -87,6 +86,7 @@ class EpisodicMemory:
         not what it read or daydreamed, e.g. for the story of its own life."""
         obs = self.memory.storage.all_observations()  # insertion order (ascending id)
         if lived_only:
-            obs = [o for o in obs if is_lived(o.content)]
+            obs = [o for o in obs if o.source == "lived"]
         latest = obs[-k:][::-1]                        # newest first, deterministic
-        return [Episode(text=o.content, created=o.created) for o in latest]
+        return [Episode(text=o.content, created=o.created, source=o.source, person=o.person,
+                        session=o.session) for o in latest]

@@ -76,7 +76,12 @@ FAN_REF = setting("ALPHA_GRAPH_FAN_REF", 10, "Links a concept may have before th
 from .embeddings import Embedder, cosine, get_default_embedder
 from .storage import Storage
 
-READ_PREFIX = "(read in "
+READ_PREFIX = "(read in "                 # before Phase 15-A the source lived in the text
+DREAM_PREFIX = "A daydream of mine: "
+SOURCES = ("lived", "read", "web", "dream", "general", "self")
+LEARNED = frozenset({"read", "web"})        # facts learned from text, not lived
+SESSION_GAP_S = setting("ALPHA_SESSION_GAP_S", 1800.0,
+                        "Seconds without a turn after which a new conversation (session) begins.")
 # Words that are not concepts: function words and book furniture.
 JUNK_CONCEPTS = frozenset("""
 a an the and or but if then than that this these those there here into onto from with without
@@ -89,7 +94,23 @@ index appendix figure table section online highlighting attribution
 
 
 def is_read(text: str) -> bool:
+    """A memory text still carrying the pre-15-A '(read in ...)' prefix."""
     return (text or "").startswith(READ_PREFIX)
+
+
+def parse_legacy(text: str) -> tuple[str, str, str]:
+    """(clean text, source, origin) for a memory stored before Phase 15-A."""
+    t = text or ""
+    if t.startswith(READ_PREFIX):
+        close = t.find(") ")
+        if close != -1:
+            title, body = t[len(READ_PREFIX):close], t[close + 2:]
+            if title.startswith("Wikipedia: "):
+                return body, "web", title[len("Wikipedia: "):]
+            return body, "read", title
+    if t.startswith(DREAM_PREFIX):
+        return t[len(DREAM_PREFIX):], "dream", ""
+    return t, "lived", ""
 
 
 def valid_concept(name: str) -> bool:
@@ -155,6 +176,43 @@ class GraphMemory:
         # DiGraph would collapse them into one and silently lose relations.
         self.graph = nx.MultiDiGraph()
         self._load_graph()
+        try:
+            self._backfill_provenance()
+        except Exception as e:
+            log.error("provenance backfill failed: %s", e)
+
+    def _backfill_provenance(self) -> int:
+        """Phase 15-A, idempotent: memories stored with a source prefix get the
+        prefix moved into columns (and are re-embedded without it); lived
+        memories without a conversation get one, split where silence was longer
+        than SESSION_GAP_S, and are marked as with the user."""
+        conn = self.storage.conn
+        fixed = 0
+        rows = conn.execute("SELECT id, content FROM observations WHERE content LIKE ? OR content LIKE ?",
+                            (READ_PREFIX + "%", DREAM_PREFIX + "%")).fetchall()
+        for oid, text in rows:
+            body, source, origin = parse_legacy(text)
+            if source == "lived":
+                continue
+            try:
+                emb = self.embedder.embed(body)
+            except Exception:
+                emb = None
+            self.storage.set_provenance(int(oid), content=body, embedding=emb, source=source, origin=origin)
+            fixed += 1
+        lived = conn.execute("SELECT id, created FROM observations WHERE (source='lived' OR source IS NULL) "
+                             "AND (session='' OR session IS NULL) ORDER BY created").fetchall()
+        session, last = None, None
+        for oid, created in lived:
+            if session is None or created - last > SESSION_GAP_S:
+                session = f"s{int(created)}"
+            last = created
+            self.storage.set_provenance(int(oid), source="lived", person="user", session=session)
+            fixed += 1
+        if fixed:
+            conn.commit()
+            self._vec_cache = None
+        return fixed
 
     # ---- load / sync ------------------------------------------------------
     def _load_graph(self) -> None:
@@ -213,6 +271,10 @@ class GraphMemory:
         mention_type: str = "concept",
         valence: float | None = None,
         arousal: float | None = None,
+        source: str = "lived",
+        origin: str = "",
+        person: str = "",
+        session: str = "",
     ) -> int:
         """Store a raw memory (observation) and link it to the concepts it mentions.
 
@@ -232,7 +294,8 @@ class GraphMemory:
             self.storage.link_mentions(existing, entity_ids)
             return existing
         emb = self.embedder.embed(text)
-        return self.storage.add_observation(text, emb, entity_ids, valence=valence, arousal=arousal)
+        return self.storage.add_observation(text, emb, entity_ids, valence=valence, arousal=arousal,
+                                            source=source, origin=origin, person=person, session=session)
 
     def seed_similar(self, concepts: list[str], k: int = SEED_SIMILAR_K,
                      floor: float = SEED_SIMILAR_FLOOR) -> None:
@@ -365,7 +428,8 @@ class GraphMemory:
         nearest by meaning. score = similarity to the cue + ASSOC_WEIGHT x how
         active its most active concept is (relative to the most active one):
         a memory comes up because it matches, because it is associated, or both.
-        A read fact's score counts READ_WEIGHT; below `min_sim` it is dropped."""
+        A fact learned from text (source read/web) counts READ_WEIGHT; below
+        `min_sim` it is dropped."""
         qv = np.asarray(q, dtype=np.float32).ravel()
         qn = float(np.linalg.norm(qv)) or 1.0
         cands: dict[int, tuple[str, float]] = {}
@@ -381,6 +445,10 @@ class GraphMemory:
                 cands.setdefault(oid, (text, s))
         except Exception as e:
             log.debug("vector recall skipped: %s", e)
+        try:
+            sources = self.storage.sources_of(list(cands))
+        except Exception:
+            sources = {}
         support: dict[int, float] = {}
         if acts:
             top = max(acts.values()) or 1.0
@@ -391,7 +459,8 @@ class GraphMemory:
                 log.debug("association support skipped: %s", e)
         scored = []
         for oid, (t, s) in cands.items():
-            score = (s + ASSOC_WEIGHT * support.get(oid, 0.0)) * (READ_WEIGHT if is_read(t) else 1.0)
+            learned = sources.get(oid) in LEARNED or is_read(t)
+            score = (s + ASSOC_WEIGHT * support.get(oid, 0.0)) * (READ_WEIGHT if learned else 1.0)
             if score >= min_sim:
                 scored.append((oid, t, score, s))
         scored.sort(key=lambda r: r[2], reverse=True)

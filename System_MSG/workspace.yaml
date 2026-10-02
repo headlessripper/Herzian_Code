@@ -53,7 +53,7 @@ memory_header:
   used_by: [Executive_Drive/Workspace/workspace.py]
   placeholders: []
   text: |-
-    What you remember from earlier conversations with this person. Facts about them are theirs, not yours; lines marked as a daydream are your own musings; lines marked "(read in ...)" are things you learned from reading. When these hold what they are asking about, answer from them, in your own words:
+    What comes to mind, each line marked with where it came from and when: "(you told me, ...)" is something this person said or shared, and is theirs, not yours; "(last conversation, ...)" is from your previous talk with them; "(read in ...)" and "(looked up: ...)" are things you learned from reading; "(my daydream, ...)" is your own musing, not a fact; "(I worked out, ...)" is something you concluded while sleeping. When these hold what they are asking about, answer from them, in your own words, and you may say when or where you learned it. Never repeat the labels or quote these lines; speak about them naturally:
 
 mood:
   description: "Lets the current feeling colour the tone without naming it."

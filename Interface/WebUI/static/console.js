@@ -461,6 +461,9 @@
     const m = b.memory;
     C.lineChart($("#memory-chart"), [{ name: "moments", values: m.observations }, { name: "concepts", values: m.entities },
       { name: "links", values: m.relations }], opts(m.ts, { yMin: 0, empty: "No sleep in this window." }));
+    C.lineChart($("#memory-source-chart"), [{ name: "lived", values: m.src_lived }, { name: "read", values: m.src_read },
+      { name: "looked up", values: m.src_web }, { name: "daydreams", values: m.src_dream },
+      { name: "worked out", values: m.src_general }], opts(m.ts, { yMin: 0, empty: "No sleep in this window." }));
     $("#fear-bars").innerHTML = barRows(b.fear, r => r.concept, r => r.fear, r => r.fear > 0 ? C.fmt(r.fear) : "faded")
       || '<div class="empty">Nothing has hurt yet.</div>';
     $("#reading-bars").innerHTML = barRows(b.reading, r => r.book, r => r.of ? r.read / r.of : 0,

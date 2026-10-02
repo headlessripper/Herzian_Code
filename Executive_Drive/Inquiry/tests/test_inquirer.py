@@ -39,8 +39,8 @@ def test_learns_from_the_first_result_and_queues_follow_ups(tmp_path):
     seen = []
     r = inq.resolve(q.next_due(0), now=0, on_query=seen.append)
     assert r["status"] == "learned" and r["title"] == "Tidal locking" and seen == ["tidal locking moon"]
-    obs = [o.content for o in mem.storage.all_observations()]
-    assert obs == ["(read in Wikipedia: Tidal locking) The Moon is tidally locked to Earth."]
+    obs = [(o.content, o.source, o.origin) for o in mem.storage.all_observations()]
+    assert obs == [("The Moon is tidally locked to Earth.", "web", "Tidal locking")]
     nxt = q.next_due(0)
     assert (nxt.origin, nxt.depth, nxt.question) == ("follow_up", 1, "Is Mercury tidally locked?")
     mem.close()

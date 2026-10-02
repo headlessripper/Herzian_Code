@@ -62,7 +62,9 @@ class Grounder:
         stored = []
         for fact in facts:
             try:
-                self.memory.remember(f"(read in {title}) {fact}", mentions=concepts or None)
+                web = title.startswith("Wikipedia: ")
+                self.memory.remember(fact, mentions=concepts or None, source="web" if web else "read",
+                                     origin=title[len("Wikipedia: "):] if web else title)
                 stored.append(fact)
             except Exception as e:
                 log.error("storing a read fact failed: %s", e)

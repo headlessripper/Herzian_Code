@@ -103,7 +103,8 @@ def test_what_alpha_read_is_recalled_later(tmp_path):
     assert organ.read(4)["facts"] == 1
     ws = GlobalWorkspace(llm=VeloriaCortex(), memory=mem, appraiser=Appraiser())
     recalled = ws._recall_concepts("What is the capital of Veloria?")
-    assert "(read in atlas) The capital of Veloria is Marnhollow." in recalled
+    assert "The capital of Veloria is Marnhollow." in recalled
+    assert mem.storage.meta_for(recalled)["The capital of Veloria is Marnhollow."]["origin"] == "atlas"
     mem.close()
 
 

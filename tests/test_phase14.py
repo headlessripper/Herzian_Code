@@ -83,7 +83,7 @@ def _mem(tmp_path, axes):
 def test_recall_finds_a_memory_by_meaning_and_drops_what_does_not_fit(tmp_path):
     mem = _mem(tmp_path, {"bee": 0, "enugu": 0, "posthuman": 1})
     mem.remember("I keep my beehives in Enugu", mentions=["bee farm"])
-    mem.remember("(read in Wikipedia) posthumanism is a philosophy", mentions=["posthuman"])
+    mem.remember("posthumanism is a philosophy", mentions=["posthuman"], source="web", origin="Posthumanism")
     res = mem.recall("where do I keep my bees?", min_sim=0.3)
     assert res.observations == ["I keep my beehives in Enugu"]
     assert res.similarities[0] > 0.9
@@ -93,7 +93,7 @@ def test_recall_finds_a_memory_by_meaning_and_drops_what_does_not_fit(tmp_path):
 
 def test_a_lived_memory_outranks_an_equally_close_read_fact(tmp_path):
     mem = _mem(tmp_path, {"bee": 0})
-    mem.remember("(read in Bees) bees make honey", mentions=["bee"])
+    mem.remember("bees make honey", mentions=["bee"], source="read", origin="Bees")
     mem.remember("my bees make honey", mentions=["bee"])
     assert mem.recall("bees", min_sim=0.1).observations[0] == "my bees make honey"
     mem.close()
@@ -198,8 +198,8 @@ def test_the_story_of_its_life_is_made_from_what_it_lived(tmp_path):
     from Memory_Drive.Episodic.episodic import EpisodicMemory
     mem = _mem(tmp_path, {})
     mem.remember("The user shared their dog's name.", mentions=["dog"])
-    mem.remember("(read in Physics) momentum is mass times velocity", mentions=["momentum"])
-    mem.remember("A daydream of mine: stars and bees", mentions=["stars"])
+    mem.remember("momentum is mass times velocity", mentions=["momentum"], source="read", origin="Physics")
+    mem.remember("stars and bees", mentions=["stars"], source="dream")
     epi = EpisodicMemory(mem)
     assert [e.text for e in epi.recent(5, lived_only=True)] == ["The user shared their dog's name."]
     assert epi.recall("dog")[0].created > 0.0
