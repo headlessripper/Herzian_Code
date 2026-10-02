@@ -309,6 +309,37 @@ class GraphMemory:
 
         return RecallResult(query=query, concepts=concepts, observations=observations)
 
+    def recall_by_vector(self, vec, k: int = 3, min_sim: float = 0.0) -> list[tuple[int, str, float]]:
+        """The observations whose stored embedding is closest to a vector, as
+        (id, text, cosine similarity), best first, at least `min_sim` (Phase 13).
+        This is how a prediction becomes a query: the cortex predicts where
+        things are going and the hippocampus completes it with a stored episode.
+        A normalized matrix of every observation is cached and rebuilt when the
+        observations change; numpy over a few thousand rows is far below a
+        millisecond, and an index can go behind this same call later."""
+        v = np.asarray(vec, dtype=np.float32).ravel()
+        n = float(np.linalg.norm(v)) if v.size else 0.0
+        if n == 0.0 or not np.all(np.isfinite(v)):
+            return []
+        row = self.storage.conn.execute("SELECT COUNT(*), COALESCE(MAX(id), 0) FROM observations").fetchone()
+        key = (int(row[0]), int(row[1]))
+        cache = getattr(self, "_vec_cache", None)
+        if cache is None or cache[0] != key:
+            rows = [(o.id, o.content, o.embedding) for o in self.storage.all_observations()
+                    if o.embedding is not None and np.asarray(o.embedding).size == v.size]
+            if rows:
+                M = np.stack([np.asarray(r[2], dtype=np.float32).ravel() for r in rows])
+                M /= np.maximum(np.linalg.norm(M, axis=1, keepdims=True), 1e-12)
+            else:
+                M = None
+            cache = self._vec_cache = (key, [r[0] for r in rows], [r[1] for r in rows], M)
+        _, ids, texts, M = cache
+        if M is None or M.shape[1] != v.size:
+            return []
+        sims = M @ (v / n)
+        order = np.argsort(-sims)[: max(0, int(k))]
+        return [(ids[i], texts[i], float(sims[i])) for i in order if sims[i] >= min_sim]
+
     def find_similar_observation(self, text: str, threshold: float = SIMILAR_OBSERVATION):
         """Return (id, content) of the stored observation most similar to `text` above
         `threshold` (cosine of the embedder's vectors), or None. Used for reconsolidation."""

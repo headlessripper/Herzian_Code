@@ -1,59 +1,11 @@
 {
   "facts": [
     {
-      "text": "Samuel",
-      "kind": "name",
-      "ts": 1788518904.6626718,
-      "count": 2
-    },
-    {
-      "text": "The user has given me memory retention similar to humans.",
-      "kind": "fact",
-      "ts": 1788629395.5001845,
-      "count": 1
-    },
-    {
-      "text": "The user is surprised by my knowledge of their name without it being explicitly mentioned in the current session.",
-      "kind": "fact",
-      "ts": 1788629395.50078,
-      "count": 1
-    },
-    {
-      "text": "The user tested my ability to recall information from past interactions.",
-      "kind": "fact",
-      "ts": 1788632618.6376066,
-      "count": 1
-    },
-    {
-      "text": "I successfully retrieved and provided the requested information.",
-      "kind": "fact",
-      "ts": 1788632618.638183,
-      "count": 1
-    },
-    {
-      "text": "user is asking for their name",
-      "kind": "fact",
-      "ts": 1789408259.9337797,
-      "count": 1
-    },
-    {
-      "text": "assistant is focused on math",
-      "kind": "fact",
-      "ts": 1790781566.9988914,
-      "count": 1
-    },
-    {
       "text": "surname is Great",
-      "kind": "fact",
-      "ts": 1790800982.163286,
-      "count": 1
-    },
-    {
-      "text": "first name is Samuel",
       "kind": "fact",
       "ts": 1790800982.163286,
       "count": 1
     }
   ],
-  "updated": 1790845331.541297
+  "updated": 1790970715.6737707
 }

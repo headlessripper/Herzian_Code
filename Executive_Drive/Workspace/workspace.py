@@ -72,6 +72,11 @@ THR_BRIDGE = setting("ALPHA_WS_THRESHOLD_BRIDGE", [0.02, 0.002, 0.2],
                      "Adaptive cross-episode (bridge) threshold: initial, min, max.")
 PC_GAP_SCALE_S = setting("ALPHA_WS_PC_GAP_SCALE_S", 86400.0,
                          "Reply gap (seconds) that reads as 1.0 in the predictive organ's context.")
+ANTICIPATE_K = setting("ALPHA_ANTICIPATE_K", 2, "Memories fetched by the predictor's anticipation per turn.")
+ANTICIPATE_MIN_SIM = setting("ALPHA_ANTICIPATE_MIN_SIM", 0.35,
+                             "Least similarity a memory needs to be fetched by anticipation.")
+ANTICIPATE_MIN_SKILL = setting("ALPHA_ANTICIPATE_MIN_SKILL", 0.0,
+                               "Held-out skill (vs same-as-last) the predictor needs before it steers recall.")
 
 log = logging.getLogger("alpha.cognition")
 
@@ -168,8 +173,10 @@ class GlobalWorkspace:
                  self_model=None, user_model=None, drives=None, simulator=None,
                  controller=None, reasoning_policy=None, predictor=None,
                  appraiser=None, thresholds=None, inquiry=None, volatility=None,
-                 progress=None, aversion=None):
+                 progress=None, aversion=None, anticipate=True, retriever=None):
         self.llm = llm
+        self.anticipate = anticipate    # Phase 13: the predictor's guess is a memory query
+        self.retriever = retriever      # Phase 13: a learned head for which memory will help
         self.inquiry = inquiry          # Phase 8b: wonders kept as questions to look up
         self.volatility = volatility    # Phase 11: the surprise reset (noradrenaline)
         self.progress = progress        # Phase 11: curiosity from learning progress
@@ -274,9 +281,10 @@ class GlobalWorkspace:
             if r not in deduped:
                 deduped.append(r)
         recalled = deduped
-        self._last_recalled = list(recalled)
         if recalled:
             self._say_thought("recalling: " + "; ".join(recalled[:2]))
+        recalled += self._predictive_recall(user_text, recalled)
+        self._last_recalled = list(recalled)
 
         confidence = self.self_model.assess(recalled, self._feeling()) if self.self_model else None
         if confidence is not None:
@@ -304,6 +312,73 @@ class GlobalWorkspace:
         except Exception as e:
             log.error("episodic recall failed: %s", e)
             return []
+
+    def _predictive_recall(self, user_text: str, recalled: list[str]) -> list[str]:
+        """Phase 13: memories fetched by prediction rather than by the words
+        said. The predictor's guess at where the conversation is heading, and
+        the learned retriever's guess at which memory will help, are each a
+        query by vector into memory. Each is used only once it has earned it.
+        Returns the new memories (never ones already recalled). Fail-soft."""
+        self._turn_vec = None
+        anticipate = getattr(self, "anticipate", False) and self.predictor is not None
+        if not anticipate and getattr(self, "retriever", None) is None:
+            return []
+        if not hasattr(self.memory, "recall_by_vector"):
+            return []
+        turn = self._embed_turn(user_text)
+        self._turn_vec = turn
+        if turn is None:
+            return []
+        added: list[str] = []
+
+        def take(hits, label):
+            got = [t for _, t, _ in hits if t not in recalled and t not in added]
+            if got:
+                added.extend(got)
+                self._say_thought(f"{label}: " + "; ".join(got[:2]))
+
+        if anticipate:
+            try:
+                skill = self.predictor.heldout_skill() if hasattr(self.predictor, "heldout_skill") else None
+                if skill is not None and skill.get("skill_copy", -1.0) >= ANTICIPATE_MIN_SKILL:
+                    cue = turn
+                    if getattr(self.predictor, "cue_dim", None) == 2 * turn.size:
+                        cue = np.concatenate([turn, np.zeros_like(turn)]).astype(np.float32)
+                    pred = self.predictor.predict(cue, context=self._predictor_context())
+                    take(self.memory.recall_by_vector(pred, ANTICIPATE_K, ANTICIPATE_MIN_SIM), "anticipating")
+            except Exception as e:
+                log.error("anticipatory recall failed: %s", e)
+        head = getattr(self, "retriever", None)
+        if head is not None and head.ready:
+            try:
+                from Memory_Drive.Plasticity.retriever import K as R_K, MIN_SIM as R_MIN_SIM
+                pred = head.predict(turn)
+                if pred is not None:
+                    take(self.memory.recall_by_vector(pred, R_K, R_MIN_SIM), "this may help")
+            except Exception as e:
+                log.error("learned recall failed: %s", e)
+        return added
+
+    def _teach_retriever(self, recalled: list[str]) -> None:
+        """Phase 13: a turn whose recall paid off is a lesson for the learned
+        retriever: from this turn, to the recalled memory closest to it."""
+        head = getattr(self, "retriever", None)
+        turn = getattr(self, "_turn_vec", None)
+        if head is None or turn is None or not recalled:
+            return
+        try:
+            best, best_sim = None, -2.0
+            for text in recalled:
+                v = self._embed_turn(text)
+                if v is None or v.size != turn.size:
+                    continue
+                s = float(np.dot(v, turn) / max(np.linalg.norm(v) * np.linalg.norm(turn), 1e-12))
+                if s > best_sim:
+                    best, best_sim = v, s
+            if best is not None:
+                head.learn(turn, best)
+        except Exception as e:
+            log.error("retriever lesson failed: %s", e)
 
     # ---- concept encode / concept-spread recall ---------------------------
     def _seed_similar(self, concepts: list[str], k: int = SEED_SIMILAR_K,
@@ -792,6 +867,8 @@ class GlobalWorkspace:
             except Exception as e:
                 log.error("turn relevance recompute failed: %s", e)
                 turn_relevance = 0.0
+        if appraisal is not None and turn_relevance >= USEFUL_RELEVANCE:
+            self._teach_retriever(recalled)
         if (recall_thr is not None and appraisal is not None
                 and learned_surprise is not None):
             # Recall was useful if what surfaced was relevant AND surprise

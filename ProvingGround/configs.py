@@ -40,6 +40,11 @@ CONFIGS: dict[str, tuple[frozenset, frozenset] | None] = {
     "-lookup": (frozenset({"lookup"}), frozenset()),
 }
 DEFAULT_CONFIGS = list(CONFIGS)
+# Phase 13: measured on the recall scenarios, not part of the default matrix
+CONFIGS.update({
+    "-anticipation": (frozenset({"anticipation"}), frozenset()),
+    "-retriever": (frozenset({"retriever"}), frozenset()),
+})
 
 
 class BrainAdapter:
@@ -298,6 +303,10 @@ def snapshot_brain(brain) -> dict:
         marks = dict(ws.aversion.marks)
         snap.update({f"aversion.{c}": marks.get(c, 0.0) for c in ws.aversion.ever})
         snap["aversion.max"], snap["aversion.count"] = max(marks.values(), default=0.0), len(marks)
+    except Exception:
+        pass
+    try:
+        snap["retriever.lessons"], snap["retriever.quality"] = ws.retriever.lessons, ws.retriever.quality
     except Exception:
         pass
     try:
