@@ -297,7 +297,7 @@ CONSOLIDATION_PASSES = ("decay", "autobiography", "replay", "generalize",
                         "prune", "read", "hierarchy", "pc_replay", "dream")
 # Organs the Proving Ground can switch off through the workspace's None-seams.
 ABLATABLE = frozenset({"appraiser", "predictor", "affect", "graph_recall", "reading", "lookup",
-                       "volatility", "progress", "aversion"})
+                       "volatility", "progress", "aversion", "anticipation", "retriever"})
 
 
 
@@ -787,6 +787,10 @@ class Brain:
             if name == "aversion":
                 from Emotion_Drive.Affect.aversion import AversionMemory
                 return AversionMemory.load(state_path("alpha_aversion.json"))
+            if name == "retriever":
+                from Memory_Drive.Plasticity.retriever import RetrievalHead
+                dim = int(getattr(self.mind.memory.embedder, "dim", 0) or 384)
+                return RetrievalHead(state_path("alpha_retriever.pt"), dim=dim)
         except Exception as e:
             logging.error(f"Failed to build {name}: {e}")
         return None
@@ -865,6 +869,8 @@ class Brain:
                 volatility=self._organ("volatility"),
                 progress=self._organ("progress"),
                 aversion=self._organ("aversion"),
+                anticipate="anticipation" not in ablate,
+                retriever=self._organ("retriever"),
             )
             if "graph_recall" in ablate:
                 _silence_recall(self.workspace)

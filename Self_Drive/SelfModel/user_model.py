@@ -94,6 +94,22 @@ def _extract(text: str):
     return None
 
 
+# Phase 13: a fact the appraisal hands over is kept only if it is about the
+# person: not spoken as the listener ("I", "my"), not about the listener
+# ("assistant", "you") and not about the moment ("is asking", "tested").
+_NOT_ABOUT_THEM = re.compile(
+    r"\b(i|me|my|mine|myself|you|your|yours|yourself|assistant|alpha|the ai|chatbot)\b"
+    r"|\b(is|was|are|were) (asking|wondering|testing|checking|surprised|curious)\b"
+    r"|\b(asked|tested|wants? to know|wanted to know)\b",
+    re.IGNORECASE)
+
+
+def about_the_user(fact: str) -> bool:
+    """True if `fact` is a durable fact about the person, not about the
+    listener or about this moment of the conversation."""
+    return bool((fact or "").strip()) and not _NOT_ABOUT_THEM.search(fact)
+
+
 class UserModel:
     def __init__(self, path: str | None = None, max_facts: int = MAX_FACTS,
                  ttl_seconds: float = _DEFAULT_TTL_SECONDS):
@@ -159,7 +175,10 @@ class UserModel:
             # each directly, bypassing the cue-based _extract() heuristic entirely.
             for f in facts:
                 if isinstance(f, str) and f.strip():
-                    self._add("fact", f.strip(), now)
+                    if about_the_user(f):
+                        self._add("fact", f.strip(), now)
+                    else:
+                        log.info("not a fact about the user, not kept: %s", f.strip())
             self.save()
             return
 
