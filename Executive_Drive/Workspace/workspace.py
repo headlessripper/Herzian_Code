@@ -30,7 +30,7 @@ from Emotion_Drive.Affect.aversion import AROUSAL as FEAR_AROUSAL, VALENCE as FE
 # ---- settings (.env) ----------------------------------------------------------
 REPLY_MAX_TOKENS = setting("ALPHA_WS_REPLY_MAX_TOKENS", 200, "Token budget for Alpha's reply.")
 REPLY_TEMPERATURE = setting("ALPHA_WS_REPLY_TEMPERATURE", 0.7, "Sampling temperature for Alpha's reply.")
-PROMPT_TOKEN_BUDGET = setting("ALPHA_WS_PROMPT_TOKEN_BUDGET", 1600,
+PROMPT_TOKEN_BUDGET = setting("ALPHA_WS_PROMPT_TOKEN_BUDGET", 4000,
                               "Tokens the reply prompt (persona + recall + history) is trimmed to.")
 REASON_MAX_TOKENS = setting("ALPHA_WS_REASON_MAX_TOKENS", 120, "Token budget for the think-it-through pass.")
 REASON_TEMPERATURE = setting("ALPHA_WS_REASON_TEMPERATURE", 0.5, "Temperature for the think-it-through pass.")
@@ -48,7 +48,17 @@ FOLLOWUP_SIMILARITY = setting("ALPHA_WS_FOLLOWUP_SIMILARITY", 0.6,
 INITIATE_MAX_TOKENS = setting("ALPHA_WS_INITIATE_MAX_TOKENS", 120, "Token budget for a self-initiated line.")
 INITIATE_TEMPERATURE = setting("ALPHA_WS_INITIATE_TEMPERATURE", 0.85, "Temperature for a self-initiated line.")
 KEYWORDS_PER_TURN = setting("ALPHA_WS_KEYWORDS_PER_TURN", 6, "Keyword cues extracted from a turn.")
-RECALL_K = setting("ALPHA_WS_RECALL_K", 5, "Memories surfaced per turn.")
+RECALL_K = setting("ALPHA_WS_RECALL_K", 5, "Most memories surfaced per turn.")
+RECALL_MIN_SIM = setting("ALPHA_WS_RECALL_MIN_SIM", 0.3,
+                         "Least a memory must match the turn to come to mind (none may).")
+RECALL_MAX_READ = setting("ALPHA_WS_RECALL_MAX_READ", 2,
+                          "Most facts from reading among a turn's memories (lived memories come first).")
+RECALL_BRIDGED = setting("ALPHA_WS_RECALL_BRIDGED", 1,
+                         "Associative leaps per turn: a memory reached only by spreading activation (a concept "
+                         "that passed the recall/bridge gate but not the cue itself), kept even when its words "
+                         "do not match the turn.")
+RECALL_CONTEXT_WEIGHT = setting("ALPHA_WS_RECALL_CONTEXT_WEIGHT", 0.1,
+                                "How much recency and mood can reorder memories that match the turn.")
 SEMANTIC_RECALL_K = setting("ALPHA_WS_SEMANTIC_RECALL_K", 4, "Observations from flat semantic recall.")
 EPISODIC_RECALL_K = setting("ALPHA_WS_EPISODIC_RECALL_K", 3, "Episodes from episodic recall.")
 from Memory_Drive.GraphMemory.graph_memory import SEED_SIMILAR_FLOOR, SEED_SIMILAR_K  # noqa: E402
@@ -70,6 +80,10 @@ THR_RECALL = setting("ALPHA_WS_THRESHOLD_RECALL", [0.5, 0.2, 0.9],
 # lands around 0.01-0.1, an order of magnitude below direct recall.
 THR_BRIDGE = setting("ALPHA_WS_THRESHOLD_BRIDGE", [0.02, 0.002, 0.2],
                      "Adaptive cross-episode (bridge) threshold: initial, min, max.")
+REACTION_MIN = setting("ALPHA_WS_REACTION_MIN", -0.2,
+                       "Tone of the user's next message below which a reply's recall counts as not useful.")
+REACTION_GAP_S = setting("ALPHA_WS_REACTION_GAP_S", 1800.0,
+                         "A message this long after a reply is a new start, not a reaction to it.")
 PC_GAP_SCALE_S = setting("ALPHA_WS_PC_GAP_SCALE_S", 86400.0,
                          "Reply gap (seconds) that reads as 1.0 in the predictive organ's context.")
 ANTICIPATE_K = setting("ALPHA_ANTICIPATE_K", 2, "Memories fetched by the predictor's anticipation per turn.")
@@ -173,8 +187,14 @@ class GlobalWorkspace:
                  self_model=None, user_model=None, drives=None, simulator=None,
                  controller=None, reasoning_policy=None, predictor=None,
                  appraiser=None, thresholds=None, inquiry=None, volatility=None,
-                 progress=None, aversion=None, anticipate=True, retriever=None):
+                 progress=None, aversion=None, anticipate=True, retriever=None,
+                 expectations=None):
         self.llm = llm
+        if expectations is None:
+            from Emotion_Drive.Arousal.expectation import Expectations
+            expectations = Expectations()
+        self.expectations = expectations  # Phase 14: what is usual (surprise) and expected (outcome)
+        self._pending = None              # Phase 14: last reply, judged by the user's next message
         self.anticipate = anticipate    # Phase 13: the predictor's guess is a memory query
         self.retriever = retriever      # Phase 13: a learned head for which memory will help
         self.inquiry = inquiry          # Phase 8b: wonders kept as questions to look up
@@ -241,6 +261,11 @@ class GlobalWorkspace:
                 log.error("inquiry user_spoke failed: %s", e)
 
         self._reasoning_choice = None
+        if getattr(self, "volatility", None) is not None:
+            try:
+                self.volatility.relax()          # the alarm fades between talks, not only per turn
+            except Exception as e:
+                log.error("volatility relax failed: %s", e)
         self.working.add("user", user_text)
         self._say_thought(f'perceiving "{user_text}"')
 
@@ -286,7 +311,7 @@ class GlobalWorkspace:
         recalled += self._predictive_recall(user_text, recalled)
         self._last_recalled = list(recalled)
 
-        confidence = self.self_model.assess(recalled, self._feeling()) if self.self_model else None
+        confidence = self._confidence(recalled, self._feeling())
         if confidence is not None:
             self._say_thought(f"confidence: {confidence.level} {confidence.reason}")
 
@@ -297,6 +322,16 @@ class GlobalWorkspace:
         self._reflect(user_text, reply, recalled, cues)
         reply = self._maybe_wonder(reply)
         return reply
+
+    def _confidence(self, recalled, feeling):
+        """How sure Alpha is: from how well what came to mind fits the turn
+        when recall measured that, else from how much came to mind."""
+        if self.self_model is None:
+            return None
+        rel = getattr(self, "_recall_relevance", None) if self.appraiser is not None else None
+        if rel is None:
+            return self.self_model.assess(recalled, feeling)
+        return self.self_model.assess(recalled, feeling, relevance=rel)
 
     # ---- recall -----------------------------------------------------------
     def _recall_semantic(self, text: str) -> list[str]:
@@ -390,8 +425,12 @@ class GlobalWorkspace:
         """Concept-spread recall: cue -> vector seeds -> spreading activation ->
         activation-gated concepts -> observations, re-ranked by recency + emotional
         congruence. Fail-soft to []."""
+        self._recall_relevance = 0.0
         try:
-            res = self.memory.recall(user_text)
+            try:
+                res = self.memory.recall(user_text, min_sim=RECALL_MIN_SIM)
+            except TypeError:                # a memory without the similarity floor
+                res = self.memory.recall(user_text)
         except Exception as e:
             log.error("concept recall failed: %s", e)
             self._last_recall_acts = []     # no stale activations for _reflect to train on
@@ -425,12 +464,43 @@ class GlobalWorkspace:
         self._last_bridge_acts = bridge_acts
         self._last_bridge_cands = bridge_cands
         obs = res.observations
+        sims = dict(zip(obs, getattr(res, "similarities", None) or []))
+        scores = dict(zip(obs, getattr(res, "scores", None) or [])) or sims
         try:
             from Memory_Drive.Engine.memory_engine import rerank_by_recency_emotion
-            obs = rerank_by_recency_emotion(res, self.affect, memory=self.memory)
+            obs = rerank_by_recency_emotion(res, self.affect, memory=self.memory,
+                                            base=scores or None, weight=RECALL_CONTEXT_WEIGHT)
         except Exception:
             pass
-        return obs[:RECALL_K]
+        from Memory_Drive.GraphMemory.graph_memory import is_read
+        leaps = []
+        spread = sorted((c for c in concepts if not getattr(c, "similarity", 0.0)),
+                        key=lambda c: c.activation, reverse=True)       # reached by association only
+        bridged_ids = [c.entity_id for c in spread]
+        if bridged_ids and RECALL_BRIDGED > 0:
+            try:
+                for eid in bridged_ids:              # the most activated association first
+                    for o in self.memory.storage.observations_for_entities([eid]):
+                        if o.content not in obs and o.content not in leaps:
+                            leaps.append(o.content)
+                            break
+                    if len(leaps) >= RECALL_BRIDGED:
+                        break
+            except Exception as e:
+                log.debug("associative leap skipped: %s", e)
+        picked, reads = [], 0
+        for o in obs:                        # lived memories first; reading cannot crowd them out
+            if len(picked) >= RECALL_K - len(leaps):
+                break
+            if is_read(o):
+                if reads >= RECALL_MAX_READ:
+                    continue
+                reads += 1
+            picked.append(o)
+        picked += leaps                      # what came by association, not by matching words
+        if sims:
+            self._recall_relevance = max((sims.get(o, 0.0) for o in picked), default=0.0)
+        return picked
 
     # ---- reasoning --------------------------------------------------------
     def _needs_reasoning(self, user_text: str) -> bool:
@@ -445,6 +515,12 @@ class GlobalWorkspace:
                                     or " and " in t or " or " in t)
 
     def _situation_bucket(self, user_text: str) -> str:
+        """The kind of moment the reasoning policy learns about. With an
+        appraisal it is what the turn is (intent and task, e.g. question:math),
+        so "think first" is learned per kind of task; else a surface cue."""
+        appraisal = getattr(self, "_appraisal", None)
+        if appraisal is not None and not getattr(appraisal, "degraded", False):
+            return f"{appraisal.intent}:{(appraisal.task_type or 'general').strip().lower()[:24]}"
         t = (user_text or "").strip().lower()
         for cue in _REASONING_CUES:
             if cue in t:
@@ -544,6 +620,11 @@ class GlobalWorkspace:
             context_bits.append(msg("workspace/memory_header") + "\n"
                                 + "\n".join(f"- {r}" for r in recalled[:RECALL_K]))
 
+        appraisal = getattr(self, "_appraisal", None)
+        if appraisal is not None and appraisal.emotion:
+            # theory of mind: how the person seems, read from their words
+            context_bits.append(render("workspace/their_feeling", emotion=appraisal.emotion))
+
         do_reason, _bucket = self._should_reason(user_text)
         self._reasoning_choice = (_bucket, "reason" if do_reason else "answer_directly")
         if do_reason:
@@ -579,22 +660,37 @@ class GlobalWorkspace:
         except Exception:
             pass
 
+        charged = self.simulator is not None and self._feeling() in _HIGH_AROUSAL
         try:
-            reply = self._chat(messages, stop, stream=True)
+            if charged:
+                reply = self._checked_reply(user_text, messages, stop)
+            else:
+                reply = self._chat(messages, stop, stream=True)
             reply = (reply or "").strip()
         except Exception as e:
             log.error("LLM response failed: %s", e)
             reply = ""
+        return reply or _FAILED_REPLY  # never empty
 
-        if self.simulator is not None and self._feeling() in _HIGH_AROUSAL:
+    def _checked_reply(self, user_text: str, messages: list, stop) -> str:
+        """Conflict monitoring before speaking (anterior cingulate): on a charged
+        turn the reply is drafted silently, imagined landing, and redrafted once
+        if that shows a problem. Only then does it go out."""
+        draft = (self._chat(messages, stop, stream=False) or "").strip()
+        note = None
+        if draft:
             try:
-                note = self.simulator.consequence_check(user_text, reply, self.llm)
-                if note:
-                    self._say_thought(f"(imagining how that lands) {note}")
+                note = self.simulator.consequence_check(user_text, draft, self.llm)
             except Exception as e:
                 log.error("consequence check failed: %s", e)
-
-        return reply or _FAILED_REPLY  # never empty
+        if note:
+            self._say_thought(f"(imagining how that lands) {note}")
+            revised = list(messages)
+            revised.insert(-1, {"role": "system", "content": render("workspace/rethink", note=note)})
+            return self._chat(revised, stop, stream=True)
+        if draft:
+            self.narrate("reply_delta", draft)
+        return draft
 
     def _persona(self):
         base = None
@@ -734,18 +830,21 @@ class GlobalWorkspace:
             except Exception as e:
                 log.error("predictor step failed: %s", e)
                 learned_surprise = None
+        # What feeling, encoding and drives respond to: surprise beyond its usual
+        # level. A surprise that is always about 0.94 is no news (adaptation).
+        unexpected = self._unexpected(learned_surprise)
 
         try:
             if appraisal is not None:
                 encode_thr = getattr(self, "_encode_thr", None)
                 sal = self.salience.assess(user_text, recalled, feeling,
-                                           surprise=learned_surprise,
+                                           surprise=unexpected,
                                            worth_remembering=appraisal.worth_remembering,
                                            encode_threshold=(encode_thr.value
                                                              if encode_thr is not None else None))
             else:
                 sal = self.salience.assess(user_text, recalled, feeling,
-                                           surprise=learned_surprise)
+                                           surprise=unexpected)
         except Exception as e:
             log.error("salience failed: %s", e)
             sal = None
@@ -781,18 +880,21 @@ class GlobalWorkspace:
                 log.error("user model note failed: %s", e)
         if self.self_model is not None:
             try:
-                self.self_model.record(self.self_model.assess(recalled, feeling))
+                self.self_model.record(self._confidence(recalled, feeling))
             except Exception as e:
                 log.error("self model record failed: %s", e)
 
         if self.affect is not None:
             try:
-                novelty = learned_surprise if learned_surprise is not None \
+                novelty = unexpected if unexpected is not None \
                     else (NOVELTY_NO_RECALL if not recalled else NOVELTY_RECALLED)
-                # The appraised sentiment (as reward uses below) reads tone far
-                # better than the lexical scorer, which gives harsh abuse -0.3.
-                rpe = (appraisal.sentiment if appraisal is not None
-                       else _valence(user_text))
+                # The appraised sentiment reads tone far better than the lexical
+                # scorer (which gives harsh abuse -0.3). It is an outcome; the
+                # prediction error is that outcome minus what was expected.
+                outcome = (appraisal.sentiment if appraisal is not None
+                           else _valence(user_text))
+                exp = getattr(self, "expectations", None)
+                rpe = exp.rpe(outcome) if exp is not None else outcome
                 vol = getattr(self, "volatility", None)
                 new_feeling = (self.affect.update(surprise=novelty, rpe=rpe, alert=VOL_AROUSAL * vol.level)
                                if vol is not None else self.affect.update(surprise=novelty, rpe=rpe))
@@ -808,7 +910,7 @@ class GlobalWorkspace:
 
         if self.drives is not None:
             try:
-                novelty = learned_surprise if learned_surprise is not None \
+                novelty = unexpected if unexpected is not None \
                     else (NOVELTY_NO_RECALL if not recalled else NOVELTY_RECALLED)
                 subject = cues[0] if cues else ""
                 if appraisal is not None:
@@ -833,18 +935,8 @@ class GlobalWorkspace:
             except Exception as e:
                 log.error("drives observe failed: %s", e)
 
-        if self.reasoning_policy is not None and self._reasoning_choice is not None:
-            try:
-                bucket, arm = self._reasoning_choice
-                outcome_valence = (appraisal.sentiment if appraisal is not None
-                                   else _valence(user_text))
-                reward = self._reward.evaluate(
-                    outcome_valence,
-                    confidence=(self.self_model.assess(recalled, feeling)
-                                if self.self_model is not None else None))
-                self.reasoning_policy.reinforce(bucket, arm, reward)
-            except Exception as e:
-                log.error("reasoning reinforce failed: %s", e)
+        # Credit for the PREVIOUS reply: this message is the user's reaction to it.
+        self._judge_previous_reply(appraisal, user_text)
 
         # ---- predictive-usefulness threshold learning -----------------------
         # THE SEAM: every line below is guarded on the relevant threshold AND
@@ -869,18 +961,16 @@ class GlobalWorkspace:
                 turn_relevance = 0.0
         if appraisal is not None and turn_relevance >= USEFUL_RELEVANCE:
             self._teach_retriever(recalled)
-        if (recall_thr is not None and appraisal is not None
-                and learned_surprise is not None):
-            # Recall was useful if what surfaced was relevant AND surprise
-            # dropped vs last turn. learned_surprise is only compared once we
-            # know it isn't None -- never compare a float threshold to None.
-            useful = (turn_relevance >= USEFUL_RELEVANCE) and (learned_surprise < prev_surprise)
-            # Every candidate, not just the survivors (see the bridge gate below).
-            for c in getattr(self, "_last_recall_cands", []):
-                try:
-                    recall_thr.observe(sample=c, useful=useful)
-                except Exception as e:
-                    log.error("recall threshold observe failed: %s", e)
+        # This reply waits for the user's next message to be judged (recall
+        # threshold, reasoning choice): that message is the outcome, this one is
+        # what the reply answered. Credit goes to the turn that earned it.
+        self._pending = {
+            "ts": time.time(),
+            "relevance": turn_relevance,
+            "recall_cands": list(getattr(self, "_last_recall_cands", []) or []),
+            "reasoning": self._reasoning_choice,
+            "confidence": self._confidence(recalled, feeling),
+        } if reply != _FAILED_REPLY else None
         bridge_thr = getattr(self, "_bridge_thr", None)
         if bridge_thr is not None and appraisal is not None:
             # Bridged (cross-episode, is_a-inferred) concepts are credited on
@@ -913,6 +1003,47 @@ class GlobalWorkspace:
         self._record_turn(user_text, learned_surprise, recalled, turn_relevance,
                           prev_surprise, appraisal)
 
+    def _unexpected(self, surprise):
+        """Surprise relative to its usual level (0..1), or None without one."""
+        self._turn_unexpected = None
+        if surprise is None:
+            return None
+        exp = getattr(self, "expectations", None)
+        if exp is None:
+            return surprise
+        try:
+            self._turn_unexpected = exp.unexpected(surprise)
+            exp.save()
+            return self._turn_unexpected
+        except Exception as e:
+            log.error("unexpected-surprise failed: %s", e)
+            return surprise
+
+    def _judge_previous_reply(self, appraisal, user_text) -> None:
+        """Temporal credit assignment: the user's message now is the outcome of
+        Alpha's last reply. Its recall is credited (recall threshold) if what came
+        to mind fitted AND the user did not react badly; its reasoning choice is
+        rewarded by that reaction against what Alpha expected."""
+        pending, self._pending = getattr(self, "_pending", None), None
+        if not pending or time.time() - pending["ts"] > REACTION_GAP_S:
+            return
+        reaction = appraisal.sentiment if appraisal is not None else _valence(user_text)
+        recall_thr = getattr(self, "_recall_thr", None)
+        if recall_thr is not None and appraisal is not None:
+            useful = pending["relevance"] >= USEFUL_RELEVANCE and reaction >= REACTION_MIN
+            for c in pending["recall_cands"]:
+                try:
+                    recall_thr.observe(sample=c, useful=useful)
+                except Exception as e:
+                    log.error("recall threshold observe failed: %s", e)
+        if self.reasoning_policy is not None and pending["reasoning"] is not None:
+            try:
+                bucket, arm = pending["reasoning"]
+                reward = self._reward.evaluate(reaction, confidence=pending["confidence"])
+                self.reasoning_policy.reinforce(bucket, arm, reward)
+            except Exception as e:
+                log.error("reasoning reinforce failed: %s", e)
+
     def _record_turn(self, user_text, learned_surprise, recalled, turn_relevance,
                      prev_surprise, appraisal) -> None:
         """One telemetry row per turn: the internal signals the Proving Ground
@@ -927,10 +1058,8 @@ class GlobalWorkspace:
                 "recall_acts": list(getattr(self, "_last_recall_acts", []) or []),
                 "bridge_acts": list(getattr(self, "_last_bridge_acts", []) or []),
                 "relevance": turn_relevance,
-                "useful": (bool(turn_relevance >= USEFUL_RELEVANCE
-                                and learned_surprise < prev_surprise)
-                           if (appraisal is not None and learned_surprise is not None)
-                           else None),
+                "useful": (bool(turn_relevance >= USEFUL_RELEVANCE) if appraisal is not None else None),
+                "unexpected": getattr(self, "_turn_unexpected", None),
             }
             stats = getattr(self.predictor, "last_stats", None) if self.predictor else None
             if isinstance(stats, dict):

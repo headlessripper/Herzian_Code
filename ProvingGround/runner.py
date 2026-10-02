@@ -22,8 +22,18 @@ from .store import ResultStore
 
 log = logging.getLogger(__name__)
 
+from Core.config import setting  # noqa: E402
+
+FAILED_SHARE = setting("ALPHA_PG_MAX_FAILED_REPLIES", 0.2,
+                       "Share of failed (cortex-down) replies above which a trial's results are errors, not scores.")
+FAILED_REPLY = "…"
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FORKS_DIR = os.path.join(ROOT, "ProvingGround", "forks")
+
+
+class CortexDown(RuntimeError):
+    """The cortex did not answer, so a run would only measure an outage."""
 
 
 def stable_seed(scenario_id: str, trial: int) -> int:
@@ -41,6 +51,12 @@ def _prepare_sandbox(scenario: Scenario, config: str, trial: int,
         if not os.path.isdir(src):
             raise FileNotFoundError(f"fork {base!r} not found in {forks_dir}")
         shutil.copytree(src, d, dirs_exist_ok=True)
+        # A fork is a copy of a mind, not of the person it talked to: a test
+        # must not start out believing the live user's name.
+        try:
+            os.remove(os.path.join(d, "alpha_user_model.json"))
+        except FileNotFoundError:
+            pass
     return d
 
 
@@ -69,15 +85,26 @@ def run_trial(scenario: Scenario, config: str, trial: int, store: ResultStore,
     prev_fixture = os.environ.get("ALPHA_LOOKUP_FIXTURE")
     sandbox = None
     adapter = None
+    rows: list = []                  # held until the trial ends, so a cortex outage can void them
+    replies = {"all": 0, "failed": 0}
 
     def record(spec, result, rec):
         nonlocal done
-        store.add_result(run_id, scenario.id, spec.name, config, trial,
-                         result.outcome, result.value,
-                         rec.latency_ms if rec is not None else 0.0,
-                         _detail(rec, result))
-        counts[result.outcome] = counts.get(result.outcome, 0) + 1
+        rows.append((spec, result, rec))
         done += 1
+
+    def flush():
+        failed = replies["failed"] / replies["all"] if replies["all"] else 0.0
+        void = failed > FAILED_SHARE
+        for spec, result, rec in rows:
+            if void:
+                result = CheckResult(ERROR, detail=f"cortex unreachable: {replies['failed']}/"
+                                                   f"{replies['all']} replies failed")
+            store.add_result(run_id, scenario.id, spec.name, config, trial,
+                             result.outcome, result.value,
+                             rec.latency_ms if rec is not None else 0.0,
+                             _detail(rec, result))
+            counts[result.outcome] = counts.get(result.outcome, 0) + 1
 
     try:
         sandbox = _prepare_sandbox(scenario, config, trial, sandbox_root, forks_dir, fork)
@@ -119,6 +146,9 @@ def run_trial(scenario: Scenario, config: str, trial: int, store: ResultStore,
                         idle()
             for turn in session.turns:
                 rec = adapter.turn(turn.user)
+                replies["all"] += 1
+                if (rec.reply or "").strip() in ("", FAILED_REPLY):
+                    replies["failed"] += 1
                 ctx = CheckContext(turn=rec,
                                    snapshot=getattr(adapter, "snapshot", None),
                                    telemetry=getattr(adapter, "telemetry_rows", None),
@@ -131,6 +161,7 @@ def run_trial(scenario: Scenario, config: str, trial: int, store: ResultStore,
         for spec in pending[done:]:
             record(spec, why, None)
     finally:
+        flush()
         if adapter is not None:
             try:
                 adapter.close()
@@ -153,13 +184,23 @@ def run(scenarios: list[Scenario], configs: list[str], trials: int,
         sandbox_root: str | None = None, forks_dir: str = FORKS_DIR,
         progress: Callable[[dict], None] | None = None,
         model_id_fn: Callable[[], str] = cortex_model_id, notes: str = "",
-        fork: str | None = None) -> int:
+        fork: str | None = None, cortex_check: Callable[[], bool] | None = None) -> int:
     """Run the matrix; returns the run_id. `fork` starts every sandbox from a
-    copy of that fork (evaluating a trained fork) instead of blank state."""
+    copy of that fork (evaluating a trained fork) instead of blank state.
+    `cortex_check`: called before the run and between trials; a run whose
+    cortex is down is refused, and one whose cortex dies is left unfinished
+    (so no scorecard is read from it)."""
+    if cortex_check is not None and not cortex_check():
+        raise CortexDown("the cortex is unreachable: start it (python -m tools.cortex_server) and retry")
     run_id = store.start_run(tier, trials, configs, notes=notes, fork=fork)
     jobs = [(s, c, t) for s in scenarios for c in configs
             if c not in s.skip_configs for t in range(trials)]
     for i, (s, c, t) in enumerate(jobs):
+        if cortex_check is not None and i and not cortex_check():
+            if progress:
+                progress({"event": "aborted", "reason": "cortex unreachable", "done": i,
+                          "total": len(jobs), "run_id": run_id})
+            return run_id                          # left unfinished on purpose
         if progress:
             progress({"event": "start", "scenario": s.id, "config": c, "trial": t,
                       "done": i, "total": len(jobs), "run_id": run_id})

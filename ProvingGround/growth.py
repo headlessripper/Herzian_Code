@@ -69,8 +69,12 @@ def _gate(runner, store, fork_name, forks_dir, notes):
     from .__main__ import SCENARIOS_DIR
     from .scenario import load_dir
     scenarios = load_dir(SCENARIOS_DIR, ids=list(GATE_SCENARIOS))
+    kw = {}
+    if runner is run:                       # the real runner: refuse to score an outage
+        from .autobench import cortex_ok
+        kw["cortex_check"] = cortex_ok
     return runner(scenarios, ["full"], 1, store, tier="gate", forks_dir=forks_dir,
-                  fork=fork_name, notes=notes)
+                  fork=fork_name, notes=notes, **kw)
 
 
 def grow(fork_name: str, stages: int = 1, *, gate: bool = True, adapter_factory=make_adapter,

@@ -155,6 +155,9 @@ def test_recall_threshold_uses_live_turn_relevance_not_stranded_field(tmp_path):
     ws._last_cue = ws._embed_turn("prove this matrix identity")   # seed "previous" cue
 
     ws._reflect("what is 2+2-5", "some reply", recalled=["earlier matrix note"], cues=["matrix"])
+    assert ws._recall_thr.value == start     # judged by the user's reaction, next turn (Phase 14)
+    ws._appraisal = ws.appraiser.appraise("ok thanks", recalled=[], history="")
+    ws._reflect("ok thanks", "sure", recalled=[], cues=[])
 
     assert ws._recall_thr.value < start, (
         f"recall threshold did not move DOWN (start={start}, "

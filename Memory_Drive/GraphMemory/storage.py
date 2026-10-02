@@ -28,6 +28,8 @@ from Core.config import setting
 STRENGTH_CAP = setting("ALPHA_MEMORY_STRENGTH_CAP", 3.0,
                        "Strength ceiling for a memory, however often it is recalled.")
 RECALL_BOOST = setting("ALPHA_GRAPH_RECALL_BOOST", 0.5, "Strength a memory gains each time it is recalled.")
+MAX_WEIGHT = setting("ALPHA_GRAPH_MAX_WEIGHT", 5.0,
+                     "Strongest a link can get (Hebbian growth saturates instead of running away).")
 
 
 def _to_blob(vec: np.ndarray | None) -> bytes | None:
@@ -233,7 +235,7 @@ class Storage:
             (src, dst, type),
         ).fetchone()
         if row is not None:
-            new_weight = float(row["weight"]) + weight_delta
+            new_weight = min(MAX_WEIGHT, float(row["weight"]) + weight_delta)
             self.conn.execute(
                 "UPDATE relations SET weight=?, last_fired=? WHERE id=?",
                 (new_weight, now, int(row["id"])),
@@ -334,6 +336,38 @@ class Storage:
             )
         self.conn.commit()
         return oid
+
+    def created_for(self, contents: list[str]) -> dict[str, float]:
+        """When each of these memories was first stored (content -> created)."""
+        out: dict[str, float] = {}
+        for i in range(0, len(contents), 500):
+            part = contents[i:i + 500]
+            marks = ",".join("?" for _ in part)
+            for r in self.conn.execute(f"SELECT content, MIN(created) AS c FROM observations "
+                                       f"WHERE content IN ({marks}) GROUP BY content", part):
+                out[r["content"]] = float(r["c"])
+        return out
+
+    def mentions_of(self, observation_ids: list[int]) -> dict[int, list[int]]:
+        """observation id -> the concept ids it mentions."""
+        out: dict[int, list[int]] = {}
+        for i in range(0, len(observation_ids), 500):
+            part = observation_ids[i:i + 500]
+            marks = ",".join("?" for _ in part)
+            for r in self.conn.execute(f"SELECT observation_id, entity_id FROM mentions "
+                                       f"WHERE observation_id IN ({marks})", part):
+                out.setdefault(int(r[0]), []).append(int(r[1]))
+        return out
+
+    def observation_id_by_content(self, content: str) -> int | None:
+        row = self.conn.execute("SELECT id FROM observations WHERE content=? LIMIT 1", (content,)).fetchone()
+        return int(row["id"]) if row is not None else None
+
+    def link_mentions(self, observation_id: int, entity_ids: list[int]) -> None:
+        for eid in entity_ids or []:
+            self.conn.execute("INSERT OR IGNORE INTO mentions(observation_id, entity_id) VALUES (?,?)",
+                              (observation_id, eid))
+        self.conn.commit()
 
     def observations_for_entities(self, entity_ids: list[int]) -> list[Observation]:
         if not entity_ids:

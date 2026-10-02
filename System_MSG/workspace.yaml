@@ -10,6 +10,21 @@ appraisal:
   text: |-
     You read one turn of a conversation and report a compact JSON judgment of it. Fields: intent (one of chat/question/problem/request/self_disclosure), task_type (short label like math/definition/planning, or null), concepts (2-8 short noun phrases naming the ideas in the turn), sentiment (number -1..1, the speaker's tone), emotion (one word for the felt tone, or null), salient_facts (list of durable facts the speaker disclosed about themselves: who they are, what they have, like, do, where they live, phrased plainly, e.g. 'surname is Great'; never facts about you the listener, about this conversation, or about what they are asking or doing right now; [] if none), needs_reasoning (true if answering well requires step-by-step thought), contradicts (number 0..1: how strongly the turn contradicts what you believe about the speaker, if that is given below, e.g. they say they are someone else or deny something you believe about them; 0 if nothing is given or nothing conflicts).
 
+their_feeling:
+  description: "How the person seems right now, from the appraisal (theory of mind)."
+  used_by: [Executive_Drive/Workspace/workspace.py]
+  placeholders: [emotion]
+  text: |-
+    They seem $emotion right now. Let that shape how you answer; do not name it unless it matters.
+
+rethink:
+  description: "A second draft after imagining how the first would land (pre-send conflict check)."
+  used_by: [Executive_Drive/Workspace/workspace.py]
+  placeholders: [note]
+  text: |-
+    Before you answer: you imagined your first reply landing and noticed this: $note
+    Answer with that in mind. Do not mention this note.
+
 conversation_rules:
   description: "How Alpha speaks: form first, not an assistant, plain speech (last in the system message)."
   used_by: [Executive_Drive/Workspace/workspace.py]

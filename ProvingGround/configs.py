@@ -249,7 +249,7 @@ def snapshot_brain(brain) -> dict:
     try:
         um = brain.user_model
         live = um._live_facts(time.time())
-        snap["user_model.facts"] = [r["text"] for r in live]
+        snap["user_model.facts"] = um.beliefs()          # "surname is Okafor", not a bare "Okafor"
         names = [r["text"] for r in live if r["kind"] == "name"]
         snap["user_model.name"] = names[-1] if names else None
     except Exception:

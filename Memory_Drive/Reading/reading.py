@@ -12,7 +12,12 @@ import json
 import logging
 import os
 
+from .filler import is_front_matter
 from .reader import chunk
+
+from Core.config import setting
+
+MAX_SKIPS = setting("ALPHA_READ_MAX_SKIPS", 200, "Front-matter passages one reading session may skip.")
 
 log = logging.getLogger("alpha.reading")
 
@@ -82,7 +87,7 @@ class ReadingOrgan:
     def read(self, n: int) -> dict:
         """Ground up to `n` passages (each attempt counts), one from each book in
         turn, least recently read first. Never raises."""
-        stats = {"passages": 0, "facts": 0, "failed": 0, "items_done": []}
+        stats = {"passages": 0, "facts": 0, "failed": 0, "skipped": 0, "items_done": []}
         try:
             items = self.source.items()
         except Exception as e:
@@ -109,6 +114,10 @@ class ReadingOrgan:
             idx = self.ledger.position(item.id)
             if idx >= len(passages):
                 tried_to_open.add(item.id)                 # finished (set_length marked it done)
+                continue
+            if stats["skipped"] < MAX_SKIPS and is_front_matter(passages[idx], idx, len(passages)):
+                self.ledger.mark_done(item.id, idx)        # front matter: passed over, no cortex call
+                stats["skipped"] += 1
                 continue
             attempts += 1
             try:

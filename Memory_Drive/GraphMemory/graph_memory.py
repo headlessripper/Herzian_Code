@@ -62,8 +62,39 @@ MAX_NEW_PARENTS = setting("ALPHA_GRAPH_MAX_NEW_PARENTS", 20, "Most new categorie
 SEED_SIMILAR_K = setting("ALPHA_WS_SEED_SIMILAR_K", 3, "Similar existing concepts linked to each new concept.")
 SEED_SIMILAR_FLOOR = setting("ALPHA_WS_SEED_SIMILAR_FLOOR", 0.5,
                              "Cosine similarity needed to link a new concept to an existing one.")
+RECALL_VECTOR_K = setting("ALPHA_GRAPH_RECALL_VECTOR_K", 8,
+                          "Memories found directly by meaning (not via concepts) added to a recall's candidates.")
+RECALL_MAX_OBS = setting("ALPHA_GRAPH_RECALL_MAX_OBS", 20, "Most memories a recall returns, best first.")
+RECALL_BOOST_TOP = setting("ALPHA_GRAPH_RECALL_BOOST_TOP", 5,
+                           "Only the best this many recalled memories are strengthened by being recalled.")
+READ_WEIGHT = setting("ALPHA_GRAPH_READ_WEIGHT", 0.85,
+                      "Ranking weight of a fact read in a book versus a lived memory (1.0).")
+ASSOC_WEIGHT = setting("ALPHA_GRAPH_ASSOC_WEIGHT", 0.3,
+                       "How much a memory's concepts being active (association) adds to its match with the cue.")
+RECALL_NODE_TYPES = ("concept", "category")
+FAN_REF = setting("ALPHA_GRAPH_FAN_REF", 10, "Links a concept may have before the fan effect damps it.")
 from .embeddings import Embedder, cosine, get_default_embedder
 from .storage import Storage
+
+READ_PREFIX = "(read in "
+# Words that are not concepts: function words and book furniture.
+JUNK_CONCEPTS = frozenset("""
+a an the and or but if then than that this these those there here into onto from with without
+about above below more most less least some any many much very just also only even still
+dont don't doesnt didnt cant can't wont isnt im i'm ive youre its it's thing things stuff
+give get got make made take took put say said tell told know want need like use used
+isbn font page pages chapter edition publisher copyright license licence preface contents
+index appendix figure table section online highlighting attribution
+""".split())
+
+
+def is_read(text: str) -> bool:
+    return (text or "").startswith(READ_PREFIX)
+
+
+def valid_concept(name: str) -> bool:
+    n = (name or "").strip().lower()
+    return len(n) >= 3 and n not in JUNK_CONCEPTS and not n.replace(" ", "").isdigit()
 
 
 def _normalize_name(name: str) -> str:
@@ -94,6 +125,8 @@ class RecallResult:
     query: str
     concepts: list[RecalledConcept] = field(default_factory=list)
     observations: list[str] = field(default_factory=list)
+    similarities: list[float] = field(default_factory=list)   # each observation's own match to the cue
+    scores: list[float] = field(default_factory=list)         # match plus association: the ranking
 
     def as_context(self, max_concepts: int = CONTEXT_CONCEPTS,
                    max_observations: int = CONTEXT_OBSERVATIONS) -> str:
@@ -190,9 +223,14 @@ class GraphMemory:
         entity_ids: list[int] = []
         names = mentions if mentions is not None else self._extract(text)
         for name in names:
-            entity_ids.append(self.add_concept(name, mention_type))
+            if valid_concept(name):
+                entity_ids.append(self.add_concept(name, mention_type))
         # Co-mentioned concepts fire together -> wire together.
         self._reinforce_group(entity_ids, relation="co_occurs", weight_delta=CO_OCCUR_WEIGHT)
+        existing = self.storage.observation_id_by_content(text)
+        if existing is not None:                 # the same memory again: no duplicate row
+            self.storage.link_mentions(existing, entity_ids)
+            return existing
         emb = self.embedder.embed(text)
         return self.storage.add_observation(text, emb, entity_ids, valence=valence, arousal=arousal)
 
@@ -204,6 +242,8 @@ class GraphMemory:
         if not concepts:
             return
         for c in concepts:
+            if not valid_concept(c):
+                continue
             try:
                 cv = self.embedder.embed(c); cn = np.linalg.norm(cv)
                 if cn == 0:
@@ -247,29 +287,37 @@ class GraphMemory:
         reinforce: bool = True,
         bridge_decay: float = BRIDGE_DECAY,
         fan_out_cap: int | None = RECALL_FAN_OUT,
+        min_sim: float = 0.0,
     ) -> RecallResult:
-        """Associative recall: cue -> vector seeds -> spreading activation."""
+        """Associative recall: cue -> vector seeds -> spreading activation ->
+        the memories attached to the activated concepts, plus the memories
+        nearest the cue by meaning, ranked by how well each matches the cue
+        (a read fact counts for READ_WEIGHT of a lived one) and dropped below
+        `min_sim`, so a recall can honestly come back empty."""
         q = self.embedder.embed(query)
 
         # 1. Sensory match: nearest concepts to the cue.
         sims: list[tuple[int, float]] = []
         for node_id, data in self.graph.nodes(data=True):
             emb = data.get("embedding")
-            if emb is None:
-                continue
+            if emb is None or data.get("type", "concept") not in RECALL_NODE_TYPES:
+                continue                     # habits and other non-concepts are not recall seeds
             sims.append((node_id, cosine(q, emb)))
         sims.sort(key=lambda x: x[1], reverse=True)
         seeds_list = [(nid, s) for nid, s in sims[:top_k_seeds] if s > 0.0]
         seeds = {nid: s for nid, s in seeds_list}
         similarity_by_node = dict(seeds)
 
-        if not seeds:
-            return RecallResult(query=query)
+        if not seeds:                      # no concept fits: memories can still match by meaning
+            ranked_obs = self._rank_observations(q, [], min_sim)
+            return RecallResult(query=query, observations=[r[1] for r in ranked_obs],
+                                similarities=[r[3] for r in ranked_obs], scores=[r[2] for r in ranked_obs])
 
         # 2. Spreading activation across synapses.
         activation, bridged_ids = spread_activation(
             self.graph, seeds, hops=hops, hop_decay=hop_decay,
             bridge_decay=bridge_decay, fan_out_cap=fan_out_cap, track_bridged=True,
+            fan_ref=FAN_REF,
         )
 
         # 3. Hebbian: the seed concepts co-activated by this cue wire together.
@@ -301,13 +349,53 @@ class GraphMemory:
         # 5. Pull raw memories attached to the most-activated concepts.
         top_entity_ids = [c.entity_id for c in concepts]
         obs = self.storage.observations_for_entities(top_entity_ids)
+        acts = {c.entity_id: c.activation for c in concepts}
+        ranked_obs = self._rank_observations(q, obs, min_sim, acts)
         try:
-            self.storage.touch_observations([o.id for o in obs], now=time.time(), boost=RECALL_BOOST)
+            self.storage.touch_observations([r[0] for r in ranked_obs[:RECALL_BOOST_TOP]],
+                                            now=time.time(), boost=RECALL_BOOST)
         except Exception as e:
             log.debug("recall boost skipped: %s", e)
-        observations = [o.content for o in obs]
+        return RecallResult(query=query, concepts=concepts,
+                            observations=[r[1] for r in ranked_obs],
+                            similarities=[r[3] for r in ranked_obs], scores=[r[2] for r in ranked_obs])
 
-        return RecallResult(query=query, concepts=concepts, observations=observations)
+    def _rank_observations(self, q, obs, min_sim: float, acts: dict | None = None) -> list[tuple]:
+        """(id, text, score, similarity), best first: the concept-attached memories plus the
+        nearest by meaning. score = similarity to the cue + ASSOC_WEIGHT x how
+        active its most active concept is (relative to the most active one):
+        a memory comes up because it matches, because it is associated, or both.
+        A read fact's score counts READ_WEIGHT; below `min_sim` it is dropped."""
+        qv = np.asarray(q, dtype=np.float32).ravel()
+        qn = float(np.linalg.norm(qv)) or 1.0
+        cands: dict[int, tuple[str, float]] = {}
+        for o in obs:
+            e = None if o.embedding is None else np.asarray(o.embedding, dtype=np.float32).ravel()
+            if e is None or e.size != qv.size:
+                s = 0.0
+            else:
+                s = float(np.dot(qv, e) / (qn * (float(np.linalg.norm(e)) or 1.0)))
+            cands[o.id] = (o.content, s)
+        try:
+            for oid, text, s in self.recall_by_vector(qv, RECALL_VECTOR_K, min_sim):
+                cands.setdefault(oid, (text, s))
+        except Exception as e:
+            log.debug("vector recall skipped: %s", e)
+        support: dict[int, float] = {}
+        if acts:
+            top = max(acts.values()) or 1.0
+            try:
+                for oid, eids in self.storage.mentions_of(list(cands)).items():
+                    support[oid] = max((acts.get(e, 0.0) for e in eids), default=0.0) / top
+            except Exception as e:
+                log.debug("association support skipped: %s", e)
+        scored = []
+        for oid, (t, s) in cands.items():
+            score = (s + ASSOC_WEIGHT * support.get(oid, 0.0)) * (READ_WEIGHT if is_read(t) else 1.0)
+            if score >= min_sim:
+                scored.append((oid, t, score, s))
+        scored.sort(key=lambda r: r[2], reverse=True)
+        return scored[:RECALL_MAX_OBS]
 
     def recall_by_vector(self, vec, k: int = 3, min_sim: float = 0.0) -> list[tuple[int, str, float]]:
         """The observations whose stored embedding is closest to a vector, as

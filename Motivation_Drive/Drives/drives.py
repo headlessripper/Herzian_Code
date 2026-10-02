@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import os
 import random
 import time
@@ -95,8 +96,12 @@ class DriveSystem:
         return max(0.0, min(1.0, x))
 
     def tick(self, dt: float) -> None:
+        """Need rises with time and levels off (it approaches 1, a time
+        constant of the RISE setting), so a long silence reads as a strong
+        need rather than a level pinned at the ceiling."""
         for name, rate in _RISE.items():
-            self._levels[name] = self._clamp(self._levels[name] + rate * max(0.0, dt))
+            gap = 1.0 - math.exp(-rate * max(0.0, dt))
+            self._levels[name] = self._clamp(self._levels[name] + (1.0 - self._levels[name]) * gap)
 
     def decay_step(self) -> None:
         """Pull every drive toward its 0 baseline by a fixed step. An explicit

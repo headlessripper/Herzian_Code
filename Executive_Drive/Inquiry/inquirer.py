@@ -9,7 +9,11 @@ from Core.system_msg import msg
 from Memory_Drive.Reading.reader import chunk
 
 PASSAGES = setting("ALPHA_LOOKUP_PASSAGES", 3, "Passages of an article Alpha reads per lookup.")
-MAX_DEPTH = setting("ALPHA_LOOKUP_MAX_DEPTH", 2, "How many follow-up questions deep a lookup may go.")
+MAX_DEPTH = setting("ALPHA_LOOKUP_MAX_DEPTH", 1, "How many follow-up questions deep a lookup may go.")
+TOPIC_MIN_SIM = setting("ALPHA_LOOKUP_TOPIC_MIN_SIM", 0.25,
+                        "Least an article's title must match the question to be read (else it is off topic).")
+FOLLOW_MIN_SIM = setting("ALPHA_LOOKUP_FOLLOW_MIN_SIM", 0.35,
+                         "Least a follow-up question must match the question it came from (no drifting).")
 MAX_FOLLOWUPS = setting("ALPHA_LOOKUP_MAX_FOLLOWUPS", 2, "Follow-up questions one lookup may raise.")
 CURRICULUM_DEPTH = setting("ALPHA_CURRICULUM_FOLLOW_DEPTH", 1,
                            "How many follow-up questions deep a curriculum topic may go.")
@@ -39,6 +43,20 @@ class Inquirer:
         self.policy = policy
         self.queue = queue
 
+    def _sim(self, a: str, b: str) -> float | None:
+        """Cosine of two texts by the memory's embedder; None without one."""
+        emb = getattr(getattr(self.grounder, "memory", None), "embedder", None)
+        if emb is None:
+            return None
+        try:
+            import numpy as np
+            u, v = np.asarray(emb.embed(a), dtype=float), np.asarray(emb.embed(b), dtype=float)
+            nu, nv = float(np.linalg.norm(u)), float(np.linalg.norm(v))
+            return float(u @ v / (nu * nv)) if nu and nv else 0.0
+        except Exception as e:
+            log.error("lookup similarity failed: %s", e)
+            return None
+
     def resolve(self, inq, private_terms=(), now=None, on_query=None) -> dict:
         out = {"status": "", "query": "", "title": "", "facts": [], "followups": []}
         if not self.policy.enabled:
@@ -67,8 +85,14 @@ class Inquirer:
                 self.queue.done(inq.id, "nothing found")
                 out["status"] = "no_results"
                 return out
-            item = results[0]
+            scored = [(self._sim(inq.question, r.title), r) for r in results]
+            sim, item = max(scored, key=lambda t: -1.0 if t[0] is None else t[0]) \
+                if any(s is not None for s, _ in scored) else (None, results[0])
             out["title"] = item.title
+            if sim is not None and sim < TOPIC_MIN_SIM:      # "What is dream?" -> Libertarianism
+                self.queue.done(inq.id, f"off topic: {item.title}")
+                out["status"] = "off_topic"
+                return out
             out["url"] = getattr(item, "url", "") or ""
             text = self.searcher.text(item)
         except Exception as e:
@@ -103,6 +127,9 @@ class Inquirer:
         for q in (qs if isinstance(qs, list) else [])[:MAX_FOLLOWUPS]:
             if isinstance(q, str) and q.strip():
                 q = " ".join(q.split())[:200]
+                sim = self._sim(q, inq.question)
+                if sim is not None and sim < FOLLOW_MIN_SIM:
+                    continue                        # a follow-up must stay on the question
                 if self.queue.add(q, q, origin, depth=inq.depth + 1, now=now) is not None:
                     added.append(q)
         return added

@@ -51,6 +51,9 @@ class SalienceGate:
 
         if worth_remembering is not None:                     # appraisal path
             thr = encode_threshold if encode_threshold is not None else _SURPRISE_ENCODE
+            if surprise is not None and surprise >= thr and surprise > worth_remembering:
+                # the learned signal can gate encoding too: an unexpected turn is kept
+                return Salience(True, f"surprising ({surprise:.2f})", min(max(surprise, 0.0), 1.0))
             if worth_remembering >= thr:
                 return Salience(True, f"worth remembering ({worth_remembering:.2f})",
                                 min(max(worth_remembering, 0.0), 1.0))

@@ -44,7 +44,26 @@ _NAME_CONFIRM_THRESHOLD = setting("ALPHA_USER_NAME_CONFIRMATIONS", 2,
 
 # Name self-disclosure cues. Kept separate because a name is singular (the newest
 # supersedes the old) and higher-stakes (it's the thing that gets recited).
-_NAME_CUES = ("my name is", "i am called", "i'm called", "call me")
+_NAME_CUES = ("my name is", "my first name is", "i am called", "i'm called", "call me")
+_SURNAME_CUES = ("my surname is", "my last name is", "my family name is")
+
+# The same disclosures as the appraisal phrases them ("first name is X",
+# "the user's surname is X"): kept as a name, not a loose fact (Phase 14).
+_WHOSE = r"^(?:the user'?s |user'?s |their |his |her |my )?"
+_FACT_SURNAME = re.compile(_WHOSE + r"(?:sur|last |family )name is ([\w'-]+)", re.IGNORECASE)
+_FACT_NAME = re.compile(_WHOSE + r"(?:first |given )?name is ([\w'-]+(?: [A-Z][\w'-]*)?)", re.IGNORECASE)
+
+
+def _fact_kind(fact: str):
+    """('surname'|'name', value) if an appraised fact states a name, else None."""
+    f = (fact or "").strip().rstrip(".")
+    m = _FACT_SURNAME.match(f)
+    if m:
+        return ("surname", m.group(1))
+    m = _FACT_NAME.match(f)
+    if m:
+        return ("name", m.group(1))
+    return None
 
 # Other durable self-disclosures. Matched anywhere in the utterance.
 _FACT_CUES = (
@@ -61,6 +80,14 @@ def _extract(text: str):
     the whole rambling line. For facts, keep the salient clause, trimmed and length-capped.
     """
     low = text.lower()
+
+    for cue in _SURNAME_CUES:
+        i = low.find(cue)
+        if i != -1:
+            tok = text[i + len(cue):].strip(" '\"").split()
+            clean = tok[0].strip(",.!?;:'\"") if tok else ""
+            if clean:
+                return ("surname", clean)
 
     for cue in _NAME_CUES:
         i = low.find(cue)
@@ -131,7 +158,7 @@ class UserModel:
 
     @staticmethod
     def _rec_kind(rec) -> str:
-        if isinstance(rec, dict) and rec.get("kind") in ("name", "fact"):
+        if isinstance(rec, dict) and rec.get("kind") in ("name", "surname", "fact"):
             return rec["kind"]
         # Old flat strings / unknown: infer from content.
         text = UserModel._rec_text(rec).lower()
@@ -144,18 +171,18 @@ class UserModel:
             return
         ts = time.time() if now is None else now
 
-        if kind == "name":
+        if kind in ("name", "surname"):
             # A name is singular: supersede any previous name. Bump count only if it's
             # the same name being confirmed again.
             existing = next((r for r in self._facts if isinstance(r, dict)
-                             and r.get("kind") == "name"), None)
+                             and r.get("kind") == kind), None)
             if existing is not None and (existing.get("text") or "").lower() == value.lower():
                 existing["ts"] = ts
                 existing["count"] = int(existing.get("count", 1)) + 1
             else:
                 self._facts = [r for r in self._facts
-                               if not (isinstance(r, dict) and r.get("kind") == "name")]
-                self._facts.append({"text": value, "kind": "name", "ts": ts, "count": 1})
+                               if not (isinstance(r, dict) and r.get("kind") == kind)]
+                self._facts.append({"text": value, "kind": kind, "ts": ts, "count": 1})
         else:
             existing = next((r for r in self._facts if isinstance(r, dict)
                              and r.get("kind") == "fact"
@@ -170,27 +197,35 @@ class UserModel:
             self._facts = self._facts[-self.max_facts:]
 
     def note(self, user_text: str, now: float | None = None, facts: list | None = None) -> None:
-        if facts is not None:
-            # Appraisal path: facts already judged salient by the appraiser store
-            # each directly, bypassing the cue-based _extract() heuristic entirely.
-            for f in facts:
-                if isinstance(f, str) and f.strip():
-                    if about_the_user(f):
-                        self._add("fact", f.strip(), now)
-                    else:
-                        log.info("not a fact about the user, not kept: %s", f.strip())
-            self.save()
-            return
+        """facts: what the appraisal judged salient (None without an appraiser).
+        A stated name or surname is kept as one, whichever path heard it, and
+        counted once per turn; the explicit phrase rules ("my name is ...")
+        always run, so a turn is not lost when the cortex is down."""
+        heard: set[tuple[str, str]] = set()
+        changed = False
 
+        def add(kind, value):
+            nonlocal changed
+            key = (kind, value.lower())
+            if kind in ("name", "surname") and key in heard:
+                return
+            heard.add(key)
+            self._add(kind, value, now)
+            changed = True
+
+        for f in facts or []:
+            if isinstance(f, str) and f.strip():
+                if not about_the_user(f):
+                    log.info("not a fact about the user, not kept: %s", f.strip())
+                    continue
+                named = _fact_kind(f)
+                add(*(named or ("fact", f.strip())))
         text = (user_text or "").strip()
-        if not text:
-            return
-        parsed = _extract(text)
-        if parsed is None:
-            return
-        kind, value = parsed
-        self._add(kind, value, now)
-        self.save()
+        parsed = _extract(text) if text else None
+        if parsed is not None and (parsed[0] != "fact" or not facts):
+            add(*parsed)
+        if changed:
+            self.save()
 
     def _live_facts(self, now: float) -> list[dict]:
         """Structured records that haven't aged out, newest-relevant last. Fail-soft."""
@@ -219,7 +254,9 @@ class UserModel:
 
     def beliefs(self, now: float | None = None) -> list[str]:
         """The live facts about the user, plain (for the appraisal to check a turn against)."""
-        return [r["text"] for r in self._live_facts(time.time() if now is None else now)]
+        said = {"name": "name is {}", "surname": "surname is {}"}
+        return [said.get(r["kind"], "{}").format(r["text"])
+                for r in self._live_facts(time.time() if now is None else now)]
 
     def summary(self, now: float | None = None, uncertain: bool = False,
                 changed_at: float | None = None) -> str:
@@ -232,15 +269,23 @@ class UserModel:
             return ""
 
         lines: list[str] = []
+        surname = next((r["text"] for r in live if r["kind"] == "surname"), None)
+        named = False
         for rec in live[-SUMMARY_FACTS:]:
             if rec["kind"] == "name":
                 # A name is only surfaced once confirmed; a single, unconfirmed mention
                 # is held quietly and never injected, so it can't be recited as identity.
                 heard_since = not uncertain or changed_at is None or rec["ts"] >= changed_at
                 if rec["count"] >= _NAME_CONFIRM_THRESHOLD and heard_since:
-                    lines.append(f"- their name is {rec['text']}")
+                    full = f"{rec['text']} {surname}" if surname else rec["text"]
+                    lines.append(f"- their name is {full}")
+                    named = True
+            elif rec["kind"] == "surname":
+                continue
             else:
                 lines.append(f"- {rec['text']}")
+        if surname and not named:
+            lines.insert(0, f"- their surname is {surname}")
         if not lines:
             return ""
 
@@ -274,10 +319,15 @@ class UserModel:
             facts: list[dict] = []
             for item in raw:
                 if isinstance(item, dict) and isinstance(item.get("text"), str) and item["text"].strip():
+                    kind = item.get("kind") if item.get("kind") in ("name", "surname", "fact") \
+                        else um._rec_kind(item)
+                    text = item["text"].strip()
+                    named = _fact_kind(text) if kind == "fact" else None
+                    if named is not None:          # "surname is Great" stored loose before Phase 14
+                        kind, text = named
                     facts.append({
-                        "text": item["text"].strip(),
-                        "kind": item.get("kind") if item.get("kind") in ("name", "fact")
-                        else um._rec_kind(item),
+                        "text": text,
+                        "kind": kind,
                         "ts": float(item.get("ts", migrated_ts) or migrated_ts),
                         "count": int(item.get("count", 1)),
                     })
