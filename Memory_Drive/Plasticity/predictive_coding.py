@@ -643,7 +643,7 @@ class PredictiveCodingMemory:
         c = self._vec(cue)
         tg = self._vec(target)
         if c is None or tg is None or not self._shapes_ok(c, tg):
-            return 0.0
+            return None                      # no lesson: not "predicted perfectly" (0.0)
         x = self._full(c, context)
 
         # surprise BEFORE any weight change: prediction vs target, raw space
@@ -700,7 +700,7 @@ class PredictiveCodingMemory:
         tg = self._vec(target)
         x = self._aside_input(cue)
         if x is None or tg is None or tg.size != self.out_dim:
-            return 0.0
+            return None
         ex = self._experts(x)
         pred = self._predict_full(x, ex)
         pi = self._pi()
@@ -1070,6 +1070,7 @@ class PredictiveCodingMemory:
         W_bak = [None] + [w.clone() for w in self.W[1:]]
         b_bak = [None] + [bb.clone() for bb in self.b[1:]]
         rng = np.random.default_rng(seed + self._pre_steps)
+        steps_before = self._pre_steps
         size = min(batch, len(C["train"]))
         t0 = time.perf_counter()
         while self._pre_steps < self.pretrain_target_steps:
@@ -1084,6 +1085,7 @@ class PredictiveCodingMemory:
                 and stats["own_after"] < stats["own_before"] - margin):
             self.W, self.b = W_bak, b_bak
             stats["rolled_back"] = True
+            self._pre_steps, stats["steps"] = steps_before, 0     # nothing kept, nothing counted
         stats["corpus_after"] = self._worst(self.corpus_skill())
         if self._pre_steps >= self.pretrain_target_steps:
             self._pre_complete = True
@@ -1099,6 +1101,7 @@ class PredictiveCodingMemory:
             return
         try:
             t = self._torch
+            tmp = self.path + ".tmp"
             t.save({
                 "version": VERSION, "sizes": self.sizes, "layout": self._layout(),
                 "eta": self.eta, "gamma": self.gamma, "infer_steps": self.infer_steps,
@@ -1113,7 +1116,8 @@ class PredictiveCodingMemory:
                 "pretrain": {"corpus": self._pre_id, "steps": self._pre_steps,
                              "complete": self._pre_complete},
                 "lessons": dict(self.lessons),
-            }, self.path)
+            }, tmp)
+            os.replace(tmp, self.path)     # a crash mid-write leaves the old weights whole
         except Exception as e:
             log.error("pc save failed: %s", e)
         if replay:

@@ -29,11 +29,11 @@ class Memory:
 class Predictor:
     cue_dim, context_dim = 8, 0
 
-    def __init__(self, skill):
-        self.skill = skill
+    def __init__(self, skill, n=50):
+        self.skill, self.n = skill, n
 
     def heldout_skill(self):
-        return None if self.skill is None else {"skill_copy": self.skill}
+        return None if self.skill is None else {"skill_copy": self.skill, "n": self.n}
 
     def predict(self, cue, context=None):
         return _unit(1)                       # "this is going to the sea"
@@ -68,6 +68,9 @@ def test_anticipation_never_duplicates_what_was_recalled():
 
 def test_anticipation_waits_until_the_predictor_has_earned_it():
     assert _ws(skill=-0.5)._predictive_recall("hello", []) == []
+    few = _ws()
+    few.predictor.n = 3                               # skill on 3 samples is not evidence
+    assert few._predictive_recall("hello", []) == []
     assert _ws(skill=None)._predictive_recall("hello", []) == []
 
 
