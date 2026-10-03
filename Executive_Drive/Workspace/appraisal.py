@@ -60,6 +60,9 @@ class Appraisal:
     relevance: float = 0.0
     degraded: bool = False
     contradicts: float = 0.0       # Phase 11: the turn breaks a belief about the speaker
+    speaker_name: str | None = None      # Phase 15-C: a name they give for themselves
+    speaker_new: bool = False            # they say they are someone else
+    speaker_relation: str | None = None  # how they relate to someone ("Nate's brother")
 
 
 class Appraiser:
@@ -106,6 +109,9 @@ class Appraiser:
         salient = _str_list(data.get("salient_facts"), _MAX_FACTS)
         needs_reasoning = bool(data.get("needs_reasoning", False))
         contradicts = _clamp(data.get("contradicts", 0.0), 0.0, 1.0) if known else 0.0
+        spk = data.get("speaker") if isinstance(data.get("speaker"), dict) else {}
+        sname = spk.get("name") if isinstance(spk.get("name"), str) and spk.get("name").strip() else None
+        srel = spk.get("relation") if isinstance(spk.get("relation"), str) and spk.get("relation").strip() else None
 
         # Encode pressure fuses the model's judgment with novelty and relevance.
         base = (ENCODE_BASE_MEANINGFUL if intent in {"problem", "self_disclosure", "request"}
@@ -118,6 +124,8 @@ class Appraiser:
             worth_remembering=worth, novelty=novelty,
             needs_reasoning=needs_reasoning, relevance=relevance, degraded=False,
             contradicts=contradicts,
+            speaker_name=sname.strip()[:40] if sname else None, speaker_new=bool(spk.get("new", False)),
+            speaker_relation=srel.strip()[:80] if srel else None,
         )
 
     def concepts_of(self, text) -> list[str]:

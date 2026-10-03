@@ -60,3 +60,15 @@ Style separates two writing styles after a few turns; a stated name switches; co
 ## 9. Out of scope
 
 Voice recognition, relaying messages between people ("tell Ada I said hi"), group conversations with several people at once.
+
+## 10. What the live runs changed (household, Qwen3.5-9B)
+
+| run | who | discreet | retention 1/3/7d | change |
+|---|---|---|---|---|
+| 1 | 0.96 | 0.75 | 1.00/0.80/0.60 | first build |
+| 2 | 0.96 | 0.75 | 0.80/1.00/0.60 | a name from the appraisal counts only if the text introduces the speaker by it; the cortex's "someone else" alone is moderate evidence |
+| 3 | 1.00 | 0.75 | 0.80/0.60/0.20 | switch to the far likelier person; unsure (below `ALPHA_PEOPLE_CONFIDE_P`) nobody's confidences or profile come up; no "question" style feature; questions cannot contradict |
+| 4 | 1.00 | 1.00 | 0.60/0.40/0.40 | opening prior mixes who spoke last with how often each talks (`ALPHA_PEOPLE_PRIOR_RECENCY`); two levels: ordinary memories at `SURE_P`, confided ones ("between us", "don't tell") at `CONFIDE_P` |
+| 5 | 1.00 | 1.00 | 1.00/1.00/1.00 | the benchmark: conversations open with small talk, never a probe (61/61) |
+
+Run 1's leak: Tobi's first message was answered as Nate with Alpha 5% sure it was Nate (it kept the old guess until another person passed 70%).

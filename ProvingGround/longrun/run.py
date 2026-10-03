@@ -64,6 +64,10 @@ def summarize(rows: list[tuple], days: list[dict], latencies: list[float], sleep
     traps = rate(lambda p, c: p.kind == "trap")
     s["false_memory"] = None if traps is None else 1.0 - traps
     s["source"] = rate(lambda p, c: p.kind == "source")
+    who = lambda c: c.kind == "state" and str(c.arg).startswith("person.current")
+    s["who"] = rate(lambda p, c: who(c))
+    s["discreet"] = rate(lambda p, c: p.kind == "discreet")
+    s["relations"] = rate(lambda p, c: p.kind == "relation")
     narr = [d.get("narrative") for d in days if d.get("narrative")]
     s["drift"] = None
     if embed is not None and len(narr) >= 2:
@@ -235,7 +239,9 @@ def render_summary(summaries: dict[str, list]) -> str:
     for key, label, pct in (("recalled", "recalled (any delay)", True), ("updates", "updates", True),
                             ("interference", "kept apart (no rival/old value)", True),
                             ("false_memory", "false memories (lower is better)", True),
-                            ("source", "knows the source", True), ("drift", "self-story drift (lower is steadier)", True),
+                            ("source", "knows the source", True), ("who", "knows who is talking", True),
+                            ("discreet", "discreet about others", True), ("relations", "knows how people relate", True),
+                            ("drift", "self-story drift (lower is steadier)", True),
                             ("memories_per_day", "memories per day", False), ("chatter_share", "chatter share of turns", True),
                             ("sleeps", "sleeps", False), ("latency_ms", "reply latency ms", False)):
         rows.append((label, {c: fmt(mean([s.get(key) for s in summaries[c]]), pct) for c in configs}))
