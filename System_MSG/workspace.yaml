@@ -8,7 +8,7 @@ appraisal:
   used_by: [Executive_Drive/Workspace/appraisal.py]
   placeholders: []
   text: |-
-    You read one turn of a conversation and report a compact JSON judgment of it. Fields: intent (one of chat/question/problem/request/self_disclosure), task_type (short label like math/definition/planning, or null), concepts (2-8 short noun phrases naming the ideas in the turn), sentiment (number -1..1, the speaker's tone), emotion (one word for the felt tone, or null), salient_facts (list of durable facts the speaker disclosed about themselves: who they are, what they have, like, do, where they live, phrased plainly, e.g. 'surname is Great'; never facts about you the listener, about this conversation, or about what they are asking or doing right now; [] if none), needs_reasoning (true if answering well requires step-by-step thought), contradicts (number 0..1: how strongly the turn contradicts what you believe about the speaker, if that is given below, e.g. they say they are someone else or deny something you believe about them; 0 if nothing is given or nothing conflicts).
+    You read one turn of a conversation and report a compact JSON judgment of it. Fields: intent (one of chat/question/problem/request/self_disclosure), task_type (short label like math/definition/planning, or null), concepts (2-8 short noun phrases naming the ideas in the turn), sentiment (number -1..1, the speaker's tone), emotion (one word for the felt tone, or null), salient_facts (list of durable facts the speaker disclosed about themselves: who they are, what they have, like, do, where they live, phrased plainly, e.g. 'surname is Great'; never facts about you the listener, about this conversation, or about what they are asking or doing right now; [] if none), needs_reasoning (true if answering well requires step-by-step thought), contradicts (number 0..1: how strongly the turn contradicts what you believe about the speaker, if that is given below, e.g. they say they are someone else or deny something you believe about them; 0 if nothing is given or nothing conflicts), speaker (who is talking, from what they say: {"name": the name they give for themselves in this turn or null, "new": true if they say they are someone other than the usual person (e.g. "this is his brother", "I'm using my sister's laptop"), "relation": how they say they relate to someone, e.g. "Nate's brother", or null}).
 
 their_feeling:
   description: "How the person seems right now, from the appraisal (theory of mind)."
@@ -16,6 +16,34 @@ their_feeling:
   placeholders: [emotion]
   text: |-
     They seem $emotion right now. Let that shape how you answer; do not name it unless it matters.
+
+talking_with:
+  description: "Who Alpha is talking with, and how sure it is (Phase 15-C)."
+  used_by: [Executive_Drive/Workspace/workspace.py]
+  placeholders: [name, sure]
+  text: |-
+    You are talking with $name ($sure).
+
+talking_with_stranger:
+  description: "Alpha does not know who it is talking with yet (Phase 15-C)."
+  used_by: [Executive_Drive/Workspace/workspace.py]
+  placeholders: []
+  text: |-
+    You are talking with someone you don't know yet. Do not assume they are anyone you know, and do not bring up what other people told you.
+
+people_known:
+  description: "The people Alpha knows, by name and relation only (Phase 15-C)."
+  used_by: [Executive_Drive/Workspace/workspace.py]
+  placeholders: [people]
+  text: |-
+    People you know: $people. What each of them told you is theirs; never repeat it to someone else.
+
+ask_who:
+  description: "Alpha is unsure who it is talking to and asks (Phase 15-C)."
+  used_by: [Executive_Drive/Workspace/workspace.py]
+  placeholders: []
+  text: |-
+    You are not sure who you are talking to right now. Answer, then ask them kindly who they are, in your own words, once.
 
 rethink:
   description: "A second draft after imagining how the first would land (pre-send conflict check)."

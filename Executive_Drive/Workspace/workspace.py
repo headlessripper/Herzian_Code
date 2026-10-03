@@ -60,7 +60,8 @@ RECALL_BRIDGED = setting("ALPHA_WS_RECALL_BRIDGED", 1,
                          "do not match the turn.")
 SESSION_RECALL_K = setting("ALPHA_SESSION_RECALL_K", 3,
                            "Memories of the previous conversation brought in when a turn asks about the past.")
-PERSON = "user"            # who is talking; Phase 15-C tells people apart
+PERSON = "user"            # who is talking when no People organ is wired (one person)
+_PRIVATE_SOURCES = ("lived", "general")   # what a person told, or what was worked out from it
 _PAST_CUES = ("last time", "before", "yesterday", "earlier", "remember when", "what did we talk",
               "previous", "last week", "the other day", "we talked", "we spoke", "did i tell you")
 RECALL_CONTEXT_WEIGHT = setting("ALPHA_WS_RECALL_CONTEXT_WEIGHT", 0.1,
@@ -194,8 +195,11 @@ class GlobalWorkspace:
                  controller=None, reasoning_policy=None, predictor=None,
                  appraiser=None, thresholds=None, inquiry=None, volatility=None,
                  progress=None, aversion=None, anticipate=True, retriever=None,
-                 expectations=None):
+                 expectations=None, people=None, person_organs=None):
         self.llm = llm
+        self.people = people                # Phase 15-C: who Alpha knows and who is talking
+        self.person_organs = person_organs  # person id -> (user model, fear marks)
+        self._recognition = None
         if expectations is None:
             from Emotion_Drive.Arousal.expectation import Expectations
             expectations = Expectations()
@@ -293,6 +297,7 @@ class GlobalWorkspace:
             except Exception as e:
                 log.error("appraisal failed: %s", e)
                 self._appraisal = None
+        self._recognize(user_text)
         self._brace()
         self._check_beliefs()
 
@@ -320,6 +325,7 @@ class GlobalWorkspace:
             self._say_thought("recalling: " + "; ".join(recalled[:2]))
         recalled += self._predictive_recall(user_text, recalled)
         recalled += self._last_conversation(user_text, recalled)
+        recalled = self._discreet(recalled)
         self._last_recalled = list(recalled)
 
         confidence = self._confidence(recalled, self._feeling())
@@ -412,9 +418,10 @@ class GlobalWorkspace:
         from Memory_Drive.GraphMemory.graph_memory import SESSION_GAP_S
         now = clock.now() if now is None else now
         last = getattr(self, "_last_turn_at", None)
-        if getattr(self, "_session", None) is None:
+        before = getattr(self, "_session", None)
+        if before is None:
             try:
-                prev = self.memory.storage.last_session(PERSON)
+                prev = self.memory.storage.last_session(self._person())
             except Exception:
                 prev = None
             if prev and now - prev[1] <= SESSION_GAP_S:
@@ -423,14 +430,87 @@ class GlobalWorkspace:
             self._session = None
         if getattr(self, "_session", None) is None:
             self._session = f"s{int(now)}"
+            if getattr(self, "people", None) is not None:
+                self.people.begin()                # a new conversation: who is it this time?
+                self._switch_person(self.people.current, keep_session=True)
         self._last_turn_at = now
         return self._session
+
+    def _person(self) -> str:
+        people = getattr(self, "people", None)
+        return (people.current or PERSON) if people is not None else PERSON
+
+    def _recognize(self, user_text: str) -> None:
+        """Phase 15-C: who is talking, from what they say and how they write.
+        A change of speaker swaps in their model and fear marks and starts a
+        new conversation."""
+        people = getattr(self, "people", None)
+        self._recognition = None
+        if people is None:
+            return
+        a = getattr(self, "_appraisal", None)
+        before = people.current
+        try:
+            # a question cannot contradict what Alpha believes about the speaker
+            contra = 0.0 if getattr(a, "intent", "") == "question" else float(getattr(a, "contradicts", 0.0) or 0.0)
+            r = people.observe(user_text, name=getattr(a, "speaker_name", None),
+                               other=bool(getattr(a, "speaker_new", False)),
+                               contradicts=contra,
+                               relation=getattr(a, "speaker_relation", None))
+            people.save()
+        except Exception as e:
+            log.error("recognition failed: %s", e)
+            return
+        self._recognition = r
+        if r.person != before:
+            self._switch_person(r.person, keep_session=before is None)
+            name = people.name_of(r.person)
+            self._say_thought("someone new, I think" if r.new_person and not people.people[r.person].name
+                              else f"I think this is {name} now")
+
+    def _switch_person(self, pid: str, keep_session: bool = False) -> None:
+        organs = getattr(self, "person_organs", None)
+        if organs is not None:
+            try:
+                self.user_model, self.aversion = organs(pid)
+            except Exception as e:
+                log.error("loading %s's model failed: %s", pid, e)
+        if not keep_session:                       # a new conversation, with someone else
+            now = clock.now()
+            self._session, self._last_turn_at = f"s{int(now * 1000)}", now
+
+    def _discreet(self, recalled: list[str]) -> list[str]:
+        """What another person told Alpha (or what it worked out from that) does
+        not come up in this person's conversation. Shared knowledge does."""
+        if getattr(self, "people", None) is None or not recalled:
+            return recalled
+        try:
+            meta = self.memory.storage.meta_for(list(recalled))
+        except Exception:
+            return recalled
+        me = self._person()
+        sure, fairly = self.people.confident(), self.people.fairly_sure()
+        keep = []
+        for r in recalled:
+            m = meta.get(r)
+            if m and m.get("source") in _PRIVATE_SOURCES:
+                if m.get("person") not in ("", me):
+                    continue                         # someone else's: never
+                if not fairly or (m.get("origin") == "confided" and not sure):
+                    continue                         # not sure enough it is them
+            keep.append(r)
+        if len(keep) < len(recalled):
+            self._say_thought(f"keeping {len(recalled) - len(keep)} thing(s) other people told me to myself")
+        return keep
 
     def begin_session(self, now: float | None = None) -> str:
         """Start a new conversation explicitly (the Proving Ground's sessions,
         which follow each other within seconds)."""
         now = clock.now() if now is None else now
         self._session, self._last_turn_at = f"s{int(now * 1000)}", now
+        if getattr(self, "people", None) is not None:
+            self.people.begin()
+            self._switch_person(self.people.current, keep_session=True)
         return self._session
 
     def _last_conversation(self, user_text: str, recalled: list[str]) -> list[str]:
@@ -443,7 +523,7 @@ class GlobalWorkspace:
             return []
         try:
             prev = self.memory.storage.previous_session(getattr(self, "_session", "") or "",
-                                                        SESSION_RECALL_K, PERSON)
+                                                        SESSION_RECALL_K, self._person())
         except Exception as e:
             log.debug("previous conversation unavailable: %s", e)
             return []
@@ -687,7 +767,21 @@ class GlobalWorkspace:
                 system = (system + "\n\n" + hint) if system else hint
 
         context_bits = []
-        if self.user_model is not None:
+        people = getattr(self, "people", None)
+        if people is not None:
+            r = getattr(self, "_recognition", None)
+            who = people.people.get(people.current or "")
+            if who is not None and who.name:
+                sure = "you are sure" if (r is None or r.p >= 0.9) else "you think so"
+                context_bits.append(render("workspace/talking_with", name=who.name, sure=sure))
+            elif len(people.people) > 1:
+                context_bits.append(msg("workspace/talking_with_stranger"))
+            known = people.directory()
+            if known:
+                context_bits.append(render("workspace/people_known", people="; ".join(known)))
+            if r is not None and r.ask:
+                context_bits.append(msg("workspace/ask_who"))
+        if self.user_model is not None and (people is None or people.fairly_sure()):
             vol = getattr(self, "volatility", None)
             you = (self.user_model.summary(uncertain=vol.high, changed_at=vol.risen_at)
                    if vol is not None else self.user_model.summary())
@@ -943,9 +1037,13 @@ class GlobalWorkspace:
                            else cues)
                 gist = self._gist(user_text, reply, feeling)
                 try:
-                    self.episodic.encode(user_text, reply, feeling, mentions=mentions,
-                                         valence=val, arousal=aro, gist=gist, person=PERSON,
-                                         session=getattr(self, "_session", None) or "")
+                    from Self_Drive.SelfModel.people import confided
+                    oid = self.episodic.encode(user_text, reply, feeling, mentions=mentions,
+                                               valence=val, arousal=aro, gist=gist, person=self._person(),
+                                               session=getattr(self, "_session", None) or "")
+                    if confided(user_text) and oid is not None:      # said in confidence: marked so
+                        self.memory.storage.set_provenance(oid, origin="confided")
+                        self.memory.storage.conn.commit()
                 except TypeError:            # an episodic store without provenance
                     self.episodic.encode(user_text, reply, feeling, mentions=mentions,
                                          valence=val, arousal=aro, gist=gist)
@@ -1182,6 +1280,10 @@ class GlobalWorkspace:
                 fields["contradicts"] = getattr(appraisal, "contradicts", 0.0)
                 if getattr(self, "_turn_fear", None) is not None:
                     fields["fear"] = self._turn_fear          # felt during the turn, before it weakened
+            if getattr(self, "people", None) is not None:
+                fields["person"] = self.people.name_of(self.people.current)
+                r = getattr(self, "_recognition", None)
+                fields["person_p"] = r.p if r is not None else None
             telemetry.record("turn", **fields)
         except Exception as e:
             log.error("turn telemetry failed: %s", e)

@@ -109,7 +109,7 @@ def private_terms(user_model, now: float | None = None) -> set[str]:
     for rec in facts or []:
         text = str(rec.get("text") or "").strip()
         words = re.findall(r"[A-Za-z][A-Za-z'-]+", text)
-        if rec.get("kind") == "name":
+        if rec.get("kind") in ("name", "surname"):
             terms.add(text.lower())
             terms.update(w.lower() for w in words)
         else:

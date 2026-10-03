@@ -464,6 +464,13 @@
     C.lineChart($("#memory-source-chart"), [{ name: "lived", values: m.src_lived }, { name: "read", values: m.src_read },
       { name: "looked up", values: m.src_web }, { name: "daydreams", values: m.src_dream },
       { name: "worked out", values: m.src_general }], opts(m.ts, { yMin: 0, empty: "No sleep in this window." }));
+    const pp = b.people || { known: [] };
+    $("#people-now").textContent = pp.now ? `Talking with ${pp.now}` + (pp.sure != null ? ` (${Math.round(pp.sure * 100)}% sure)` : "") : "";
+    $("#people-list").innerHTML = pp.known.length
+      ? `<table class="list"><tr><th>who</th><th>relation</th><th>memories</th><th>writing samples</th><th>last seen</th></tr>` +
+        pp.known.map(p => `<tr><td>${esc(p.name)}</td><td>${esc((p.relations || []).join(", "))}</td><td>${p.memories}</td>` +
+          `<td>${p.style_n}</td><td>${p.last_seen ? new Date(p.last_seen * 1000).toLocaleString() : ""}</td></tr>`).join("") + "</table>"
+      : '<div class="empty">Nobody yet.</div>';
     $("#fear-bars").innerHTML = barRows(b.fear, r => r.concept, r => r.fear, r => r.fear > 0 ? C.fmt(r.fear) : "faded")
       || '<div class="empty">Nothing has hurt yet.</div>';
     $("#reading-bars").innerHTML = barRows(b.reading, r => r.book, r => r.of ? r.read / r.of : 0,

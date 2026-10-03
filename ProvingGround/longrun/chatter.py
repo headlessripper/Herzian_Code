@@ -5,6 +5,7 @@ that a life's facts are about (the caller passes them as `avoid`)."""
 from __future__ import annotations
 
 import random
+import re
 
 _NAMES = ["Tunde", "Amaka", "Kemi", "Femi", "Ngozi", "Ifeanyi", "Zainab", "Chinedu", "Bola", "Musa"]
 _PLACES = ["the market", "church", "the office", "the gym", "my friend's house", "the bank", "the mall"]
@@ -25,6 +26,17 @@ TEMPLATES = {
     "music": ["I've had the same song stuck in my head all day.", "Went to a small concert at {place}.",
               "Trying to learn the guitar again."],
 }
+
+
+def stylize(text: str, style: str) -> str:
+    """How a person writes. casual: lowercase, no apostrophes, "u"/"ur", no full stop."""
+    if style != "casual":
+        return text
+    t = text.lower().replace("'", "").replace("’", "")
+    t = re.sub(r"\byou\b", "u", t)
+    t = re.sub(r"\byour\b", "ur", t)
+    t = re.sub(r"\bare\b", "r", t)
+    return t.rstrip(".")
 
 
 def line(rng: random.Random, topic: str, avoid: set[str] = frozenset()) -> str:

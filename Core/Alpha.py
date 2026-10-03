@@ -308,7 +308,7 @@ CONSOLIDATION_PASSES = ("decay", "autobiography", "replay", "generalize",
                         "prune", "read", "hierarchy", "pc_replay", "dream")
 # Organs the Proving Ground can switch off through the workspace's None-seams.
 ABLATABLE = frozenset({"appraiser", "predictor", "affect", "graph_recall", "reading", "lookup",
-                       "volatility", "progress", "aversion", "anticipation", "retriever"})
+                       "volatility", "progress", "aversion", "anticipation", "retriever", "people"})
 
 
 
@@ -393,6 +393,7 @@ class Brain:
         from Self_Drive.SelfModel.autobiography import Autobiography
         self.self_model = SelfModel()
         self.user_model = UserModel.load(state_path("alpha_user_model.json"))
+        self._init_people()
         self.autobiography = Autobiography.load(state_path("alpha_autobiography.json"))
         
         # Phase 3 Motivation & Imagination: drives, imagination, gated agency.
@@ -751,7 +752,11 @@ class Brain:
         if inq is None:
             return None
         from Executive_Drive.Inquiry import private_terms
-        terms = private_terms(getattr(self, "user_model", None), now)
+        terms = set()
+        for um in self._all_user_models():             # every person's name and facts stay private
+            terms |= set(private_terms(um, now))
+        if getattr(self, "people", None) is not None:
+            terms |= {p.name.lower() for p in self.people.people.values() if p.name}
         with self.mind_lock:
             r = self.inquirer.resolve(inq, terms, now=now,
                                       on_query=lambda q: _ui("thought", f"looking up: {q}"))
@@ -784,6 +789,40 @@ class Brain:
             line = self.workspace.self_initiate(seed)
         if line:
             self.say(line)
+
+    def _init_people(self):
+        """Phase 15-C: the people Alpha knows. The one "user" of earlier phases
+        becomes the first person (their model, fears and memories move with them)."""
+        self.people, self._person_cache = None, {}
+        if "people" in getattr(self, "ablate", frozenset()):
+            return
+        try:
+            from Self_Drive.SelfModel.people import People
+            ppl = People.load(state_path("people.json"))
+            ppl.migrate(state_dir(), state_path("alpha_user_model.json"), state_path("alpha_aversion.json"),
+                        memory=self.mind.memory if self.mind is not None else None)
+            self.people = ppl
+            self.user_model = self._person_organs(ppl.current)[0]
+        except Exception as e:
+            logging.error(f"People unavailable, one user only: {e}")
+            self.people = None
+
+    def _person_organs(self, pid):
+        """(user model, fear marks) of one person, loaded once."""
+        if pid not in self._person_cache:
+            from Self_Drive.SelfModel.user_model import UserModel
+            um = UserModel.load(self.people.file_for(pid, "user_model.json"))
+            av = None
+            if "aversion" not in getattr(self, "ablate", frozenset()):
+                from Emotion_Drive.Affect.aversion import AversionMemory
+                av = AversionMemory.load(self.people.file_for(pid, "aversion.json"))
+            self._person_cache[pid] = (um, av)
+        return self._person_cache[pid]
+
+    def _all_user_models(self):
+        if getattr(self, "people", None) is None:
+            return [getattr(self, "user_model", None)]
+        return [self._person_organs(pid)[0] for pid in self.people.people]
 
     def _organ(self, name: str):
         """Phase 11's small organs, each loaded from state unless ablated."""
@@ -881,10 +920,13 @@ class Brain:
                 thresholds=thresholds,
                 volatility=self._organ("volatility"),
                 progress=self._organ("progress"),
-                aversion=self._organ("aversion"),
+                aversion=(self._person_organs(self.people.current)[1] if getattr(self, "people", None)
+                          else self._organ("aversion")),
                 anticipate="anticipation" not in ablate,
                 expectations=Expectations.load(state_path("alpha_expectations.json")),
                 retriever=self._organ("retriever"),
+                people=getattr(self, "people", None),
+                person_organs=self._person_organs if getattr(self, "people", None) else None,
             )
             if "graph_recall" in ablate:
                 _silence_recall(self.workspace)
@@ -907,6 +949,12 @@ class Brain:
         try:
             if getattr(self, "user_model", None) is not None:
                 self.user_model.save()
+            for um, av in getattr(self, "_person_cache", {}).values():
+                um.save()
+                if av is not None:
+                    av.save()
+            if getattr(self, "people", None) is not None:
+                self.people.save()
             if getattr(self, "autobiography", None) is not None:
                 self.autobiography.save()
         except Exception as e:
@@ -1139,15 +1187,22 @@ class Brain:
         if "generalize" not in skip:
             try:
                 # Generalize: distill repeated recent episodes into 0-2 durable facts.
-                recent_text = "\n".join(f"- {e.text}" for e in epi.recent(k=GENERALIZE_EPISODES, lived_only=True))
+                # Per person (15-C): what is worked out from someone's moments is theirs.
+                by_person: dict = {}
+                for e in epi.recent(k=GENERALIZE_EPISODES, lived_only=True):
+                    by_person.setdefault(e.person, []).append(e.text)
                 learned = 0
-                if recent_text.strip():
+                for person, moments in by_person.items():
+                    recent_text = "\n".join(f"- {t}" for t in moments)
+                    if not recent_text.strip():
+                        continue
                     facts = local_llm_chat(render("core/generalize", moments=recent_text))
                     for line in (facts or "").splitlines():
                         fact = line.strip("-* ").strip()
                         if fact and fact.lower() != "none" and len(fact) > GENERALIZE_MIN_FACT_CHARS:
                             kws = [w for w in re.findall(r"[a-zA-Z]{4,}", fact.lower())][:GENERALIZE_MAX_KEYWORDS]
-                            self.mind.memory.remember(fact, mentions=kws or None, source="general")
+                            self.mind.memory.remember(fact, mentions=kws or None, source="general",
+                                                      person=person or "")
                             learned += 1
                 stats["facts"] = learned
             except Exception as e:

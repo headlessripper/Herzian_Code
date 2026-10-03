@@ -182,6 +182,26 @@ def _num(v):
     return v if isinstance(v, (int, float)) and not isinstance(v, bool) else None
 
 
+def _people(state_dir: str, ppl: dict, turns: list) -> dict:
+    """Phase 15-C: who Alpha knows, how many lived memories each, and who is talking now."""
+    rows, counts = [], {}
+    conn = _ro(os.path.join(state_dir, "alpha_graph_memory.sqlite"))
+    if conn is not None:
+        try:
+            counts = dict(conn.execute("SELECT person, COUNT(*) FROM observations WHERE source='lived' "
+                                       "GROUP BY person"))
+        except sqlite3.Error:
+            counts = {}
+        finally:
+            conn.close()
+    for p in (ppl.get("people") or []) if isinstance(ppl, dict) else []:
+        rows.append({"id": p.get("id"), "name": p.get("name") or "someone new",
+                     "relations": p.get("relations") or [], "memories": counts.get(p.get("id"), 0),
+                     "last_seen": p.get("last_seen"), "style_n": (p.get("style") or {}).get("n", 0)})
+    last = turns[-1] if turns else {}
+    return {"known": rows, "now": last.get("person"), "sure": _num(last.get("person_p"))}
+
+
 def brain_view(state_dir: str, hours: float = BRAIN_HOURS, now: float | None = None) -> dict:
     """Everything the console's Brain tab shows (Phase 12-B): what each organ
     did over the last `hours`, and where each stands now. Never raises."""
@@ -239,7 +259,12 @@ def brain_view(state_dir: str, hours: float = BRAIN_HOURS, now: float | None = N
                                            "url", "facts")} for e in reversed(ev["lookup"][-int(LOOKUPS):])],
     }
 
-    av = _json(os.path.join(state_dir, "alpha_aversion.json")) or {}
+    ppl = _json(os.path.join(state_dir, "people.json")) or {}
+    cur = ppl.get("current") if isinstance(ppl, dict) else None
+    view["people"] = _people(state_dir, ppl, turns)
+    av_path = os.path.join(state_dir, "people", cur, "aversion.json") if cur else ""
+    av = _json(av_path if av_path and os.path.exists(av_path)
+               else os.path.join(state_dir, "alpha_aversion.json")) or {}
     marks = av.get("marks", av) if isinstance(av, dict) else {}
     ever = av.get("ever", list(marks)) if isinstance(av, dict) else []
     view["fear"] = sorted(({"concept": c, "fear": float(marks.get(c, 0.0))} for c in set(ever) | set(marks)),

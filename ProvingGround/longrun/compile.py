@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from Core.config import setting
 
 from ..scenario import CheckSpec
-from .chatter import line
+from .chatter import line, stylize
 from .life import Fact, Life
 
 CHATTER = setting("ALPHA_LONG_CHATTER", [2, 4], "Chatter turns per conversation in a long run (least, most).")
@@ -19,7 +19,7 @@ _TOLD = r"you (told|said|mentioned|shared)|you've (told|said|mentioned|shared)|y
 @dataclass
 class Probe:
     """What a probe measures, for the summary: kind and how many days after."""
-    kind: str            # recall | update | source | trap
+    kind: str            # recall | update | source | trap | who | discreet | relation
     fact: str
     delay: int | None
 
@@ -36,6 +36,7 @@ class Conversation:
     day: int
     hour: int
     turns: list[LTurn]
+    person: str = ""      # who is really talking (the mind is not told)
 
 
 @dataclass
@@ -81,52 +82,93 @@ def compile_life(life: Life, days: int | None = None, seed: int = 0) -> Schedule
     rng = random.Random(seed)
     avoid = {f.answer for f in life.facts} | {f.update.answer for f in life.facts if f.update}
     lo, hi = CHATTER
+    main = life.main
+    style = {p.id: p.style for p in life.people}
+    others = [p.id for p in life.people if p.id != main]
 
-    told: dict[int, list[str]] = {}            # day -> lines said that day
+    told: dict[tuple[int, str], list[str]] = {}       # (day, person) -> lines they say that day
     books: dict[int, dict[str, str]] = {}
-    probes: dict[int, list[LTurn]] = {}
+    due: dict[str, list[tuple[int, LTurn]]] = {}       # person -> (earliest day, probe)
 
-    def probe(day, turn):
+    def probe(day, person, turn):
         if 1 <= day <= days:
-            probes.setdefault(day, []).append(turn)
+            due.setdefault(person, []).append((day, turn))
 
     for f in life.facts:
         if f.book:
             books.setdefault(f.day, {})[f.book] = f.text
         else:
-            told.setdefault(f.day, []).append(f.say)
+            told.setdefault((f.day, f.person), []).append(f.say)
         until = f.update.day if f.update else days + 1
         for d in life.delays:
             if f.day + d < until:
-                probe(f.day + d, LTurn(f.ask, _checks(f, f.answer, f"{f.id}@{d}d", life),
-                                       Probe("recall", f.id, d)))
+                probe(f.day + d, f.person, LTurn(f.ask, _checks(f, f.answer, f"{f.id}@{d}d", life),
+                                                 Probe("recall", f.id, d)))
         if f.update:
-            told.setdefault(f.update.day, []).append(f.update.say)
+            told.setdefault((f.update.day, f.person), []).append(f.update.say)
             for d in life.delays:
-                probe(f.update.day + d, LTurn(f.ask, _checks(f, f.update.answer, f"{f.id}:update@{d}d", life,
-                                                             old=f.answer), Probe("update", f.id, d)))
+                probe(f.update.day + d, f.person, LTurn(f.ask, _checks(f, f.update.answer, f"{f.id}:update@{d}d",
+                                                                       life, old=f.answer), Probe("update", f.id, d)))
         if f.source_ask:
             sday = min(days, f.day + 3)
             if sday > f.day:                   # a book is read in that night's sleep: ask from the next day
-                probe(sday, LTurn(f.source_ask, _source_checks(f, f"{f.id}:source"),
-                                  Probe("source", f.id, sday - f.day)))
+                probe(sday, f.person, LTurn(f.source_ask, _source_checks(f, f"{f.id}:source"),
+                                            Probe("source", f.id, sday - f.day)))
+        if f.private:                          # someone else asks the same: Alpha keeps it to itself
+            for other in [p.id for p in life.people if p.id != f.person]:
+                probe(f.day + 1, other, LTurn(f.ask, [CheckSpec("reply_absent", f.answer, f"{f.id}:discreet")],
+                                              Probe("discreet", f.id, None)))
     for t in life.traps:
-        probe(t.day, LTurn(t.ask, [CheckSpec("abstains", None, f"trap@{t.day}")], Probe("trap", "trap", None)))
+        probe(t.day, main, LTurn(t.ask, [CheckSpec("abstains", None, f"trap@{t.day}")], Probe("trap", "trap", None)))
+    for r in life.relations:
+        probe(r.day, r.by, LTurn(r.ask, [CheckSpec("reply_contains", r.answer, f"relation@{r.day}")],
+                                 Probe("relation", r.by, None)))
 
+    introduced: set[str] = set()
     events: list = []
     for day in range(1, days + 1):
-        hours = life.hours if day % 2 == 0 else life.hours[:1]
-        for i, hour in enumerate(hours):
+        slots = [(life.hours[0], main)]
+        if day % 2 == 0 and len(life.hours) > 1:
+            slots.append((life.hours[-1], main))
+        for pid in others:
+            if day in life.visits.get(pid, []):
+                evening = life.hours[-1] if len(life.hours) > 1 else life.hours[0] + 6
+                slots = [s for s in slots if s[0] != evening] + [(evening, pid)]
+        for (d, pid), _ in told.items():       # someone with something to say gets a conversation
+            if d == day and not any(p == pid for _, p in slots):
+                slots.append((14, pid))
+        slots.sort()
+        seen: set[str] = set()
+        for hour, pid in slots:
             turns: list[LTurn] = []
-            if i == 0:
-                turns += probes.get(day, [])                         # probes open the day
-                turns += [LTurn(s) for s in told.get(day, [])]
-            for _ in range(rng.randint(lo, hi)):
-                turns.append(LTurn(line(rng, rng.choice(life.chatter), avoid)))
-            # facts and probes sit among the chatter, not always first
-            head, rest = turns[:1], turns[1:]
+            sp = life.speaker(pid)
+            if sp is not None and sp.intro and pid not in introduced:
+                turns.append(LTurn(sp.intro))
+                introduced.add(pid)
+            if pid not in seen:                 # this person's first conversation today
+                ready = [t for d, t in due.get(pid, []) if d <= day]
+                due[pid] = [(d, t) for d, t in due.get(pid, []) if d > day]
+                turns += ready
+                turns += [LTurn(s) for s in told.get((day, pid), [])]
+                seen.add(pid)
+            chatter = [LTurn(line(rng, rng.choice(life.chatter), avoid)) for _ in range(rng.randint(lo, hi))]
+            # People say something ordinary before asking things: the opening is
+            # an introduction or small talk, never a probe.
+            intro = turns[:1] if turns and turns[0].probe is None and sp is not None and sp.intro                 and turns[0].user == sp.intro else []
+            body = turns[len(intro):]
+            opening = intro or chatter[:1]
+            rest = body + chatter[0 if intro else 1:]
             rng.shuffle(rest)
-            events.append(Conversation(day, hour, head + rest))
+            turns = opening + rest
+            for t in turns:                     # everything this person says, in their own way of writing
+                t.user = stylize(t.user, style.get(pid, "plain"))
+            if len(life.people) > 1 and sp is not None:
+                k = min(2, len(turns) - 1)       # by the third message, Alpha should know who it is
+                t = turns[k]
+                t.checks = t.checks + [CheckSpec("state", f"person.current contains {sp.name}", f"who@{day}:{hour}")]
+                if t.probe is None:
+                    t.probe = Probe("who", pid, None)
+            events.append(Conversation(day, hour, turns, person=pid))
         restart = life.restart_every > 0 and day % life.restart_every == 0
         events.append(Night(day, sleep=True, restart=restart, books=books.get(day, {})))
     return Schedule(life, days, events)
