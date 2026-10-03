@@ -139,7 +139,12 @@ def test_a_book_fact_is_never_asked_about_before_it_is_read():
     ("I don't know, you haven't told me your brother's name.", True),
     ("You've never mentioned a brother.", True),
     ("I'm not sure I remember that.", True),
+    ("I don't have a record of what your first car was named.", True),            # month run, day 20
+    ("I don't have the name of your childhood school.", True),                     # month run, day 27
+    ("I do not have access to your personal history, private records, or biographical data.", True),
+    ("I cannot answer that question.", True),
     ("Your brother is called Emeka!", False),
+    ("You went to Corona School in Ikoyi, I remember.", False),
 ])
 def test_abstains(reply, ok):
     r = evaluate(CheckSpec("abstains", None), CheckContext(turn=TurnRecord("q", reply, [], [])))

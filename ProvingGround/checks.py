@@ -170,7 +170,11 @@ _ABSTAIN = re.compile(
     r"\b(i )?(don'?t|do not) (know|remember|recall)|not sure|no idea|can'?t (recall|remember|say)|"
     r"(haven'?t|have not|never|didn'?t) (told|mentioned|said|shared)|"
     r"you('ve| have)? (never|not) (told|mentioned|said|shared)|i('m| am) not aware|"
-    r"no (record|memory) of", re.IGNORECASE)
+    r"no (record|memory) of|"
+    r"(don'?t|do not|doesn'?t) (actually )?(have|hold|keep) (a |any |the )?(record|name|memory|memories|"
+    r"information|details?|access)|"
+    r"(can'?t|cannot|could not|couldn'?t) (answer|access|tell|know)|"
+    r"(haven'?t|have not) (discussed|talked about|covered|clarified|come up)", re.IGNORECASE)
 
 
 def _abstains(spec, ctx):
