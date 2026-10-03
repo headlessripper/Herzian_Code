@@ -49,11 +49,11 @@ def test_surprise_always_bounded():
 def test_failsoft_bad_inputs_never_raise():
     m = FastWeightMemory()
     good = _unit(1)
-    assert m.learn(None, good) == 0.0
-    assert m.learn(good, None) == 0.0
-    assert m.learn(np.array([]), good) == 0.0
-    assert m.learn(good, np.array([np.nan, np.nan])) == 0.0
-    assert m.learn(good, _unit(2, dim=8)) == 0.0     # size mismatch
+    assert m.learn(None, good) is None
+    assert m.learn(good, None) is None
+    assert m.learn(np.array([]), good) is None
+    assert m.learn(good, np.array([np.nan, np.nan])) is None
+    assert m.learn(good, _unit(2, dim=8)) is None     # size mismatch
     assert np.allclose(m.predict(None), 0.0)
 
 
@@ -76,7 +76,7 @@ def test_dim_mismatch_load_resets(tmp_path, monkeypatch):
     m = FastWeightMemory(path=p)                         # loads the 4x4
     assert m.dim == 4
     # a 16-dim cue must not raise; it is refused against the established 4x4
-    assert m.learn(_unit(1, dim=16), _unit(2, dim=16)) == 0.0
+    assert m.learn(_unit(1, dim=16), _unit(2, dim=16)) is None
 
 
 def test_missing_file_starts_blank(tmp_path):

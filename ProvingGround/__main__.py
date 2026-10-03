@@ -6,6 +6,9 @@
   python -m ProvingGround run --tier climb [--configs map_organs,predictive_organs] [--trials N] [--watch]
   python -m ProvingGround run --tier transfer [--configs predictive_organs,predictive_fused] [--trials N] [--watch]
   python -m ProvingGround run --tier long [--life month] [--days N] [--configs full,bare_llm] [--trials N]
+  python -m ProvingGround fork NAME | promote NAME
+  python -m ProvingGround practice --fork NAME [--days 30] [--people 3] [--turns 6] [--partner Alpha.gguf]
+  python -m ProvingGround health [--fork NAME | --live]
   python -m ProvingGround report [--run ID]
   python -m ProvingGround list
 
@@ -69,7 +72,60 @@ def main(argv=None) -> int:
     g.add_argument("fork")
     g.add_argument("--stages", type=int, default=1)
     g.add_argument("--no-gate", action="store_true", help="skip the before/after scenario gate")
+    f = sub.add_parser("fork", help="copy the live mind into ProvingGround/forks/NAME")
+    f.add_argument("name")
+    pr = sub.add_parser("promote", help="back up live state, then copy a fork over it (Alpha must be stopped)")
+    pr.add_argument("name")
+    pc = sub.add_parser("practice", help="a partner model plays people who talk with a fork (Phase 15-P)")
+    pc.add_argument("--fork", required=True)
+    pc.add_argument("--days", type=int, default=30)
+    pc.add_argument("--people", type=int, default=3, help="how many of the personas take part")
+    pc.add_argument("--turns", type=int, default=6, help="messages per conversation")
+    pc.add_argument("--partner", default=None, help="the partner GGUF (default ALPHA_PARTNER_MODEL)")
+    pc.add_argument("--url", default=None, help="a llama-server for the partner instead of the GGUF")
+    h = sub.add_parser("health", help="are the organs' signals alive? (read-only)")
+    hg = h.add_mutually_exclusive_group()
+    hg.add_argument("--fork", default=None)
+    hg.add_argument("--live", action="store_true")
     args = ap.parse_args(argv)
+
+    if args.cmd == "fork":
+        from .forks import fork
+        print(f"forked live state to {fork(args.name)}")
+        return 0
+    if args.cmd == "promote":
+        from .forks import promote
+        print(f"promoted {args.name}; the previous live state is backed up in {promote(args.name)}")
+        return 0
+    if args.cmd == "health":
+        from Core.paths import state_dir
+        from .forks import fork_path
+        from .health import health, render
+        where = fork_path(args.fork) if args.fork else state_dir()
+        print(render(health(where), args.fork or "live"))
+        return 0
+    if args.cmd == "practice":
+        from .autobench import cortex_ok
+        from .practice import Partner, practice
+
+        def practice_progress(ev):
+            if ev["event"] == "day":
+                rate = f"{ev['passed']}/{ev['probes']}" if ev["probes"] else "-"
+                print(f"day {ev['day']}: {ev['turns']} messages so far, asked-back facts remembered {rate}",
+                      flush=True)
+            elif ev["event"] == "probe":
+                print(f"  {ev['who']} asked back {ev['fact']}: {'remembered' if ev['ok'] else 'missed'}", flush=True)
+        if not cortex_ok():
+            print("not run: the cortex is unreachable (python -m tools.cortex_server)")
+            return 2
+        r = practice(args.fork, args.days, args.people, args.turns,
+                     partner=Partner(model=args.partner, url=args.url), cortex_check=cortex_ok,
+                     progress=practice_progress)
+        print(f"\nfork {r['fork']}: {r['days']} days lived, {r['turns']} messages, "
+              f"asked-back facts remembered {r['passed']}/{r['probes']}"
+              + (f" (stopped: {r['stopped']})" if r["stopped"] else ""))
+        print(f"next: python -m ProvingGround health --fork {r['fork']}")
+        return 0 if not r["stopped"] else 2
 
     if args.cmd == "grow":
         from .growth import grow

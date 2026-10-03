@@ -54,7 +54,7 @@ def test_reply_aware_cue_predicts_a_user_sized_turn():
     cue = np.concatenate([_unit(rng), _unit(rng)])
     assert pc.predict(cue).shape == (384,)
     assert 0.0 <= pc.learn(cue, _unit(rng)) <= 1.0
-    assert pc.learn(_unit(rng), _unit(rng)) == 0.0       # a 384 cue is rejected
+    assert pc.learn(_unit(rng), _unit(rng)) is None       # a 384 cue is rejected
 
 
 def test_heldout_transitions_are_spread_and_never_trained():

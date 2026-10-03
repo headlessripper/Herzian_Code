@@ -75,11 +75,11 @@ def test_learning_moves_multiple_layers():
 def test_failsoft_bad_inputs_never_raise():
     m = _organ()
     good = _unit(1)
-    assert m.learn(None, good) == 0.0
-    assert m.learn(good, None) == 0.0
-    assert m.learn(np.array([]), good) == 0.0
-    assert m.learn(good, np.array([np.nan] * 384)) == 0.0
-    assert m.learn(good, _unit(2, dim=8)) == 0.0      # size mismatch
+    assert m.learn(None, good) is None
+    assert m.learn(good, None) is None
+    assert m.learn(np.array([]), good) is None
+    assert m.learn(good, np.array([np.nan] * 384)) is None
+    assert m.learn(good, _unit(2, dim=8)) is None      # size mismatch
     assert np.allclose(m.predict(None), 0.0)
 
 

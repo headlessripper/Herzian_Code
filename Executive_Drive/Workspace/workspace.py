@@ -96,6 +96,8 @@ PC_GAP_SCALE_S = setting("ALPHA_WS_PC_GAP_SCALE_S", 86400.0,
 ANTICIPATE_K = setting("ALPHA_ANTICIPATE_K", 2, "Memories fetched by the predictor's anticipation per turn.")
 ANTICIPATE_MIN_SIM = setting("ALPHA_ANTICIPATE_MIN_SIM", 0.35,
                              "Least similarity a memory needs to be fetched by anticipation.")
+ANTICIPATE_MIN_HELDOUT = setting("ALPHA_ANTICIPATE_MIN_HELDOUT", 20,
+                                 "Held-out transitions the predictor needs before its skill is trusted to steer recall.")
 ANTICIPATE_MIN_SKILL = setting("ALPHA_ANTICIPATE_MIN_SKILL", 0.0,
                                "Held-out skill (vs same-as-last) the predictor needs before it steers recall.")
 
@@ -392,7 +394,8 @@ class GlobalWorkspace:
         if anticipate:
             try:
                 skill = self.predictor.heldout_skill() if hasattr(self.predictor, "heldout_skill") else None
-                if skill is not None and skill.get("skill_copy", -1.0) >= ANTICIPATE_MIN_SKILL:
+                if (skill is not None and skill.get("n", 0) >= ANTICIPATE_MIN_HELDOUT
+                        and skill.get("skill_copy", -1.0) >= ANTICIPATE_MIN_SKILL):
                     cue = turn
                     if getattr(self.predictor, "cue_dim", None) == 2 * turn.size:
                         cue = np.concatenate([turn, np.zeros_like(turn)]).astype(np.float32)
@@ -994,8 +997,9 @@ class GlobalWorkspace:
                         learned_surprise = (self.predictor.learn(self._last_cue, cue, context=ctx)
                                             if ctx is not None
                                             else self.predictor.learn(self._last_cue, cue))
-                        self._say_thought(f"surprise {learned_surprise:.2f}")
-                        self._track_volatility(learned_surprise)
+                        if learned_surprise is not None:
+                            self._say_thought(f"surprise {learned_surprise:.2f}")
+                            self._track_volatility(learned_surprise)
                     self._last_cue = self._next_cue(cue, reply)
                     self._last_ctx = (self._mind_state(), clock.now())
                     try:

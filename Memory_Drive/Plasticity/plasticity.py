@@ -86,10 +86,10 @@ class FastWeightMemory:
         c = self._vec(cue)
         t = self._vec(target)
         if c is None or t is None or c.size != t.size:
-            return 0.0
+            return None
         self._ensure(c.size)
         if c.size != self.dim:            # refuse a cue that disagrees with the established matrix
-            return 0.0
+            return None
         pred = self.W @ c
         surprise = self._surprise(pred, t)
         self.W += self.eta * np.outer(t - pred, c)
@@ -103,7 +103,10 @@ class FastWeightMemory:
         if not self.path or self.W is None:
             return
         try:
-            np.savez(self.path, W=self.W, dim=np.int64(self.dim), eta=np.float32(self.eta))
+            tmp = self.path + ".tmp"
+            with open(tmp, "wb") as f:
+                np.savez(f, W=self.W, dim=np.int64(self.dim), eta=np.float32(self.eta))
+            os.replace(tmp, self.path)
         except Exception as e:
             log.error("fastweights save failed: %s", e)
 
