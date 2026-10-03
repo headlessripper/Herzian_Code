@@ -123,6 +123,9 @@ def test_migration_makes_the_old_user_the_first_person(tmp_path):
     assert os.path.exists(tmp_path / "people" / "p1" / "user_model.json")
     assert [o.person for o in mem.storage.all_observations()] == ["p1"]
     assert ppl.migrate(str(tmp_path), str(um), "", memory=mem) is None        # once
+    mem.remember("The user said hi from the old laptop.", source="lived", person="user", session="s2")
+    ppl.migrate(str(tmp_path), str(um), "", memory=mem)                      # older code wrote "user" again
+    assert {o.person for o in mem.storage.all_observations()} == {"p1"}
     mem.close()
 
 

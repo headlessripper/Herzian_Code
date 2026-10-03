@@ -306,8 +306,12 @@ class People:
     def migrate(self, state_dir: str, user_model_file: str, aversion_file: str, memory=None) -> str | None:
         """Phase 15-C, once: the one "user" Alpha knew becomes the first person.
         Their user model and fear marks move into their own folder and their
-        lived memories are relabelled. Returns the person's id (None if nothing to do)."""
+        lived memories are relabelled. Returns the person's id (None if nothing to do).
+        Lived memories still marked "user" (written by a machine running older
+        code) are relabelled to the first person every time."""
         if self.people:
+            first = min(self.people.values(), key=lambda q: q.created).id
+            self._relabel(memory, first)
             return None
         p = self.add(None)
         self.current = p.id
@@ -323,11 +327,16 @@ class People:
                 p.name = names[-1]
         except Exception as e:
             log.debug("migrated person has no name yet: %s", e)
-        if memory is not None:
-            try:
-                memory.storage.conn.execute("UPDATE observations SET person=? WHERE person='user'", (p.id,))
-                memory.storage.conn.commit()
-            except Exception as e:
-                log.error("relabelling lived memories failed: %s", e)
+        self._relabel(memory, p.id)
         self.save()
         return p.id
+
+    @staticmethod
+    def _relabel(memory, pid: str) -> None:
+        if memory is None:
+            return
+        try:
+            memory.storage.conn.execute("UPDATE observations SET person=? WHERE person='user'", (pid,))
+            memory.storage.conn.commit()
+        except Exception as e:
+            log.error("relabelling lived memories failed: %s", e)
