@@ -312,6 +312,7 @@ class People:
         if self.people:
             first = min(self.people.values(), key=lambda q: q.created).id
             self._relabel(memory, first)
+            self._merge_user_model(user_model_file, first)
             return None
         p = self.add(None)
         self.current = p.id
@@ -330,6 +331,27 @@ class People:
         self._relabel(memory, p.id)
         self.save()
         return p.id
+
+    def _merge_user_model(self, src: str, pid: str) -> int:
+        """Facts written to the shared user model by a machine still on older
+        code (the Dell, until it pulls) join the first person's model. Returns
+        how many were new."""
+        dst = self.file_for(pid, "user_model.json")
+        if not dst or not src or not os.path.exists(src):
+            return 0
+        try:
+            from .user_model import UserModel
+            old, mine = UserModel.load(src), UserModel.load(dst)
+            have = {(r.get("kind"), (r.get("text") or "").lower()) for r in mine._facts if isinstance(r, dict)}
+            new = [r for r in old._facts if isinstance(r, dict)
+                   and (r.get("kind"), (r.get("text") or "").lower()) not in have]
+            if new:
+                mine._facts.extend(new)
+                mine.save()
+            return len(new)
+        except Exception as e:
+            log.error("merging the shared user model failed: %s", e)
+            return 0
 
     @staticmethod
     def _relabel(memory, pid: str) -> None:

@@ -44,4 +44,6 @@ def label(meta: dict | None, now: float | None = None, last_conversation: bool =
                 "dream": "my daydream",
                 "general": "I worked out",
                 "self": "from my diary"}.get(src, src)
+    if meta.get("stale"):                      # a value that has since changed
+        return f"({what}, {when}; since changed)" if when else f"({what}; since changed)"
     return f"({what}, {when})" if when else f"({what})"

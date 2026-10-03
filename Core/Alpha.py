@@ -71,6 +71,17 @@ DECAY_FLOOR = setting("ALPHA_CONSOLIDATION_DECAY_FLOOR", 0.05,
                       "Edge weight below which a decayed link is pruned during sleep.")
 DEFAULT_RETENTION = setting("ALPHA_DEFAULT_MEMORY_RETENTION", 0.98,
                             "Per-sleep edge decay factor when no identity/temperament is loaded.")
+CONSOLIDATE_EPISODES = setting("ALPHA_CONSOLIDATE_EPISODES", 40,
+                               "Newest unconsolidated lived episodes per person a sleep looks at.")
+CONSOLIDATE_CLUSTER_SIM = setting("ALPHA_CONSOLIDATE_CLUSTER_SIM", 0.55,
+                                  "Similarity that puts two episodes in the same cluster for consolidation.")
+CONSOLIDATE_MIN_EPISODES = setting("ALPHA_CONSOLIDATE_MIN_EPISODES", 2,
+                                   "Episodes a cluster needs before its lasting fact is taken.")
+CONSOLIDATE_MIN_RECALLS = setting("ALPHA_CONSOLIDATE_MIN_RECALLS", 3,
+                                  "Or: times a cluster's episodes were recalled before its lasting fact is taken.")
+CONSOLIDATE_FADE = setting("ALPHA_CONSOLIDATE_FADE", 0.5,
+                           "Strength kept by an episode once its lasting fact is held (it fades faster).")
+CONSOLIDATE_MAX_TOKENS = setting("ALPHA_CONSOLIDATE_MAX_TOKENS", 300, "Token budget for one consolidation.")
 SLEEP_CHECK_S = setting("ALPHA_SLEEP_CHECK_S", 300.0, "Seconds between checks of whether Alpha needs to sleep.")
 SLEEP_PRESSURE = setting("ALPHA_SLEEP_PRESSURE", 20.0,
                          "Sleep pressure (new experience since the last sleep) that makes Alpha sleep.")
@@ -1080,6 +1091,73 @@ class Brain:
             if self.sleep_due():
                 self.consolidate_once()
 
+    @staticmethod
+    def _clusters(episodes, sim: float) -> list[list]:
+        """Greedy clusters of episodes by meaning (cosine to the cluster's first)."""
+        import numpy as np
+        out: list[list] = []
+        for e in episodes:
+            v = None if e.embedding is None else np.asarray(e.embedding, dtype=np.float32)
+            n = float(np.linalg.norm(v)) if v is not None else 0.0
+            for c in out:
+                head = c[0][1]
+                if v is not None and head is not None and n and float(np.dot(v, head)) / n >= sim:
+                    c.append((e, None))
+                    break
+            else:
+                out.append([(e, None if v is None or not n else v / n)])
+        return [[e for e, _ in c] for c in out]
+
+    def consolidate_people(self) -> int:
+        """Per person: ready clusters of their unconsolidated lived episodes become
+        lasting facts in their model (the cortex states them, given what is already
+        held, and says which held fact a new one replaces). Returns facts learned."""
+        storage = self.mind.memory.storage
+        people = getattr(self, "people", None)
+        pids = list(people.people) if people is not None else [""]
+        pids += [p for p in storage.persons_with_lived() if p and p not in pids]
+        learned = 0
+        llm = LazyLLM()
+        for pid in pids:
+            if people is not None and pid in people.people:
+                um = self._person_organs(pid)[0]
+            elif people is None:
+                um = getattr(self, "user_model", None)
+            else:
+                continue
+            eps = storage.unconsolidated_lived(pid, CONSOLIDATE_EPISODES)
+            ready = [c for c in self._clusters(eps, CONSOLIDATE_CLUSTER_SIM)
+                     if len(c) >= CONSOLIDATE_MIN_EPISODES or sum(e.recall_count for e in c) >= CONSOLIDATE_MIN_RECALLS]
+            for cluster in ready:
+                held = "\n".join(f"- {b}" for b in (um.beliefs() if um is not None else [])) or "- (nothing yet)"
+                moments = "\n".join(f"- {e.content}" for e in sorted(cluster, key=lambda e: e.created))
+                try:
+                    out = llm.json(render("core/consolidate", held=held, moments=moments),
+                                   max_tokens=CONSOLIDATE_MAX_TOKENS, temperature=0.0)
+                except Exception as e:
+                    logging.error(f"Consolidation call failed: {e}")
+                    continue
+                for f in (out.get("facts") if isinstance(out, dict) else None) or []:
+                    fact = (f.get("fact") if isinstance(f, dict) else None) or ""
+                    if len(fact.strip()) <= GENERALIZE_MIN_FACT_CHARS:
+                        continue
+                    replaces = f.get("replaces") if isinstance(f.get("replaces"), str) else None
+                    if um is not None:
+                        from Self_Drive.SelfModel.user_model import says_changed
+                        changed = any(says_changed(e.content) for e in cluster)   # only on their own word
+                        if replaces and replaces.strip() and changed:
+                            old = um.replace(replaces, fact) or replaces
+                            words = storage.distinctive(pid, old, fact)
+                            if words:
+                                storage.mark_stale(pid, words, storage.distinctive(pid, fact, old))
+                        else:
+                            um.add_lasting(fact, support=[e.id for e in cluster])
+                    kws = [w for w in re.findall(r"[a-zA-Z]{4,}", fact.lower())][:GENERALIZE_MAX_KEYWORDS]
+                    self.mind.memory.remember(fact, mentions=kws or None, source="general", person=pid or "")
+                    learned += 1
+                storage.mark_consolidated([e.id for e in cluster], clock.now(), CONSOLIDATE_FADE)
+        return learned
+
     def note_experience(self, amount: float = 1.0) -> None:
         self._sleep_pressure = getattr(self, "_sleep_pressure", 0.0) + amount
 
@@ -1186,24 +1264,9 @@ class Brain:
                 logging.error(f"Replay error: {e}")
         if "generalize" not in skip:
             try:
-                # Generalize: distill repeated recent episodes into 0-2 durable facts.
-                # Per person (15-C): what is worked out from someone's moments is theirs.
-                by_person: dict = {}
-                for e in epi.recent(k=GENERALIZE_EPISODES, lived_only=True):
-                    by_person.setdefault(e.person, []).append(e.text)
-                learned = 0
-                for person, moments in by_person.items():
-                    recent_text = "\n".join(f"- {t}" for t in moments)
-                    if not recent_text.strip():
-                        continue
-                    facts = local_llm_chat(render("core/generalize", moments=recent_text))
-                    for line in (facts or "").splitlines():
-                        fact = line.strip("-* ").strip()
-                        if fact and fact.lower() != "none" and len(fact) > GENERALIZE_MIN_FACT_CHARS:
-                            kws = [w for w in re.findall(r"[a-zA-Z]{4,}", fact.lower())][:GENERALIZE_MAX_KEYWORDS]
-                            self.mind.memory.remember(fact, mentions=kws or None, source="general",
-                                                      person=person or "")
-                            learned += 1
+                # 15-D: systems consolidation. What was lived and replayed becomes
+                # lasting facts about each person; the episodes fade faster.
+                learned = self.consolidate_people()
                 stats["facts"] = learned
             except Exception as e:
                 logging.error(f"Generalize error: {e}")

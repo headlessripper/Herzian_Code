@@ -73,6 +73,8 @@ READ_WEIGHT = setting("ALPHA_GRAPH_READ_WEIGHT", 0.85,
 ASSOC_WEIGHT = setting("ALPHA_GRAPH_ASSOC_WEIGHT", 0.3,
                        "How much a memory's concepts being active (association) adds to its match with the cue.")
 RECALL_NODE_TYPES = ("concept", "category")
+STALE_WEIGHT = setting("ALPHA_GRAPH_STALE_WEIGHT", 0.4,
+                       "Ranking weight of a memory whose fact has since changed.")
 FAN_REF = setting("ALPHA_GRAPH_FAN_REF", 10, "Links a concept may have before the fan effect damps it.")
 from .embeddings import Embedder, cosine, get_default_embedder
 from .storage import Storage
@@ -460,8 +462,11 @@ class GraphMemory:
                 log.debug("association support skipped: %s", e)
         scored = []
         for oid, (t, s) in cands.items():
-            learned = sources.get(oid) in LEARNED or is_read(t)
+            src, stale = sources.get(oid, ("lived", False))
+            learned = src in LEARNED or is_read(t)
             score = (s + ASSOC_WEIGHT * support.get(oid, 0.0)) * (READ_WEIGHT if learned else 1.0)
+            if stale:                                  # since changed: the old value must not outvote the new
+                score *= STALE_WEIGHT
             if score >= min_sim:
                 scored.append((oid, t, score, s))
         scored.sort(key=lambda r: r[2], reverse=True)

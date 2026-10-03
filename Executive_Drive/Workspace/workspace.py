@@ -289,7 +289,8 @@ class GlobalWorkspace:
         if self.appraiser is not None:
             try:
                 known = ""
-                if getattr(self, "volatility", None) is not None and self.user_model is not None:
+                people = getattr(self, "people", None)
+                if self.user_model is not None and (people is None or people.fairly_sure()):
                     known = "\n".join(f"- {b}" for b in self.user_model.beliefs())
                 self._appraisal = (self.appraiser.appraise(
                     user_text, recalled=[], history=self.working.as_context(),
@@ -481,6 +482,28 @@ class GlobalWorkspace:
         if not keep_session:                       # a new conversation, with someone else
             now = clock.now()
             self._session, self._last_turn_at = f"s{int(now * 1000)}", now
+
+    def _apply_changes(self, appraisal, user_text: str = "") -> None:
+        """15-D: what the person believed has changed ("I moved to Lagos"): the
+        fact is replaced, and their memories of the old value are marked stale
+        so ten old mentions cannot outvote the one new one. Only on the person's
+        own word: a statement that says something changed, never a question or a
+        passing remark ("long day at work")."""
+        from Self_Drive.SelfModel.user_model import says_changed
+        changes = getattr(appraisal, "changes", None) or []
+        if not changes or getattr(appraisal, "intent", "") == "question":
+            return
+        if not says_changed(user_text):                # the cortex's own sense of contradiction is too noisy
+            return
+        for was, now in changes:
+            try:
+                old = self.user_model.replace(was, now) or was
+                words = self.memory.storage.distinctive(self._person(), old, now)
+                keep = self.memory.storage.distinctive(self._person(), now, old)     # what marks the new value
+                n = self.memory.storage.mark_stale(self._person(), words, keep) if words else 0
+                self._say_thought(f"that's changed: {now} (not {old})" + (f"; {n} old memories updated" if n else ""))
+            except Exception as e:
+                log.error("applying a change failed: %s", e)
 
     def _discreet(self, recalled: list[str]) -> list[str]:
         """What another person told Alpha (or what it worked out from that) does
@@ -1062,6 +1085,7 @@ class GlobalWorkspace:
             try:
                 if appraisal is not None:
                     self.user_model.note(user_text, facts=appraisal.salient_facts)
+                    self._apply_changes(appraisal, user_text)
                 else:
                     self.user_model.note(user_text)
             except Exception as e:

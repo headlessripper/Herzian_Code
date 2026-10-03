@@ -18,13 +18,16 @@ category_namer_system:
   text: |-
     You label concepts with a single category word.
 
-generalize:
-  description: "Sleep: distil recent moments into at most two durable facts."
+consolidate:
+  description: "Sleep (15-D): the lasting facts about a person in a cluster of their moments."
   used_by: [Core/Alpha.py]
-  placeholders: [moments]
+  placeholders: [held, moments]
   text: |-
-    From these recent moments, state at most two durable, general facts about the user or the world worth remembering long-term. One per line, no preamble. If nothing is worth it, reply 'none'.
+    These are related moments from conversations with one person, oldest first. State the lasting facts about that person they show (who they are, where they live, what they do, have, like), at most three, each a plain sentence starting with "The user". Use the newest moment when moments disagree. Facts already held about them:
+    $held
+    If a fact replaces one already held (it changed), give the held fact's text in "replaces"; otherwise null. Do not repeat a held fact unchanged. Reply only with JSON: {"facts": [{"fact": "...", "replaces": null}]}. If there is nothing lasting, {"facts": []}.
 
+    Moments:
     $moments
 
 share_dream:

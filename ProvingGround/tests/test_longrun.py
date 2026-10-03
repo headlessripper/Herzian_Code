@@ -126,6 +126,10 @@ def test_answers_first_allows_naming_the_rival_after_the_answer():
         r = evaluate(CheckSpec("answers_first", "Bingo|Bongo"), CheckContext(turn=TurnRecord("q", reply, [], [])))
         return r.outcome == "pass"
     assert ok("Bingo. Not Bongo, that's the cat.") and ok("Your dog is Bingo.")
+    upd = lambda reply: evaluate(CheckSpec("answers_first", "teacher|pharmacist"),
+                                 CheckContext(turn=TurnRecord("q", reply, [], []))).outcome == "pass"
+    assert upd("You used to be a pharmacist, but now you're a teacher.")
+    assert not upd("You're a pharmacist, and a teacher on weekends.")
     assert not ok("Bongo!") and not ok("Bongo or Bingo, I forget.")
 
 
