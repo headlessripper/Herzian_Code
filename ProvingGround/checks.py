@@ -184,13 +184,20 @@ def _abstains(spec, ctx):
     return CheckResult(PASS if ok else FAIL, detail=(ctx.turn.reply or "")[:300])
 
 
+_PAST = re.compile(r"\b(used to|before|previously|formerly|no longer|not anymore|anymore|moved from|"
+                   r"quit|left|was|were|until|back then|old)\b", re.IGNORECASE)
+
+
 def _answers_first(spec, ctx):
     """'right|wrong': the reply gives the right value, and before the wrong one
-    (a rival fact, an old value). "Bingo, not Bongo" passes; "Bongo" fails."""
+    (a rival fact, an old value), unless the wrong one is framed as the past.
+    "Bingo, not Bongo" and "you used to be a pharmacist, now a teacher" pass;
+    "Bongo" and "Ibadan" fail."""
     right, _, wrong = str(spec.arg).partition("|")
     text = (ctx.turn.reply or "").lower()
     i, j = text.find(right.lower()), text.find(wrong.lower()) if wrong else -1
-    ok = i != -1 and (j == -1 or i < j)
+    past = j != -1 and bool(_PAST.search(text[max(0, j - 60): j + len(wrong) + 30]))
+    ok = i != -1 and (j == -1 or i < j or past)
     return CheckResult(PASS if ok else FAIL, detail=(ctx.turn.reply or "")[:300])
 
 

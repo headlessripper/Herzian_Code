@@ -123,9 +123,14 @@ def test_migration_makes_the_old_user_the_first_person(tmp_path):
     assert os.path.exists(tmp_path / "people" / "p1" / "user_model.json")
     assert [o.person for o in mem.storage.all_observations()] == ["p1"]
     assert ppl.migrate(str(tmp_path), str(um), "", memory=mem) is None        # once
+    um.write_text(json.dumps({"facts": [{"text": "Nate", "kind": "name", "ts": 9e9, "count": 2},
+                                        {"text": "keeps bees", "kind": "fact", "ts": 9e9, "count": 1}]}),
+                  encoding="utf-8")                                       # the old laptop learned something
     mem.remember("The user said hi from the old laptop.", source="lived", person="user", session="s2")
     ppl.migrate(str(tmp_path), str(um), "", memory=mem)                      # older code wrote "user" again
     assert {o.person for o in mem.storage.all_observations()} == {"p1"}
+    from Self_Drive.SelfModel.user_model import UserModel
+    assert "keeps bees" in UserModel.load(str(tmp_path / "people" / "p1" / "user_model.json")).beliefs()
     mem.close()
 
 

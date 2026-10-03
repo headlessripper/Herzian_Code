@@ -178,6 +178,10 @@ class Storage:
             for col, default in (("source", "'lived'"), ("origin", "''"), ("person", "''"), ("session", "''")):
                 if col not in cols:                    # Phase 15-A provenance
                     self.conn.execute(f"ALTER TABLE observations ADD COLUMN {col} TEXT DEFAULT {default}")
+            if "stale" not in cols:                    # Phase 15-D: since changed
+                self.conn.execute("ALTER TABLE observations ADD COLUMN stale INTEGER DEFAULT 0")
+            if "consolidated" not in cols:             # Phase 15-D: when its lasting fact was taken
+                self.conn.execute("ALTER TABLE observations ADD COLUMN consolidated REAL DEFAULT 0")
             self.conn.execute("CREATE INDEX IF NOT EXISTS idx_observations_session ON observations(session)")
             self.conn.commit()
         except Exception:
@@ -427,17 +431,77 @@ class Storage:
             marks = ",".join("?" for _ in part)
             for r in self.conn.execute(f"SELECT * FROM observations WHERE content IN ({marks}) "
                                        f"ORDER BY created DESC", part):
-                out[r["content"]] = dict(_provenance(r), created=float(r["created"]))
+                keys = r.keys()
+                out[r["content"]] = dict(_provenance(r), created=float(r["created"]),
+                                         stale=bool(r["stale"]) if "stale" in keys and r["stale"] else False)
         return out
 
-    def sources_of(self, ids: list[int]) -> dict[int, str]:
-        out: dict[int, str] = {}
+    def sources_of(self, ids: list[int]) -> dict[int, tuple[str, bool]]:
+        """id -> (source, stale)."""
+        out: dict[int, tuple[str, bool]] = {}
         for i in range(0, len(ids), 500):
             part = ids[i:i + 500]
             marks = ",".join("?" for _ in part)
             for r in self.conn.execute(f"SELECT * FROM observations WHERE id IN ({marks})", part):
-                out[int(r["id"])] = _provenance(r)["source"]
+                keys = r.keys()
+                out[int(r["id"])] = (_provenance(r)["source"], bool("stale" in keys and r["stale"]))
         return out
+
+    # ---- consolidation (Phase 15-D) ----------------------------------------------------
+    def mark_stale(self, person: str, words: list[str], keep: list[str] | None = None) -> int:
+        """A person's lived (and worked-out) memories mentioning an old value
+        that has since changed, except those that also carry the new value
+        (the change itself: "quit the chemist, now a teacher")."""
+        n = 0
+        not_new = "".join(" AND content NOT LIKE ?" for _ in (keep or []))
+        for w in words:
+            cur = self.conn.execute("UPDATE observations SET stale=1 WHERE source IN ('lived', 'general') "
+                                    f"AND person=? AND content LIKE ? AND stale=0{not_new}",
+                                    (person or "", f"%{w}%", *[f"%{k}%" for k in keep or []]))
+            n += cur.rowcount
+        self.conn.commit()
+        return n
+
+    _GENERIC = frozenset("""user users shared said says told mentioned noted works work working worked lives live
+    living lived person they their them have has with from that this about near very small today really
+    being going doing makes made like likes still also just""".split())
+
+    def distinctive(self, person: str, old: str, new: str, max_share: float = 0.25) -> list[str]:
+        """Words that mark the old value (in it, not in the new one, not generic,
+        and rare in this person's memories): what to look for to mark stale."""
+        import re as _re
+        words = {w for w in _re.findall(r"[A-Za-z][A-Za-z'-]{3,}", old or "")
+                 if w.lower() not in (new or "").lower() and w.lower() not in self._GENERIC}
+        total = self.conn.execute("SELECT COUNT(*) FROM observations WHERE person=? AND source IN ('lived', 'general')",
+                                  (person or "",)).fetchone()[0] or 1
+        out = []
+        for w in sorted(words):
+            n = self.conn.execute("SELECT COUNT(*) FROM observations WHERE person=? AND source IN ('lived', 'general') "
+                                  "AND content LIKE ?", (person or "", f"%{w}%")).fetchone()[0]
+            if n / total <= max_share or total < 8:
+                out.append(w)
+        return out
+
+    def unconsolidated_lived(self, person: str, k: int) -> list[Observation]:
+        rows = self.conn.execute("SELECT * FROM observations WHERE source='lived' AND person=? "
+                                 "AND (consolidated IS NULL OR consolidated=0) ORDER BY created DESC LIMIT ?",
+                                 (person or "", int(k))).fetchall()
+        out = []
+        for r in rows:
+            o = _obs(r)
+            o.recall_count = int(r["recall_count"] or 0) if "recall_count" in r.keys() else 0
+            out.append(o)
+        return out
+
+    def mark_consolidated(self, ids: list[int], when: float, fade: float) -> None:
+        """Its lasting fact is held: the episode stays, but fades faster (once)."""
+        for oid in ids:
+            self.conn.execute("UPDATE observations SET consolidated=?, strength=strength*? "
+                              "WHERE id=? AND (consolidated IS NULL OR consolidated=0)", (when, fade, oid))
+        self.conn.commit()
+
+    def persons_with_lived(self) -> list[str]:
+        return [r[0] for r in self.conn.execute("SELECT DISTINCT person FROM observations WHERE source='lived'")]
 
     def counts_by_source(self) -> dict[str, int]:
         try:

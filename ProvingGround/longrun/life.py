@@ -75,6 +75,7 @@ class Life:
     people: list[Speaker] = field(default_factory=list)       # 15-C: who shares the laptop
     visits: dict[str, list[int]] = field(default_factory=dict)  # person id -> days they talk
     relations: list[Relation] = field(default_factory=list)
+    lines: list[tuple[int, str, str]] = field(default_factory=list)   # (day, person, text): scripted extra lines
 
     @property
     def main(self) -> str:
@@ -113,7 +114,8 @@ def parse_life(d: dict) -> Life:
                             for p in d.get("people") or []],
                     visits={str(v["person"]): [int(x) for x in v["days"]] for v in d.get("visits") or []},
                     relations=[Relation(int(r["day"]), str(r["by"]), str(r["ask"]), str(r["answer"]))
-                               for r in d.get("relations") or []])
+                               for r in d.get("relations") or []],
+                    lines=[(int(x["day"]), str(x.get("person", "")), str(x["say"])) for x in d.get("lines") or []])
     except (KeyError, TypeError, ValueError) as e:
         raise LifeError(f"bad life script: {e}") from e
     ids = [f.id for f in life.facts]
@@ -123,6 +125,7 @@ def parse_life(d: dict) -> Life:
             raise LifeError(f"fact {f.id!r}: unknown person {f.person!r}")
         if not f.person:
             f.person = life.main
+    life.lines = [(d, p or life.main, t) for d, p, t in life.lines]
     for f in life.facts:
         if not f.say and not f.book:
             raise LifeError(f"fact {f.id!r} is neither said nor read")

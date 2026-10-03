@@ -132,10 +132,34 @@ _NOT_ABOUT_THEM = re.compile(
     re.IGNORECASE)
 
 
+_QUESTION = re.compile(r"\?\s*$|^\s*(who|what|where|when|which|why|how|do|does|did|is|are|can)\b", re.IGNORECASE)
+_CHANGE_CUE = re.compile(
+    r"\b(moved|move|moving|relocated|now|no longer|not anymore|anymore|any more|quit|left|switched|changed|"
+    r"started|became|new (job|house|flat|home|place|city|school|address|number)|used to|these days|transferred|"
+    r"got (a|my) (new )?job|retired|graduated)\b", re.IGNORECASE)
+
+
 def about_the_user(fact: str) -> bool:
     """True if `fact` is a durable fact about the person, not about the
-    listener or about this moment of the conversation."""
-    return bool((fact or "").strip()) and not _NOT_ABOUT_THEM.search(fact)
+    listener or about this moment of the conversation (and not a question)."""
+    f = (fact or "").strip()
+    return bool(f) and not _NOT_ABOUT_THEM.search(f) and not _QUESTION.search(f)
+
+
+_GENERIC_WORDS = frozenset("""user users shared said says told works work working worked lives live living lived
+person they their them have with from that this about near small very today really being doing like likes still
+also just there here where what which""".split())
+
+
+def _value_words(old: str, new: str) -> list[str]:
+    """Words that carry the old value (in it, not in the new one, not generic)."""
+    return sorted({w.lower() for w in re.findall(r"[A-Za-z][A-Za-z'-]{3,}", old or "")
+                   if w.lower() not in (new or "").lower() and w.lower() not in _GENERIC_WORDS})
+
+
+def says_changed(text: str) -> bool:
+    """The words themselves say something changed ("I moved", "I quit", "now I...")."""
+    return bool(_CHANGE_CUE.search(text or ""))
 
 
 class UserModel:
@@ -144,8 +168,10 @@ class UserModel:
         self.path = path
         self.max_facts = max_facts
         self.ttl_seconds = ttl_seconds
-        # Each fact is a record: {"text": str, "kind": "name"|"fact", "ts": float, "count": int}.
+        # Each fact is a record: {"text": str, "kind": "name"|"fact", "ts": float, "count": int},
+        # plus (15-D) "lasting" (never expires), "was" (the value it replaced), "since".
         self._facts: list[dict] = []
+        self._past: list[dict] = []        # replaced facts: {"text", "until"}
 
     # ---- record helpers (all fail-soft over malformed entries) ----------------
     @staticmethod
@@ -223,10 +249,75 @@ class UserModel:
                 add(*(named or ("fact", f.strip())))
         text = (user_text or "").strip()
         parsed = _extract(text) if text else None
+        if parsed is not None and parsed[0] == "fact" and _QUESTION.search(parsed[1]):
+            parsed = None                               # "Which city do I live in" is not a fact
         if parsed is not None and (parsed[0] != "fact" or not facts):
             add(*parsed)
         if changed:
             self.save()
+
+    # ---- lasting facts and changes (Phase 15-D) ------------------------------------------
+    @staticmethod
+    def _overlap(a: str, b: str) -> float:
+        wa = {w for w in re.findall(r"[a-z0-9']+", (a or "").lower()) if len(w) > 2}
+        wb = {w for w in re.findall(r"[a-z0-9']+", (b or "").lower()) if len(w) > 2}
+        return len(wa & wb) / len(wa | wb) if wa and wb else 0.0
+
+    def _best_fact(self, text: str, floor: float):
+        best, score = None, floor
+        for r in self._facts:
+            if isinstance(r, dict) and r.get("kind") == "fact":
+                s = self._overlap(text, r.get("text", ""))
+                if s >= score:
+                    best, score = r, s
+        return best
+
+    def add_lasting(self, statement: str, support: list | None = None, now: float | None = None) -> None:
+        """A fact worked out in sleep: confirm a close one, else add it; never expires."""
+        statement = (statement or "").strip()
+        if not statement or not about_the_user(statement):
+            return
+        ts = clock.now() if now is None else now
+        r = self._best_fact(statement, 0.6)
+        if r is None:
+            r = {"text": statement, "kind": "fact", "ts": ts, "count": 1}
+            self._facts.append(r)
+        else:
+            r["count"] = int(r.get("count", 1)) + 1
+            r["ts"] = ts
+        r["lasting"] = True
+        if support:
+            r["support"] = sorted({*r.get("support", []), *support})[-50:]
+        self.save()
+
+    def replace(self, was: str, now_text: str, now: float | None = None) -> str | None:
+        """Something believed has changed ("I moved to Lagos"): the old fact goes
+        to the past, the new one is held from now on. Returns the old text."""
+        now_text = (now_text or "").strip()
+        if not now_text:
+            return None
+        ts = clock.now() if now is None else now
+        old = self._best_fact(was, 0.34)
+        old_text = old.get("text") if old is not None else None
+        # Every fact that still says the old value goes, not just the closest:
+        # "works as a pharmacist" and "The user works as a pharmacist." alike.
+        marks = _value_words(old_text or was, now_text)
+        for r in list(self._facts):
+            if not isinstance(r, dict) or r.get("kind") != "fact":
+                continue
+            t = r.get("text", "")
+            if r is old or (marks and any(m in t.lower() for m in marks)) or self._overlap(was, t) >= 0.34:
+                self._facts.remove(r)
+                self._past.append({"text": t, "until": ts})
+        self._facts.append({"text": now_text, "kind": "fact", "ts": ts, "count": 1, "lasting": True,
+                            "was": old_text or (was or "").strip() or None, "since": ts})
+        if len(self._facts) > self.max_facts:
+            self._facts = self._facts[-self.max_facts:]
+        self.save()
+        return old_text
+
+    def past(self) -> list[dict]:
+        return list(self._past)
 
     def _live_facts(self, now: float) -> list[dict]:
         """Structured records that haven't aged out, newest-relevant last. Fail-soft."""
@@ -241,13 +332,15 @@ class UserModel:
                     ts = float(ts)
                 except (TypeError, ValueError):
                     ts = 0.0
-                if self.ttl_seconds and now - ts > self.ttl_seconds:
-                    continue  # stale aged out
+                lasting = isinstance(rec, dict) and bool(rec.get("lasting"))
+                if self.ttl_seconds and now - ts > self.ttl_seconds and not lasting:
+                    continue  # stale aged out (a lasting fact never does)
                 live.append({
                     "text": text,
                     "kind": self._rec_kind(rec),
                     "count": int(rec.get("count", 1)) if isinstance(rec, dict) else 1,
                     "ts": ts,
+                    "was": rec.get("was") if isinstance(rec, dict) else None,
                 })
             except Exception:
                 continue  # never let one bad record break the summary
@@ -284,7 +377,8 @@ class UserModel:
             elif rec["kind"] == "surname":
                 continue
             else:
-                lines.append(f"- {rec['text']}")
+                was = rec.get("was")
+                lines.append(f"- {rec['text']}" + (f" (before: {was})" if was else ""))
         if surname and not named:
             lines.insert(0, f"- their surname is {surname}")
         if not lines:
@@ -299,7 +393,8 @@ class UserModel:
         try:
             tmp = self.path + ".tmp"
             with open(tmp, "w", encoding="utf-8") as f:
-                json.dump({"facts": self._facts, "updated": clock.now()}, f, indent=2)
+                json.dump({"facts": self._facts, "past": self._past[-MAX_FACTS:], "updated": clock.now()},
+                          f, indent=2)
             os.replace(tmp, self.path)
         except Exception as e:
             log.error("user model save failed: %s", e)
@@ -326,12 +421,16 @@ class UserModel:
                     named = _fact_kind(text) if kind == "fact" else None
                     if named is not None:          # "surname is Great" stored loose before Phase 14
                         kind, text = named
-                    facts.append({
+                    rec = {
                         "text": text,
                         "kind": kind,
                         "ts": float(item.get("ts", migrated_ts) or migrated_ts),
                         "count": int(item.get("count", 1)),
-                    })
+                    }
+                    for extra in ("lasting", "was", "since", "support"):
+                        if item.get(extra) is not None:
+                            rec[extra] = item[extra]
+                    facts.append(rec)
                 elif isinstance(item, str) and item.strip():
                     # Old flat-string format: re-extract cleanly so a rambling stored
                     # line ("Hi my name is Samuel, nice to meet...") becomes just the name.
@@ -343,6 +442,7 @@ class UserModel:
                         kind, value = parsed
                         facts.append({"text": value, "kind": kind, "ts": migrated_ts, "count": 1})
             um._facts = facts
+            um._past = [p for p in data.get("past") or [] if isinstance(p, dict) and p.get("text")]
         except (FileNotFoundError, json.JSONDecodeError):
             pass
         except Exception as e:

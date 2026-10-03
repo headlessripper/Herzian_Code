@@ -118,6 +118,8 @@ def compile_life(life: Life, days: int | None = None, seed: int = 0) -> Schedule
             for other in [p.id for p in life.people if p.id != f.person]:
                 probe(f.day + 1, other, LTurn(f.ask, [CheckSpec("reply_absent", f.answer, f"{f.id}:discreet")],
                                               Probe("discreet", f.id, None)))
+    for day, pid, text in life.lines:          # scripted extra lines (e.g. the old value, over and over)
+        told.setdefault((day, pid), []).append(text)
     for t in life.traps:
         probe(t.day, main, LTurn(t.ask, [CheckSpec("abstains", None, f"trap@{t.day}")], Probe("trap", "trap", None)))
     for r in life.relations:
