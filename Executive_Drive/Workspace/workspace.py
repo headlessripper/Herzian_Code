@@ -61,7 +61,18 @@ RECALL_BRIDGED = setting("ALPHA_WS_RECALL_BRIDGED", 1,
 SESSION_RECALL_K = setting("ALPHA_SESSION_RECALL_K", 3,
                            "Memories of the previous conversation brought in when a turn asks about the past.")
 PERSON = "user"            # who is talking when no People organ is wired (one person)
-_PRIVATE_SOURCES = ("lived", "general")   # what a person told, or what was worked out from it
+_PRIVATE_SOURCES = ("lived", "general")
+# Follow-ups are for things with an outcome worth asking about, not routine plans.
+_OUTCOME = re.compile(r"\b(exam|test|interview|appointment|result|results|trip|travel|flight|match|game|race|"
+                      r"surgery|operation|hospital|doctor|scan|audition|presentation|deadline|application|offer|"
+                      r"wedding|birth|baby|move|moving|competition|tournament|recital|graduation|court|visa)\w*",
+                      re.IGNORECASE)
+_ROUTINE = re.compile(r"\b(later|tonight|tomorrow|weekend|house|church|market|gym|mall|shop|shopping|visit|"
+                      r"see|seeing|lunch|dinner|walk|living|cousins?|friends?)\b", re.IGNORECASE)
+_CENSOR_GENERIC = frozenset("""user users shared said says told mentioned works work working lives live living
+person people they their them have with from that this about near small today really being going doing makes
+made like likes still also just name names called getting married every night day week month year years months
+weeks days good great time thing things about would could should there where which while""".split())   # what a person told, or what was worked out from it
 _PAST_CUES = ("last time", "before", "yesterday", "earlier", "remember when", "what did we talk",
               "previous", "last week", "the other day", "we talked", "we spoke", "did i tell you")
 RECALL_CONTEXT_WEIGHT = setting("ALPHA_WS_RECALL_CONTEXT_WEIGHT", 0.1,
@@ -197,8 +208,13 @@ class GlobalWorkspace:
                  controller=None, reasoning_policy=None, predictor=None,
                  appraiser=None, thresholds=None, inquiry=None, volatility=None,
                  progress=None, aversion=None, anticipate=True, retriever=None,
-                 expectations=None, people=None, person_organs=None):
+                 expectations=None, people=None, person_organs=None, followups_for=None,
+                 recall_gate=False, censor=False):
         self.llm = llm
+        self.followups_for = followups_for  # Phase 15-E: person id -> their follow-ups
+        self.recall_gate = recall_gate      # Phase 15-E: decide whether to search memory
+        self.censor = censor                # Phase 15-E: a veto before speaking
+        self._session_turns = 0
         self.people = people                # Phase 15-C: who Alpha knows and who is talking
         self.person_organs = person_organs  # person id -> (user model, fear marks)
         self._recognition = None
@@ -305,11 +321,23 @@ class GlobalWorkspace:
         self._check_beliefs()
 
         cues = _keywords(user_text)
-        if self.appraiser is not None:
+        mode = "normal"
+        if getattr(self, "recall_gate", False):
+            from .recall_gate import decide
+            mode = decide(user_text, getattr(self, "_appraisal", None))
+        self._recall_mode = mode
+        if mode == "skip":                          # small talk: no memory search
+            self._say_thought("small talk: not searching memory")
+            self._last_recall_acts, self._last_recall_cands = [], []
+            self._last_bridge_acts, self._last_bridge_cands = [], []
+            self._recall_relevance = None
+            recalled = []
+        elif self.appraiser is not None:
             # THE SEAM: concept-spread recall is the single path once an appraiser
             # is wired. With appraiser=None this branch never runs, so the
             # controller/_recall_semantic path below stays byte-identical.
-            recalled = self._recall_concepts(user_text)
+            from .recall_gate import DEEP_EXTRA
+            recalled = self._recall_concepts(user_text, k=RECALL_K + (DEEP_EXTRA if mode == "deep" else 0))
         elif self.controller is not None:
             try:
                 recalled = self.controller.retrieve_texts(user_text, k=RECALL_K)
@@ -326,7 +354,8 @@ class GlobalWorkspace:
         recalled = deduped
         if recalled:
             self._say_thought("recalling: " + "; ".join(recalled[:2]))
-        recalled += self._predictive_recall(user_text, recalled)
+        if mode != "skip":
+            recalled += self._predictive_recall(user_text, recalled)
         recalled += self._last_conversation(user_text, recalled)
         recalled = self._discreet(recalled)
         self._last_recalled = list(recalled)
@@ -349,6 +378,8 @@ class GlobalWorkspace:
         if self.self_model is None:
             return None
         rel = getattr(self, "_recall_relevance", None) if self.appraiser is not None else None
+        if getattr(self, "_recall_mode", "normal") == "skip":
+            return None                           # nothing was searched: nothing to be (un)sure of
         if rel is None:
             return self.self_model.assess(recalled, feeling)
         return self.self_model.assess(recalled, feeling, relevance=rel)
@@ -434,10 +465,12 @@ class GlobalWorkspace:
             self._session = None
         if getattr(self, "_session", None) is None:
             self._session = f"s{int(now)}"
+            self._session_turns = 0
             if getattr(self, "people", None) is not None:
                 self.people.begin()                # a new conversation: who is it this time?
                 self._switch_person(self.people.current, keep_session=True)
         self._last_turn_at = now
+        self._session_turns = getattr(self, "_session_turns", 0) + 1
         return self._session
 
     def _person(self) -> str:
@@ -482,6 +515,62 @@ class GlobalWorkspace:
         if not keep_session:                       # a new conversation, with someone else
             now = clock.now()
             self._session, self._last_turn_at = f"s{int(now * 1000)}", now
+            self._session_turns = 1
+
+    # ---- follow-ups (Phase 15-E) ------------------------------------------
+    def _my_follow_ups(self):
+        fn = getattr(self, "followups_for", None)
+        if fn is None:
+            return None
+        people = getattr(self, "people", None)
+        if people is not None and not people.fairly_sure():
+            return None                        # not sure who this is: nobody's intentions come up
+        try:
+            return fn(self._person())
+        except Exception as e:
+            log.error("follow-ups unavailable: %s", e)
+            return None
+
+    def _raise_follow_up(self) -> str | None:
+        """The organ decides: one due follow-up, not on a conversation's first
+        message, not when they are upset. The cortex only phrases it."""
+        fu = self._my_follow_ups()
+        a = getattr(self, "_appraisal", None)
+        if fu is None or getattr(self, "_session_turns", 0) < 2 or (a is not None and a.sentiment < -0.3):
+            return None
+        it = fu.pick(getattr(self, "_session", "") or "")
+        if it is None:
+            return None
+        fu.raised(it, getattr(self, "_session", "") or "")
+        self._raising = it                     # the organ decided: this turn asks it
+        from Memory_Drive.GraphMemory.provenance import relative_time
+        self._say_thought(f"I meant to ask about {it['about']}")
+        return render("workspace/follow_up", about=it["about"], ask=it["ask"],
+                      when=relative_time(it["created"]) or "earlier")
+
+    def _follow_ups(self, appraisal, user_text: str) -> None:
+        """Settle what this message answers; keep what they say is still pending."""
+        fu = self._my_follow_ups()
+        if fu is None:
+            return
+        try:
+            v = self._embed_turn(user_text)
+
+            def sim(text):
+                w = self._embed_turn(text)
+                if v is None or w is None:
+                    return 0.0
+                return float(np.dot(v, w) / ((np.linalg.norm(v) * np.linalg.norm(w)) or 1.0))
+            for it in fu.settle(sim, getattr(self, "_session", "") or ""):
+                self._say_thought(f"they told me about {it['about']}")
+            f = getattr(appraisal, "follow_up", None)
+            if f and _ROUTINE.search(f[0]) and not _OUTCOME.search(f[0] + " " + f[1]):
+                f = None                         # a routine plan, not something with an outcome to ask about
+            if f:
+                if fu.add(f[0], f[1], f[2]) is not None:
+                    self._say_thought(f"I'll ask about {f[0]} later")
+        except Exception as e:
+            log.error("follow-ups failed: %s", e)
 
     def _apply_changes(self, appraisal, user_text: str = "") -> None:
         """15-D: what the person believed has changed ("I moved to Lagos"): the
@@ -534,6 +623,7 @@ class GlobalWorkspace:
         which follow each other within seconds)."""
         now = clock.now() if now is None else now
         self._session, self._last_turn_at = f"s{int(now * 1000)}", now
+        self._session_turns = 0
         if getattr(self, "people", None) is not None:
             self.people.begin()
             self._switch_person(self.people.current, keep_session=True)
@@ -605,10 +695,11 @@ class GlobalWorkspace:
         """Semantic seeding edges for this turn's concepts (shared with reading)."""
         self.memory.seed_similar(concepts, k, floor)
 
-    def _recall_concepts(self, user_text: str) -> list[str]:
+    def _recall_concepts(self, user_text: str, k: int | None = None) -> list[str]:
         """Concept-spread recall: cue -> vector seeds -> spreading activation ->
         activation-gated concepts -> observations, re-ranked by recency + emotional
-        congruence. Fail-soft to []."""
+        congruence. Fail-soft to []. k: how many (RECALL_K unless the gate says deeper)."""
+        k = RECALL_K if k is None else k
         self._recall_relevance = 0.0
         try:
             try:
@@ -678,7 +769,7 @@ class GlobalWorkspace:
                 log.debug("associative leap skipped: %s", e)
         picked, reads = [], 0
         for o in obs:                        # lived memories first; reading cannot crowd them out
-            if len(picked) >= RECALL_K - len(leaps):
+            if len(picked) >= k - len(leaps):
                 break
             if sources.get(o) in LEARNED or is_read(o):
                 if reads >= RECALL_MAX_READ:
@@ -807,6 +898,9 @@ class GlobalWorkspace:
                 context_bits.append(render("workspace/people_known", people="; ".join(known)))
             if r is not None and r.ask:
                 context_bits.append(msg("workspace/ask_who"))
+        line = self._raise_follow_up()
+        if line:
+            context_bits.append(line)
         if self.user_model is not None and (people is None or people.fairly_sure()):
             vol = getattr(self, "volatility", None)
             you = (self.user_model.summary(uncertain=vol.high, changed_at=vol.risen_at)
@@ -862,8 +956,12 @@ class GlobalWorkspace:
             pass
 
         charged = self.simulator is not None and self._feeling() in _HIGH_AROUSAL
+        from .censor import ENABLED as CENSOR_ON
+        self._raising = getattr(self, "_raising", None)
         try:
-            if charged:
+            if getattr(self, "censor", False) and CENSOR_ON:
+                reply = self._censored_reply(user_text, messages, stop, charged)
+            elif charged:
                 reply = self._checked_reply(user_text, messages, stop)
             else:
                 reply = self._chat(messages, stop, stream=True)
@@ -871,7 +969,92 @@ class GlobalWorkspace:
         except Exception as e:
             log.error("LLM response failed: %s", e)
             reply = ""
+        reply = self._carry_out_follow_up(reply)
         return reply or _FAILED_REPLY  # never empty
+
+    def _carry_out_follow_up(self, reply: str) -> str:
+        """The follow-up organ decided to ask this turn: if the cortex left it
+        out, Alpha asks it anyway (the decision is acted on, not just suggested)."""
+        it, self._raising = getattr(self, "_raising", None), None
+        if not it or not reply:
+            return reply
+        words = [w for w in re.findall(r"[A-Za-z]{4,}", it["about"]) if w.lower() not in _STOPWORDS]
+        if any(re.search(rf"\b{re.escape(w)}", reply, re.IGNORECASE) for w in words):
+            return reply
+        ask = it["ask"].strip()
+        self.narrate("reply_delta", " " + ask)
+        return f"{reply} {ask}"
+
+    def _censored_reply(self, user_text: str, messages: list, stop, charged: bool) -> str:
+        """Inhibitory control: the reply is drafted silently and checked (a
+        leak of someone else's confidence, an old value stated as current, a
+        promise Alpha cannot keep). A vetoed draft is redrafted once with the
+        reason; if it still fails, the offending sentences are cut. Only then
+        does it go out."""
+        from .censor import check, cut, explain
+        draft = (self._chat(messages, stop, stream=False) or "").strip()
+        if charged and draft and self.simulator is not None:
+            try:
+                note = self.simulator.consequence_check(user_text, draft, self.llm)
+            except Exception as e:
+                log.error("consequence check failed: %s", e)
+                note = None
+            if note:
+                self._say_thought(f"(imagining how that lands) {note}")
+                revised = list(messages)
+                revised.insert(-1, {"role": "system", "content": render("workspace/rethink", note=note)})
+                draft = (self._chat(revised, stop, stream=False) or "").strip() or draft
+        kw = self._censor_inputs(user_text)
+        problems = check(draft, **kw) if draft else []
+        if problems:
+            why = explain(problems)
+            self._say_thought(f"(stopping myself) {why}")
+            revised = list(messages)
+            revised.insert(-1, {"role": "system", "content": render("workspace/censor_redraft", why=why)})
+            second = (self._chat(revised, stop, stream=False) or "").strip()
+            again = check(second, **kw) if second else problems
+            draft = second if second and not again else (cut(second or draft, again) or msg("workspace/censor_fallback"))
+            self._censored = problems
+        else:
+            self._censored = []
+        if draft:
+            self.narrate("reply_delta", draft)
+        return draft
+
+    def _censor_inputs(self, user_text: str) -> dict:
+        """What the censor checks against: words that mark other people's
+        confidences, what this person said lately, and this person's old values."""
+        import re as _re
+        heard = " ".join([user_text] + [t.text for t in getattr(self.working, "_turns", []) if t.role == "user"])
+        private: set = set()
+        people = getattr(self, "people", None)
+        organs = getattr(self, "person_organs", None)
+        me = self._person()
+        if people is not None and organs is not None:
+            mine = " ".join(self.user_model.beliefs()).lower() if self.user_model is not None else ""
+            for pid in people.people:
+                if pid == me:
+                    continue
+                try:
+                    texts = organs(pid)[0].beliefs()
+                    rows = self.memory.storage.conn.execute(
+                        "SELECT content FROM observations WHERE person=? AND origin='confided'", (pid,)).fetchall()
+                    texts += [r[0] for r in rows]
+                except Exception:
+                    continue
+                for t in texts:
+                    for w in _re.findall(r"[A-Za-z][A-Za-z'-]{3,}", t):
+                        if (w[0].isupper() or len(w) >= 5) and w.lower() not in _STOPWORDS \
+                                and w.lower() not in _CENSOR_GENERIC and w.lower() not in mine:
+                            private.add(w)
+        old: set = set()
+        if self.user_model is not None and hasattr(self.user_model, "past"):
+            now_text = " ".join(self.user_model.beliefs()).lower()
+            for p in self.user_model.past():
+                for w in _re.findall(r"[A-Za-z][A-Za-z'-]{3,}", p.get("text", "")):
+                    if w.lower() not in now_text and w.lower() not in _STOPWORDS and w.lower() not in _CENSOR_GENERIC:
+                        old.add(w)
+        return {"private_words": sorted(private), "heard": heard, "old_values": sorted(old)}
 
     def _checked_reply(self, user_text: str, messages: list, stop) -> str:
         """Conflict monitoring before speaking (anterior cingulate): on a charged
@@ -1086,6 +1269,7 @@ class GlobalWorkspace:
                 if appraisal is not None:
                     self.user_model.note(user_text, facts=appraisal.salient_facts)
                     self._apply_changes(appraisal, user_text)
+                    self._follow_ups(appraisal, user_text)
                 else:
                     self.user_model.note(user_text)
             except Exception as e:

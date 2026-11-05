@@ -13,11 +13,12 @@ Notes for Claude sessions on any machine (loaded automatically from the repo roo
 - **Per-machine values go in `.env.local`** (it overrides the shared `.env`): the cortex backend (`ALPHA_LLM_BACKEND=remote`, `ALPHA_LLM_URL`), the API key `ALPHA_LLM_API_KEY`, and `ALPHA_LLM_GPU_LAYERS` (`-1` only where llama-cpp-python is a CUDA build, else `0`). The user chose to commit `.env.local` (private repo), so it holds the Legion's values: on the Dell, `ALPHA_LLM_URL` must point at `http://Headless-X7:8080`, not 127.0.0.1. Never print the key in chat.
 - **Two laptops:** the Legion (RTX 4060, 8 GB) serves the cortex with `python -m tools.cortex_server` (llama-server, Qwen3.5-9B); the Dell (T1200, 4 GB) runs the mind with `ALPHA_LLM_BACKEND=remote`. See the README's "Two laptops" section.
 - **Line endings are LF.** On Windows, Python's text-mode writes produce CRLF. Pass `newline="\n"` when rewriting source files, and check `git diff --stat` for whole-file rewrites before committing.
-- **Never touch live `state/` from tests or tools.** The Proving Ground sandboxes every run through `ALPHA_STATE_DIR`.
+- **Never touch live `state/` from tests or tools.** `Proof` sandboxes every trial through `ALPHA_STATE_DIR`.
 
 ## Useful commands
-- Run everything: `.venv/Scripts/python Main.py` (chat at `/`, Mind Console at `/console`). The console's Library tab lists every command.
+- Talk to Alpha: `.venv/Scripts/python Main.py` (terminal; the web UI and console were removed in Phase 16).
 - Fast tests: `.venv/Scripts/python -m pytest -q`
-- Baseline scorecard: `.venv/Scripts/python -m ProvingGround run --tier smoke --notes baseline`
+- Proof (cortex up): `.venv/Scripts/python -m Proof run --trials 10` -> `PROOF.md` + `Proof/evidence/`. Alpha vs bare model vs model+vector store, exact McNemar.
+- Memory soak (no model): `.venv/Scripts/python -m tools.memory_soak --days 90`
 
 Design docs: `docs/superpowers/specs/` and `docs/superpowers/plans/` (latest is Phase 7.5).

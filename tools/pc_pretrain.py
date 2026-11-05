@@ -381,7 +381,7 @@ def _stream_skill(net, users, replies, split=0.8) -> dict:
 
 def evaluate(path: str, budget_s: float = EVAL_BUDGET_S) -> int:
     from Memory_Drive.GraphMemory.embeddings import get_default_embedder
-    from ProvingGround import pc_curricula as pcc
+    from tools import pc_curricula as pcc
     emb = get_default_embedder()
     probe = _fresh(int(np.asarray(emb.embed("hello")).size), path)
     if probe.corpus is None:

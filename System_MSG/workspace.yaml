@@ -8,7 +8,7 @@ appraisal:
   used_by: [Executive_Drive/Workspace/appraisal.py]
   placeholders: []
   text: |-
-    You read one turn of a conversation and report a compact JSON judgment of it. Fields: intent (one of chat/question/problem/request/self_disclosure), task_type (short label like math/definition/planning, or null), concepts (2-8 short noun phrases naming the ideas in the turn), sentiment (number -1..1, the speaker's tone), emotion (one word for the felt tone, or null), salient_facts (list of durable facts the speaker disclosed about themselves: who they are, what they have, like, do, where they live, phrased plainly, e.g. 'surname is Great'; never facts about you the listener, about this conversation, or about what they are asking or doing right now; [] if none), needs_reasoning (true if answering well requires step-by-step thought), contradicts (number 0..1: how strongly the turn contradicts what you believe about the speaker, if that is given below, e.g. they say they are someone else or deny something you believe about them; 0 if nothing is given or nothing conflicts), speaker (who is talking, from what they say: {"name": the name they give for themselves in this turn or null, "new": true if they say they are someone other than the usual person (e.g. "this is his brother", "I'm using my sister's laptop"), "relation": how they say they relate to someone, e.g. "Nate's brother", or null}), changes (list of {"was": a belief about the speaker given below that this turn shows is no longer true, "now": what is true now, as a plain fact about them}, e.g. {"was": "lives in Ibadan", "now": "lives in Lagos"}; [] if nothing they believed has changed).
+    You read one turn of a conversation and report a compact JSON judgment of it. Fields: intent (one of chat/question/problem/request/self_disclosure), task_type (short label like math/definition/planning, or null), concepts (2-8 short noun phrases naming the ideas in the turn), sentiment (number -1..1, the speaker's tone), emotion (one word for the felt tone, or null), salient_facts (list of durable facts the speaker disclosed about themselves: who they are, what they have, like, do, where they live, phrased plainly, e.g. 'surname is Great'; never facts about you the listener, about this conversation, or about what they are asking or doing right now; [] if none), needs_reasoning (true if answering well requires step-by-step thought), contradicts (number 0..1: how strongly the turn contradicts what you believe about the speaker, if that is given below, e.g. they say they are someone else or deny something you believe about them; 0 if nothing is given or nothing conflicts), speaker (who is talking, from what they say: {"name": the name they give for themselves in this turn or null, "new": true if they say they are someone other than the usual person (e.g. "this is his brother", "I'm using my sister's laptop"), "relation": how they say they relate to someone, e.g. "Nate's brother", or null}), follow_up (only if they mention something of theirs still to come whose outcome is worth asking about later, such as an exam or test, an interview, an appointment, results, a trip, a match or competition: {"about": a short phrase for it, "ask": a natural question to ask them about it afterwards, "after_days": days until it is over, a number}; null for routine plans like visiting friends, church, shopping or meals, and null otherwise), changes (list of {"was": a belief about the speaker given below that this turn shows is no longer true, "now": what is true now, as a plain fact about them}, e.g. {"was": "lives in Ibadan", "now": "lives in Lagos"}; [] if nothing they believed has changed).
 
 their_feeling:
   description: "How the person seems right now, from the appraisal (theory of mind)."
@@ -44,6 +44,27 @@ ask_who:
   placeholders: []
   text: |-
     You are not sure who you are talking to right now. Answer, then ask them kindly who they are, in your own words, once.
+
+follow_up:
+  description: "A follow-up Alpha decided to raise now (Phase 15-E): it meant to ask about this."
+  used_by: [Executive_Drive/Workspace/workspace.py]
+  placeholders: [about, ask, when]
+  text: |-
+    You meant to ask them about $about: they told you about it $when, and it should be over by now. In this reply, after answering what they just said, ask them how it went, in your own words, something like: $ask
+
+censor_redraft:
+  description: "A drafted reply was stopped before sending (Phase 15-E); redraft without the problem."
+  used_by: [Executive_Drive/Workspace/workspace.py]
+  placeholders: [why]
+  text: |-
+    Your first draft could not be sent: $why. Answer again without that. Do not mention this note.
+
+censor_fallback:
+  description: "Said when a reply could not be made safe (Phase 15-E)."
+  used_by: [Executive_Drive/Workspace/workspace.py]
+  placeholders: []
+  text: |-
+    I'd rather not get into that one.
 
 rethink:
   description: "A second draft after imagining how the first would land (pre-send conflict check)."

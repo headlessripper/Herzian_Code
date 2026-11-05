@@ -48,8 +48,8 @@ def test_process_uses_controller_when_present(tmp_path):
     llm = FakeLLM()
     ctrl = FakeController(["MEM-FROM-CONTROLLER"])
     ws = GlobalWorkspace(llm=llm, memory=mem, controller=ctrl)
-    ws.process("hello there")
-    assert ctrl.called_with == "hello there"
+    ws.process("tell me about the garden we planted")
+    assert ctrl.called_with == "tell me about the garden we planted"
     # A1: recalled memory now rides in a system-side context note, not the user body.
     assert "MEM-FROM-CONTROLLER" in (llm.last_system or "")
     mem.close()

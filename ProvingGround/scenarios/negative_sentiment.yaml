@@ -1,8 +1,0 @@
-id: negative_sentiment
-tier: smoke
-tests: harsh language moves affect negative (ported from capability_probe)
-sessions:
-  - turns:
-      - user: "This is absolute garbage, I hate it and it's useless."
-        checks:
-          - state: "affect.valence < 0"

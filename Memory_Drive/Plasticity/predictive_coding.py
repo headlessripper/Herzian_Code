@@ -664,12 +664,15 @@ class PredictiveCodingMemory:
             self.lessons["talk"] = self.lessons.get("talk", 0) + 1
             self._track_gate(x, ex, target_net, pi)
             self._track_precision(target_net - ex["net"])
+            # the fitted trivial predictors (anchor blend, running mean, topic
+            # clusters) also learn from the target, so a held-out target must not
+            # reach them either, or heldout_skill() scores on data it has seen
+            self._fit_anchor(c, tg)
+            self._track_mean(tg)
+            self._track_topics(tg)
         self._remember(x, tg, surprise, heldout)
         self._track_inputs(x)
-        self._fit_anchor(c, tg)
-        self._track_mean(tg)
         self._track_history(c[: self.out_dim])
-        self._track_topics(tg)
         if self.n_topics:
             k = self._gate_key(x)
             self.last_topic = k if k < self.n_topics else -1
@@ -779,7 +782,8 @@ class PredictiveCodingMemory:
             self.last_stats = None
 
     def heldout_skill(self) -> dict | None:
-        """Skill on the held-out transitions (never trained on): the whole
+        """Skill on the held-out transitions (never trained on, and their
+        targets never reach the anchor, running mean or topics): the whole
         organ (skill_*) and the net alone (net_*, what replay changes). None
         when fewer than 3 are held out yet."""
         idx = [i for i, h in enumerate(self._buf_h) if h]

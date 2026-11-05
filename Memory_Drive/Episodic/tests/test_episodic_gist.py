@@ -13,7 +13,7 @@ def test_encode_stores_the_gist_as_content(tmp_path):
     epi.encode("i love cars", "nice", feeling="content",
                gist="The person said they love cars; Alpha felt content.")
     contents = [o.content for o in mem.storage.observations_with_meta()]
-    assert "The person said they love cars; Alpha felt content." in contents
+    assert 'The person said they love cars; Alpha felt content. (in their words: "i love cars")' in contents
     assert not any("[user]" in c or "[alpha]" in c for c in contents)   # no transcript stored
 
 

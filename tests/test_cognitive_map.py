@@ -59,56 +59,6 @@ def test_render_marks_you_and_the_unknown():
     assert ">" in text and "?" in text and "#" in text
 
 
-@pytest.mark.parametrize("name", ["empty", "doorkey", "multiroom"])
-def test_path_integration_matches_the_true_position_and_grid(name):
-    pytest.importorskip("minigrid")
-    from ProvingGround.embodied.grid import ACTIONS, ENVS, GridEnv
-    env, rng = GridEnv(ENVS[name], seed=0), random.Random(1)
-    for ep in range(3):
-        view = env.reset(ep)
-        u = env.env.unwrapped
-        start = tuple(int(v) for v in u.agent_pos)
-        m = CognitiveMap()
-        m.observe(view)
-        for _ in range(80):
-            a = rng.choice(ACTIONS)
-            m.note_action(a)
-            view, _, done = env.step(a)
-            if done:
-                break
-            m.observe(view)
-            ax, ay = (int(v) for v in u.agent_pos)
-            assert m.pos == (ax - start[0], ay - start[1])
-            for (x, y), cell in m.cells.items():
-                wx, wy = x + start[0], y + start[1]
-                if (x, y) == m.pos or not (0 <= wx < u.width and 0 <= wy < u.height):
-                    continue
-                true = u.grid.get(wx, wy)
-                assert cell.kind == ("empty" if true is None else true.type)
-                if cell.kind == "door":
-                    assert cell.state == ("locked" if true.is_locked else "open" if true.is_open else "closed")
-    env.close()
-
-
-def test_following_frontiers_explores_until_the_goal_is_found():
-    pytest.importorskip("minigrid")
-    from ProvingGround.embodied.grid import ENVS, GridEnv
-    env = GridEnv(ENVS["empty"], seed=0)
-    for ep in range(3):
-        m = CognitiveMap()
-        m.observe(env.reset(ep))
-        steps = 0
-        while not any(c.kind == "goal" for c in m.cells.values()):
-            target, route = m.nearest("frontier")
-            for a in route or ["left"]:
-                m.note_action(a)
-                view, _, done = env.step(a)
-                m.observe(view)
-                steps += 1
-            assert steps < env.max_steps
-    env.close()
-
-
 class _Nothing:
     @staticmethod
     def can_enter(cell, carrying=None):

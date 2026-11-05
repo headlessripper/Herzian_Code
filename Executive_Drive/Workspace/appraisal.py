@@ -64,6 +64,7 @@ class Appraisal:
     speaker_new: bool = False            # they say they are someone else
     speaker_relation: str | None = None  # how they relate to someone ("Nate's brother")
     changes: list[tuple[str, str]] = field(default_factory=list)   # 15-D: (what was believed, what is true now)
+    follow_up: tuple[str, str, float] | None = None              # 15-E: (about, ask, after days)
 
 
 class Appraiser:
@@ -115,6 +116,14 @@ class Appraiser:
             if isinstance(ch, dict) and isinstance(ch.get("was"), str) and isinstance(ch.get("now"), str) \
                     and ch["was"].strip() and ch["now"].strip():
                 changes.append((ch["was"].strip()[:200], ch["now"].strip()[:200]))
+        fu = data.get("follow_up") if isinstance(data.get("follow_up"), dict) else None
+        follow_up = None
+        if fu and isinstance(fu.get("about"), str) and isinstance(fu.get("ask"), str) and fu["about"].strip():
+            try:
+                days = max(0.0, min(60.0, float(fu.get("after_days", 1) or 1)))
+            except (TypeError, ValueError):
+                days = 1.0
+            follow_up = (fu["about"].strip()[:120], fu["ask"].strip()[:200], days)
         spk = data.get("speaker") if isinstance(data.get("speaker"), dict) else {}
         sname = spk.get("name") if isinstance(spk.get("name"), str) and spk.get("name").strip() else None
         srel = spk.get("relation") if isinstance(spk.get("relation"), str) and spk.get("relation").strip() else None
@@ -133,6 +142,7 @@ class Appraiser:
             speaker_name=sname.strip()[:40] if sname else None, speaker_new=bool(spk.get("new", False)),
             speaker_relation=srel.strip()[:80] if srel else None,
             changes=changes,
+            follow_up=follow_up,
         )
 
     def concepts_of(self, text) -> list[str]:

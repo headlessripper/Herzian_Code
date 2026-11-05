@@ -560,13 +560,16 @@ class Storage:
             )
         self.conn.commit()
 
-    def update_observation_content(self, oid: int, content: str, now: float) -> None:
-        """Update an observation's content and refresh its access/strength metadata."""
+    def update_observation_content(self, oid: int, content: str, now: float, embedding=None) -> None:
+        """Update an observation's content (and its vector, so recall finds the new
+        words) and refresh its access/strength metadata."""
         self.conn.execute(
             "UPDATE observations SET content=?, last_accessed=?, "
             "strength=MIN(?, strength + 0.5), recall_count=recall_count+1 WHERE id=?",
             (content, now, self._STRENGTH_CAP, oid),
         )
+        if embedding is not None:
+            self.conn.execute("UPDATE observations SET embedding=? WHERE id=?", (_to_blob(embedding), oid))
         self.conn.commit()
 
     def observations_with_meta(self) -> list[Observation]:
@@ -602,18 +605,37 @@ class Storage:
         self.conn.commit()
         return n
 
-    def prune_conservative(self, now, base_halflife, retention_k, min_age, keep_recalls) -> int:
-        """Atomically delete only memories that are faded AND old AND rarely recalled.
-        The retention<floor test is written in closed form (age > halflife*strength*k,
-        k=-ln(floor)) so the decision and the delete are one transaction - no snapshot
-        race with a concurrent recall/reinforce. Fails soft (returns 0)."""
+    # What can be forgotten for good: facts taken from text (they can be read
+    # again). What was lived (an episode, what someone said) and the lasting
+    # facts drawn from it are never erased by age; they only grow harder to
+    # reach (Bjork's storage vs retrieval strength), which ranking handles.
+    PRUNABLE_SOURCES = ("read", "web", "dream")
+
+    def prune_conservative(self, now, base_halflife, retention_k, min_age, keep_recalls,
+                           capacity: int | None = None) -> int:
+        """Forget faded, old, rarely recalled *learned* facts, and only while the
+        store holds more than `capacity` memories (None: no budget, so nothing is
+        forgotten). Weakest first, at most the excess. Lived memories and the
+        lasting facts consolidated from them are never deleted here. One
+        transaction; fails soft (returns 0)."""
+        if capacity is None:
+            return 0
         try:
+            total = int(self.conn.execute("SELECT COUNT(*) FROM observations").fetchone()[0])
+            excess = total - int(capacity)
+            if excess <= 0:
+                return 0
+            marks = ",".join("?" * len(self.PRUNABLE_SOURCES))
             cur = self.conn.execute(
-                "DELETE FROM observations "
-                "WHERE (? - last_accessed) > (? * MAX(0.1, strength) * ?) "
-                "  AND (? - last_accessed) > ? "
-                "  AND recall_count <= ?",
-                (now, base_halflife, retention_k, now, min_age, keep_recalls),
+                "DELETE FROM observations WHERE id IN ("
+                " SELECT id FROM observations "
+                f" WHERE COALESCE(source, 'lived') IN ({marks}) "
+                "   AND (? - last_accessed) > (? * MAX(0.1, strength) * ?) "
+                "   AND (? - last_accessed) > ? "
+                "   AND recall_count <= ? "
+                " ORDER BY (? - last_accessed) / MAX(0.1, strength) DESC LIMIT ?)",
+                (*self.PRUNABLE_SOURCES, now, base_halflife, retention_k, now, min_age, keep_recalls,
+                 now, excess),
             )
             self.conn.commit()
             return cur.rowcount

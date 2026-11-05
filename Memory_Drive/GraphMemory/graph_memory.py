@@ -178,11 +178,46 @@ class GraphMemory:
         # different relation types (e.g. "check" and "co_occurs"). A plain
         # DiGraph would collapse them into one and silently lose relations.
         self.graph = nx.MultiDiGraph()
+        try:
+            self._reconcile_embedding_space()
+        except Exception as e:
+            log.error("embedding-space check failed: %s", e)
         self._load_graph()
         try:
             self._backfill_provenance()
         except Exception as e:
             log.error("provenance backfill failed: %s", e)
+
+    def _reconcile_embedding_space(self) -> int:
+        """Every stored vector must live in the current embedder's space. When
+        the embedder changed (the semantic model failed to load and the hashing
+        fallback took over, or a new model was installed), vectors of another
+        width would make recall compare incomparable things or fail outright.
+        Re-embed those rows from their text with the current embedder, loudly.
+        Returns how many rows were re-embedded."""
+        try:
+            dim = int(getattr(self.embedder, "dim", 0) or self.embedder.embed("probe").size)
+        except Exception:
+            return 0
+        width = dim * 4                                  # float32 blobs
+        conn = self.storage.conn
+        obs = conn.execute("SELECT id, content FROM observations WHERE embedding IS NOT NULL "
+                           "AND length(embedding) != ?", (width,)).fetchall()
+        ents = conn.execute("SELECT id, name FROM entities WHERE embedding IS NOT NULL "
+                            "AND length(embedding) != ?", (width,)).fetchall()
+        if not obs and not ents:
+            return 0
+        log.error("memory was embedded by a different model than %s (dim %d): re-embedding "
+                  "%d memories and %d concepts", type(self.embedder).__name__, dim, len(obs), len(ents))
+        from .storage import _to_blob
+        for oid, text in obs:
+            conn.execute("UPDATE observations SET embedding=? WHERE id=?",
+                         (_to_blob(self.embedder.embed(text or "")), int(oid)))
+        for eid, name in ents:
+            conn.execute("UPDATE entities SET embedding=? WHERE id=?",
+                         (_to_blob(self.embedder.embed(name or "")), int(eid)))
+        conn.commit()
+        return len(obs) + len(ents)
 
     def _backfill_provenance(self) -> int:
         """Phase 15-A, idempotent: memories stored with a source prefix get the
@@ -319,6 +354,8 @@ class GraphMemory:
                     nm = data.get("name"); ev = data.get("embedding")
                     if not nm or nm == c or ev is None:
                         continue
+                    if ev.size != cv.size:
+                        continue                 # another embedding space: incomparable
                     en = np.linalg.norm(ev)
                     if en:
                         sims.append((nm, float(np.dot(cv, ev) / (cn * en))))
@@ -514,7 +551,7 @@ class GraphMemory:
             best = None
             best_sim = 0.0
             for o in self.storage.all_observations():
-                if o.embedding is None:
+                if o.embedding is None or o.embedding.size != q.size:
                     continue
                 on = np.linalg.norm(o.embedding)
                 if on == 0:

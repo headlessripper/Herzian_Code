@@ -252,39 +252,6 @@ def test_a_charged_reply_is_checked_and_redrafted_before_it_goes_out():
 
 
 # ---- the Proving Ground: no scores from an outage, forks forget the user ----------
-def test_a_trial_whose_cortex_was_down_scores_errors_not_failures(tmp_path):
-    from ProvingGround.checks import TurnRecord
-    from ProvingGround.runner import CortexDown, run
-    from ProvingGround.scenario import parse
-    from ProvingGround.store import ResultStore
-    scen = parse({"id": "s", "tier": "smoke", "sessions": [{"turns": [
-        {"user": "hi", "checks": [{"reply_contains": "hello"}]}]}]})
-
-    class Down:
-        def turn(self, text):
-            return TurnRecord(text, "…", [], [])
-
-        def close(self):
-            pass
-
-    store = ResultStore(str(tmp_path / "r.sqlite"))
-    rid = run([scen], ["full"], 1, store, adapter_factory=lambda c, d: Down(), seed_fn=lambda s: None,
-              model_id_fn=lambda: "x", sandbox_root=str(tmp_path))
-    assert [r["outcome"] for r in store.results(rid)] == ["error"]
-    with pytest.raises(CortexDown):
-        run([scen], ["full"], 1, store, adapter_factory=lambda c, d: Down(), seed_fn=lambda s: None,
-            sandbox_root=str(tmp_path), cortex_check=lambda: False)
-
-
-def test_a_fork_does_not_bring_the_live_users_name(tmp_path):
-    from ProvingGround.runner import _prepare_sandbox
-    fork = tmp_path / "forks" / "f"
-    fork.mkdir(parents=True)
-    (fork / "alpha_user_model.json").write_text("{}", encoding="utf-8")
-    (fork / "alpha_drives.json").write_text("{}", encoding="utf-8")
-    d = _prepare_sandbox(SimpleNamespace(id="s", from_fork=None), "full", 0, str(tmp_path),
-                         str(tmp_path / "forks"), fork="f")
-    assert sorted(os.listdir(d)) == ["alpha_drives.json"]
 
 
 def test_reasoning_habits_are_not_concepts_to_recall(tmp_path):

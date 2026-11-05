@@ -59,7 +59,7 @@ def with_history(cues, users, decay=HIST_DECAY):
 
 
 def curricula_sets(embed):
-    from ProvingGround import pc_curricula as pcc
+    from tools import pc_curricula as pcc
     sets = {}
     for cid, gen in pcc.CURRICULA.items():
         ex = gen(pcc.STREAM_LEN, 0)

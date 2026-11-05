@@ -136,7 +136,22 @@ Alpha was grown incrementally, each phase a standalone, tested subsystem with a 
 | **9b** | **MiniGrid and the cognitive map** | A hippocampus-like **cognitive map** organ (path integration, an allocentric map, shortest routes) and a Proving Ground tier (`--tier grid`, `--watch` to see it play): MiniGrid's empty room, door-and-key and two-room worlds over many seeded episodes. Contestants: organs with the map (choosing subgoals such as key, door, goal or unexplored space by learned value), organs without it, a random walker, the bare model and the full mind. Scored on beating the random walker and on improving across episodes. First result: the map organs solve 60 of 60 episodes; the same organs without the map solve 22 of 60 and none of the two-room world; random walking solves 14 of 60. With the cortex (Qwen3.5-9B, 10 episodes each): the bare model solves 7 of 10 empty rooms and 0 of 10 key-and-door rooms; the full mind, with its map and sense of place in view, solves 10 of 10 of both. The models' two-room run is still to do. **9b-C, learned physics:** the same map organs with no innate physics: a forward model (one predictive-coding net per action, as in the cerebellum's paired forward models) learns what blocks it and how keys and doors work from its own prediction errors, driven by curiosity (babbling at what it cannot predict, and walking over to unknown things as a subgoal), with self-motion from optic flow and replay in sleep between episodes. Run 18: prediction accuracy rises from about 0.5 to 1.0; it matches the innate-physics organs by episode 2 (empty room), 5 (key and door) and 6 (two rooms), solving 57 of 60 episodes. **9b-D, the climb (`--tier climb`):** a 17-rung ladder from an empty room through door-key rooms, wall crossings, lava, room chains, four rooms and generated mazes (9 to 21 cells, the largest with a key and door), and every rung after the first has its own seeded physics: shuffled controls (prism goggles), doors that open by pickup or by walking into them, keys taken by 'use', deadly red tiles, harmless lava, walkable walls. Learning carries up the ladder. The learned-physics organs also learn what turns them and what hurts (one touch is enough), and when confident predictions start failing every belief becomes uncertain again, like the brain's noradrenaline reset on unexpected uncertainty. Seed 0, watched: the innate-physics organs stall at rung 3, the first shuffled controls (0 of 30); the learned-physics organs climb all 17 rungs, most in the minimum 5 episodes; the same organs with the predictive-coding network frozen (ablation) stall at rung 2 (7 of 30 solved by chance), so the climb comes from the network's learning. |
 | **10-A** | **A world model that generalizes** | The forward model sees what a cell is made of (kind, colour, state, what is carried, same colour as the key) instead of one label per kind of cell, so a lesson spreads along shared features; the uncertainty of something never met comes from how familiar its parts are, harm is rehearsed interleaved with ordinary experience (complementary learning systems), and C doubts its analogies when it runs out of subgoals. A `transfer` tier tests it (`--tier transfer`): a learner that had the lesson against a control on the related task. Live (watched): lava to red tiles: zero-shot yes, 0 deaths vs the control's 1; door colours: zero-shot yes, 318 vs 398 steps. The fused-label control cannot predict either. |
 | **11** | **The gridworld's lessons in the living mind** | Four lessons from the gridworld brought into the conversational mind. **Volatility** (the noradrenaline signal): when a turn breaks what Alpha believes about the person (judged as it reads the turn: "I'm not that guy, I'm Tunde"), it holds its picture of them loosely, stops using an unconfirmed name, learns faster and feels alert; conversation surprise alone turned out too flat to show a new person. **Curiosity from learning progress**: it asks about the topic it predicts badly but is getting better at, not about noise. **Interleaved sleep**: sleep rehearses older important memories with the new ones, and the predictor's replay mixes old experience in. **One hurtful moment marks its topic**: wary before replying when it returns, and the fear fades with safe returns (extinction). Live: `someone_new` 2/2, `wary_then_safe` 3/3. Reading was fixed alongside: books take turns, are opened once and cached, a failed open is retried, and Alpha reads whenever it is quiet; the console's Read button starts or stops a reading session. |
-| **12** | **Always learning, visible, self-measured** | **(current)** **12-A:** the predictive-coding network learns all the time, not only when someone talks: every passage Alpha reads is a lesson (predict the next passage, in its own lane so books cannot scramble its picture of the person), and every sleep replays real experience (consecutive turns of a conversation, consecutive passages read), like the hippocampus replaying the day; on a copy of the live predictor one sleep lifted held-out skill from -0.14 to +0.19. **12-B:** a **Brain** tab in the console: an hourly activity timeline (talking, reading, searching, sleeping, dreaming, benchmarking), feeling and volatility, drives and curiosity, the predictor's lessons and skill, memory growth, fear marks, reading progress per book, and what Alpha learned from the web (question, query, article, facts kept). **12-C:** a scorecard that runs itself: when quiet, the live mind benchmarks itself once a day per check (the predictor's curricula, the cognitive battery, a gridworld climb, and, plugged in with the cortex up, the smoke scenarios on a copy of itself), shown as Self-benchmarks with a trend. |
+| **12** | **Always learning, visible, self-measured** | **12-A:** the predictive-coding network learns all the time, not only when someone talks: every passage Alpha reads is a lesson (predict the next passage, in its own lane so books cannot scramble its picture of the person), and every sleep replays real experience (consecutive turns of a conversation, consecutive passages read), like the hippocampus replaying the day; on a copy of the live predictor one sleep lifted held-out skill from -0.14 to +0.19. **12-B:** a **Brain** tab in the console: an hourly activity timeline (talking, reading, searching, sleeping, dreaming, benchmarking), feeling and volatility, drives and curiosity, the predictor's lessons and skill, memory growth, fear marks, reading progress per book, and what Alpha learned from the web (question, query, article, facts kept). **12-C:** a scorecard that runs itself: when quiet, the live mind benchmarks itself once a day per check (the predictor's curricula, the cognitive battery, a gridworld climb, and, plugged in with the cortex up, the smoke scenarios on a copy of itself), shown as Self-benchmarks with a trend. |
+
+| **16** | **Proof, and memory that lasts** | **(current)** The dashboard, web app and Proving Ground are gone: they showed activity, not proof. In their place, `python -m Proof run` (see [Does Alpha prove itself?](#does-alpha-prove-itself)). The audit's false learning signals are fixed (a failed action counted as success, the habit reward was the request's tone, held-out targets leaked into the predictor's score, vectors from two embedding spaces were compared). Memory degradation found and fixed: the nightly prune erased every personal memory not recalled twice in ~13 days (a 30-day soak lost 30/30; now 30/30 kept at day 90); lived memories were stored only as the cortex's paraphrase (now with the person's own words); reconsolidation overwrote any similar memory, even another person's (now only the same memory told again); lasting facts may only state names and numbers their episodes contain. |
+
+---
+
+## Does Alpha prove itself?
+
+`python -m Proof run --trials 10` (the cortex must be up). Three contestants think with the same model and the same seed per trial: **alpha** (the full mind), **bare** (the model with only the current conversation) and **rag** (the model plus a vector store of everything it was told and read, the standard memory add-on). Each claim is a randomized trial whose answer is an invented word, checked by exact match, so neither luck nor the model's training can pass it:
+
+- **remembers**: a fact told once survives a night and a restart, into a new conversation
+- **updates**: after a fact changed, the new value is given, not the old one
+- **people**: two people on one machine; each one's facts stay theirs
+- **reads**: what it read in its library overnight is known the next day
+
+A claim is PROVEN when Alpha wins more paired trials than the baseline with exact McNemar p < 0.05. The verdict is written to [PROOF.md](PROOF.md) and every transcript to `Proof/evidence/`. `python -m tools.memory_soak` checks, without a model, that personal facts survive months of reading and sleep.
 
 ---
 
@@ -175,7 +190,7 @@ The immediate lever is **a smarter local model**, because Alpha's cognition is m
 - **Memory:** SQLite + **NetworkX** graph, numpy.
 - **Plastic organs:** **PyTorch** (cu121 build; falls back to CPU) for the predictive-coding net.
 - **Speech:** **OpenVox** as a single fully-offline voice stack (streaming STT + TTS).
-- **Interface:** **Flask** WebUI that streams reply + inner monologue.
+- **Interface:** `python Main.py`, a conversation in the terminal; proof in `PROOF.md`.
 - **Language:** Python 3.11.
 
 Everything runs locally. No cloud calls are made to think.
@@ -201,7 +216,8 @@ Executive_Drive/      WorldModel (PFC), CognitiveLoop, Workspace (+ appraisal),
                       Agency (intent, actions), Imagination (+ wandering)
 Self_Drive/           Identity, SelfModel (self/user model, autobiography)
 Language_Drive/       LLMRunner (the language cortex)
-Interface/            WebUI (Flask, streams reply + inner monologue)
+Proof/                the proof: claims, contestants (alpha / bare / rag), evidence/
+Main.py               talk to Alpha in the terminal
 models/               GGUF model + all-MiniLM-L12-v2 embedder   (git-ignored)
 state/                the individual's live memories/identity   (git-ignored)
 config/  logs/        operator settings; Alpha.log
@@ -227,8 +243,11 @@ python -m venv .venv
 # 2. Run the test suite
 .venv/Scripts/python.exe -m pytest -q
 
-# 3. Launch the WebUI (streams Alpha's reply and inner monologue)
-.venv/Scripts/python.exe -m Interface.WebUI.server
+# 3. Talk to Alpha in the terminal
+.venv/Scripts/python.exe Main.py
+
+# 4. Prove it (needs the cortex: python -m tools.cortex_server)
+.venv/Scripts/python.exe -m Proof run --trials 10
 ```
 
 To use a different model, set `ALPHA_GGUF` to its path before launching.

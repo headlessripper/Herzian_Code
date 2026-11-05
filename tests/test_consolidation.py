@@ -215,9 +215,3 @@ def test_the_appraisal_reads_changes_only_against_what_it_was_told():
     assert a.appraise("I moved to Lagos", [], "").changes == []
 
 
-def test_the_updates_life_repeats_the_old_value_and_then_changes_it():
-    from ProvingGround.longrun import compile_life, load_life
-    s = compile_life(load_life("updates"))
-    said = [t.user for c in s.conversations() for t in c.turns]
-    assert sum("Ibadan" in x for x in said) >= 7 and any("moved to Lagos" in x for x in said)
-    assert {t.probe.kind for t in s.probes()} == {"recall", "update"}

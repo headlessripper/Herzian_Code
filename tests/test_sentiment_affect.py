@@ -13,10 +13,6 @@ from types import SimpleNamespace
 from Memory_Drive.GraphMemory import GraphMemory
 from Executive_Drive.Workspace.workspace import GlobalWorkspace
 from Executive_Drive.Workspace.appraisal import Appraisal
-from ProvingGround.configs import snapshot_brain
-from ProvingGround.runner import run, stable_seed
-from ProvingGround.store import ResultStore
-from ProvingGround.tests.test_runner_report import SCEN, FakeMind
 
 HARSH = "This is absolute garbage, I hate it and it's useless."
 
@@ -58,21 +54,6 @@ def test_affect_event_falls_back_to_lexical_valence_without_appraisal(tmp_path):
     assert affect.rpes == [_valence(HARSH)]
 
 
-def test_each_trial_is_born_from_its_stable_seed(tmp_path, monkeypatch):
-    monkeypatch.delenv("ALPHA_IDENTITY_SEED", raising=False)
-    seen = []
-
-    def factory(config, state_dir):
-        seen.append(os.environ.get("ALPHA_IDENTITY_SEED"))
-        return FakeMind(config)
-
-    run([SCEN], ["full", "-affect"], 1, ResultStore(str(tmp_path / "r.sqlite")),
-        tier="smoke", adapter_factory=factory, seed_fn=lambda s: None,
-        model_id_fn=lambda: "fake.gguf", sandbox_root=str(tmp_path))
-    assert seen == [str(stable_seed("bees", 0))] * 2   # every config, same person
-    assert os.environ.get("ALPHA_IDENTITY_SEED") is None
-
-
 def test_brain_is_born_from_the_identity_seed(tmp_path, monkeypatch):
     from Core import Alpha
     from Self_Drive.Identity import Identity
@@ -84,12 +65,3 @@ def test_brain_is_born_from_the_identity_seed(tmp_path, monkeypatch):
     b = Alpha.Brain.__new__(Alpha.Brain)
     b._load_identity()
     assert got["seed"] == 1234
-
-
-def test_snapshot_has_no_mood_when_the_workspace_has_no_affect():
-    mind = SimpleNamespace(affect=SimpleNamespace(valence=-0.2, arousal=0.3, mood=-0.2,
-                                                  emotion=lambda: "gloomy"))
-    ablated = SimpleNamespace(mind=mind, workspace=SimpleNamespace(affect=None))
-    live = SimpleNamespace(mind=mind, workspace=SimpleNamespace(affect=mind.affect))
-    assert "affect.valence" not in snapshot_brain(ablated)
-    assert snapshot_brain(live)["affect.valence"] == -0.2

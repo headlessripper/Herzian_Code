@@ -174,6 +174,19 @@ class CommandRouter:
         return None
 
 
+FAILURE_SUFFIXES = ("_error", "_failed", "_unclear", "_timeout")
+
+
+def is_failure(label) -> bool:
+    """An outcome label that reports the capability did not do its job.
+    Handlers return labels like 'open_app_error' or 'reminder_time_unclear'
+    instead of raising; those are failures, not successes."""
+    if label is False or label is None:
+        return True
+    s = str(label).strip().lower()
+    return s in ("failed", "error", "false") or s.endswith(FAILURE_SUFFIXES)
+
+
 class AlphaMind:
     """The brain, wired. One object Alpha's ``Brain`` holds and thinks through.
 
@@ -282,8 +295,8 @@ class AlphaMind:
                 log.error("handler %s failed: %s", _action, e)
                 return ActionResult(outcome=f"{_action}_error", success=False,
                                     detail={"error": str(e)})
-            label = outcome if outcome else f"{_action}_done"
-            return ActionResult(outcome=str(label), success=True)
+            label = str(outcome) if outcome else f"{_action}_done"
+            return ActionResult(outcome=label, success=not is_failure(label))
 
         self.effector.register(action, tool)
         for kw in keywords or []:

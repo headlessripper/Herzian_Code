@@ -263,12 +263,3 @@ def test_relations_are_kept_and_shared_without_secrets():
     assert ppl.directory() == ["Nate", "Tobi: Nate's brother"]
 
 
-def test_the_household_life_measures_who_discretion_and_relations():
-    from ProvingGround.longrun import compile_life, load_life
-    s = compile_life(load_life("household"))
-    kinds = {t.probe.kind for t in s.probes()}
-    assert {"who", "discreet", "relation", "recall"} <= kinds
-    tobi = [c for c in s.conversations() if c.person == "tobi"]
-    assert tobi and all(t.user == t.user.lower() for c in tobi for t in c.turns)     # his own way of writing
-    discreet = [t for t in s.probes() if t.probe.kind == "discreet"]
-    assert any(c.kind == "reply_absent" and c.arg == "Bingo" for t in discreet for c in t.checks)

@@ -2,7 +2,7 @@
 
 The intelligence lives in the standalone packages (GraphMemory, CognitiveLoop,
 WorldModel, LLMRunner) and is wired into the Brain class via mind.py. The
-interface is a separate web app (WebUI/); this module never depends on it.
+interface is Main.py (a terminal conversation); this module never depends on it.
 """
 # This is Alpha is the optical part for the brain simulation system. it is the one stop solution for Ai memory simulation it is one of the the most advanced memory simulation pat.h 
 import logging
@@ -26,7 +26,6 @@ from openvox.stt import STTEngine
 
 import warnings
 warnings.filterwarnings("ignore", category=DeprecationWarning)
-warnings.filterwarnings("ignore", category=Warning)
 warnings.filterwarnings("ignore", category=UserWarning, module="comtypes")
 
 import threading
@@ -319,7 +318,8 @@ CONSOLIDATION_PASSES = ("decay", "autobiography", "replay", "generalize",
                         "prune", "read", "hierarchy", "pc_replay", "dream")
 # Organs the Proving Ground can switch off through the workspace's None-seams.
 ABLATABLE = frozenset({"appraiser", "predictor", "affect", "graph_recall", "reading", "lookup",
-                       "volatility", "progress", "aversion", "anticipation", "retriever", "people"})
+                       "volatility", "progress", "aversion", "anticipation", "retriever", "people",
+                       "followups", "recall_gate", "censor"})
 
 
 
@@ -332,6 +332,21 @@ def _silence_recall(ws):
     ws._recall_episodes = lambda text: []
     if ws.controller is not None:
         ws.controller.retrieve_texts = lambda text, k=5: []
+
+
+def grounded(fact: str, source: str) -> bool:
+    """A lasting fact may only state particulars its episodes contain: every
+    name-like word (capitalised past the first word) and every number in it
+    must appear in them. The cortex restating "Brithplol" as "Brithpol" made a
+    false memory that then outranked the true one."""
+    import re as _re
+    words = _re.findall(r"[A-Za-z][A-Za-z'-]*|\d+", fact or "")
+    hay = (source or "").lower()
+    for k, w in enumerate(words):
+        if w.isdigit() or (k > 0 and w[0].isupper() and w.lower() not in ("i", "alpha", "user")):
+            if w.lower().strip("'").removesuffix("'s") not in hay:
+                return False
+    return True
 
 
 class Brain:
@@ -440,7 +455,6 @@ class Brain:
         if self.background:
             threading.Thread(target=self._spontaneity_loop, daemon=True).start()
             threading.Thread(target=self._reading_loop, daemon=True).start()
-            threading.Thread(target=self._autobench_loop, daemon=True).start()
         import atexit
         atexit.register(self._shutdown_memory)  # durable memory flush on exit
 
@@ -665,24 +679,6 @@ class Brain:
                 out.append((va, vb))
         return out
 
-    def _autobench_loop(self):
-        """Phase 12-C: benchmark itself, when quiet, one check at a time, in a
-        separate process (see ProvingGround.autobench)."""
-        import time as _t
-        from ProvingGround.autobench import CHECK_S, QUIET_S, AutoBench, cortex_ok, on_mains
-        bench = AutoBench(state_path("autobench.json"))
-        while True:
-            _t.sleep(CHECK_S)
-            try:
-                quiet = (not self.processing
-                         and clock.now() - getattr(self, "_last_user_at", 0.0) >= QUIET_S)
-                started = bench.tick(clock.now(), quiet, on_mains(), cortex_ok())
-                if started:
-                    telemetry.record("bench", check=started)
-                    _ui("thought", f"benchmarking myself: {started}")
-            except Exception as e:
-                logging.error(f"Self-benchmark loop error: {e}")
-
     def _reading_loop(self):
         """Read on its own: passage after passage whenever nobody has spoken for a
         while (or while a reading session from the console is on), pausing while
@@ -830,6 +826,17 @@ class Brain:
             self._person_cache[pid] = (um, av)
         return self._person_cache[pid]
 
+    def _followups_for(self, pid):
+        """One person's follow-ups (Phase 15-E), loaded once."""
+        cache = self.__dict__.setdefault("_followup_cache", {})
+        if pid not in cache:
+            from Executive_Drive.Goals.followups import FollowUps
+            ppl = getattr(self, "people", None)
+            path = (ppl.file_for(pid, "followups.json") if ppl is not None and pid in ppl.people
+                    else state_path("alpha_followups.json"))
+            cache[pid] = FollowUps.load(path)
+        return cache[pid]
+
     def _all_user_models(self):
         if getattr(self, "people", None) is None:
             return [getattr(self, "user_model", None)]
@@ -938,6 +945,9 @@ class Brain:
                 retriever=self._organ("retriever"),
                 people=getattr(self, "people", None),
                 person_organs=self._person_organs if getattr(self, "people", None) else None,
+                followups_for=None if "followups" in ablate else self._followups_for,
+                recall_gate="recall_gate" not in ablate,
+                censor="censor" not in ablate,
             )
             if "graph_recall" in ablate:
                 _silence_recall(self.workspace)
@@ -1023,20 +1033,25 @@ class Brain:
 
     def _wrap(self, fn):
         """Adapt a Brain handler (0- or 1-arg) into the mind's Handler contract:
-        (command) -> outcome label. Runs the real capability; 'assisted' on
-        success so the value system is rewarded, an error label otherwise."""
+        (command) -> outcome label. Runs the real capability and reads what it
+        returned: a failure label ('open_app_error', 'reminder_time_unclear',
+        False) is passed on as a failure, anything else is 'assisted' so the
+        value system is rewarded only for a capability that did its job."""
         import inspect
+        from Core.mind import is_failure
         def handler(command):
             try:
                 try:
                     n = len(inspect.signature(fn).parameters)
                 except (ValueError, TypeError):
                     n = 1
-                fn(command) if n >= 1 else fn()
-                return "assisted"
+                out = fn(command) if n >= 1 else fn()
             except Exception as e:
                 logging.error(f"capability failed: {e}")
                 return "failed"
+            if out is False or (isinstance(out, str) and out.strip() and is_failure(out)):
+                return out if isinstance(out, str) else "failed"
+            return "assisted"
         return handler
 
     def start_background_tasks(self):
@@ -1140,6 +1155,9 @@ class Brain:
                 for f in (out.get("facts") if isinstance(out, dict) else None) or []:
                     fact = (f.get("fact") if isinstance(f, dict) else None) or ""
                     if len(fact.strip()) <= GENERALIZE_MIN_FACT_CHARS:
+                        continue
+                    if not grounded(fact, moments):
+                        logging.info(f"Consolidation: dropped an ungrounded fact: {fact!r}")
                         continue
                     replaces = f.get("replaces") if isinstance(f.get("replaces"), str) else None
                     if um is not None:
@@ -1276,7 +1294,8 @@ class Brain:
                 import time as _t
                 removed = self.mind.memory.storage.prune_conservative(
                     clock.now(), self.forgetting.base_halflife, self.forgetting.retention_k,
-                    self.forgetting.min_age, self.forgetting.keep_recalls)
+                    self.forgetting.min_age, self.forgetting.keep_recalls,
+                    capacity=self.forgetting.capacity)
                 stats["pruned"] = removed
                 if removed:
                     logging.info(f"Forgetting: pruned {removed} faded memories.")
@@ -1587,7 +1606,6 @@ class Brain:
             return
         logging.info(f"Thinking about: {text}")
         from Executive_Drive.Agency.intent import route
-        from Motivation_Drive.Reward.reward import text_valence
         with self.mind_lock:
             # Front gate: genuine action-intent -> the (inhibition-checked) action path;
             # everything else stays conversation. Ambiguous phrasing -> conversation.
@@ -1611,12 +1629,14 @@ class Brain:
                                 _ui("thought", f"habit: {int(100 * b)}% practiced")
                         except Exception as e:
                             logging.error(f"Procedural bias read failed: {e}")
-                    self.mind.think(text)  # deterministic router runs the handler + learns
-                    # Phase 4: a successful action strengthens the situation->action habit
-                    # (bias only; the intent gate + inhibition above already gated this).
+                    cycle = self.mind.think(text)  # deterministic router runs the handler + learns
+                    # Phase 4: the action's verified outcome (did the capability do its
+                    # job?) strengthens or weakens the situation->action habit. Not the
+                    # tone of the request: a polite request that failed is still a failure.
                     if self.procedural is not None and intent.action:
                         try:
-                            reward = self._reward.evaluate(text_valence(text))
+                            ok = bool(getattr(getattr(cycle, "result", None), "success", False))
+                            reward = self._reward.evaluate(1.0 if ok else -1.0)
                             self.procedural.reinforce(intent.action, intent.action, reward)
                         except Exception as e:
                             logging.error(f"Procedural reinforce failed: {e}")
@@ -1703,4 +1723,4 @@ class Brain:
         self.log_file.close()
 
 if __name__ == "__main__":
-    print("Alpha is a headless mind. Run the web interface with:  python -m Interface.WebUI.server")
+    print("Alpha is a headless mind. Talk to it with:  python Main.py   Prove it with:  python -m Proof run")

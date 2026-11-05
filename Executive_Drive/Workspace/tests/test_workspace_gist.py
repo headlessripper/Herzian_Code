@@ -22,7 +22,8 @@ def test_reflect_encodes_the_gist(tmp_path):
     ws = GlobalWorkspace(llm=GistLLM(), memory=mem)
     ws._reflect("i love cars", "nice", recalled=[], cues=["cars"])
     contents = [o.content for o in mem.storage.observations_with_meta()]
-    assert "The person said they love cars." in contents
+    assert any(c.startswith("The person said they love cars.") for c in contents)
+    assert any('in their words: "' in c for c in contents)      # the details stay exact
     assert not any("[user]" in c or "[alpha]" in c for c in contents)
 
 

@@ -13,6 +13,7 @@ from Core.config import setting
 
 MAX_STEPS = setting("ALPHA_LOOP_MAX_STEPS", 100, "Step limit when the loop drives a closed environment.")
 
+from collections import deque
 from typing import Iterable, Protocol, runtime_checkable
 
 from .action import Effector
@@ -21,6 +22,9 @@ from .reasoning import HeuristicReasoner, Reasoner
 from .reflection import Reflector
 from .types import ActionResult, Cycle, Goal, Observation
 from .working_memory import WorkingMemory
+
+HISTORY_CYCLES = setting("ALPHA_LOOP_HISTORY_CYCLES", 500,
+                         "Recent cognitive cycles kept in memory for diagnostics (older ones are dropped).")
 
 
 @runtime_checkable
@@ -51,7 +55,7 @@ class CognitiveLoop:
         self.reflector = reflector or Reflector(memory)
         self.wm = working_memory or WorkingMemory()
         self.actions = actions if actions is not None else effector.actions
-        self.history: list[Cycle] = []
+        self.history: deque[Cycle] = deque(maxlen=HISTORY_CYCLES)
 
     def set_goals(self, goals: list[Goal]) -> None:
         self.wm.set_goals(goals)
@@ -94,7 +98,7 @@ class CognitiveLoop:
         return cycles
 
     def average_error(self, last_n: int | None = None) -> float:
-        hist = self.history if last_n is None else self.history[-last_n:]
+        hist = list(self.history) if last_n is None else list(self.history)[-last_n:]
         if not hist:
             return 0.0
         return sum(c.error.magnitude for c in hist) / len(hist)

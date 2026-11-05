@@ -12,6 +12,8 @@ from dataclasses import dataclass
 
 from Core.config import setting
 
+VERBATIM_CHARS = setting("ALPHA_EPISODE_VERBATIM_CHARS", 400,
+                         "Characters of the person's own words kept with each lived memory.")
 RECALL_K = setting("ALPHA_EPISODIC_RECALL_K", 3, "Episodes recalled per cue.")
 RECENT_K = setting("ALPHA_EPISODIC_RECENT_K", 3, "Default number of most recent episodes.")
 
@@ -36,7 +38,11 @@ class EpisodicMemory:
                gist: str | None = None, person: str = "", session: str = "") -> int:
         """A lived moment, with whom (person) and in which conversation (session)."""
         if gist:
-            text = gist                                   # store the gist (embedded + recalled)
+            # The gist says what it was about; their own words keep the details
+            # exact. A gist alone is a paraphrase by the cortex, and a paraphrase
+            # of a paraphrase drifts (a name misspelled, "hid" become "lived").
+            said = " ".join((user_text or "").split())[:VERBATIM_CHARS]
+            text = f'{gist} (in their words: "{said}")' if said else gist
         else:
             felt = f" | felt: {feeling}" if feeling else ""
             text = f"[user] {user_text} | [alpha] {reply}{felt}"   # legacy fallback
