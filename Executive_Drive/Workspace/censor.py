@@ -22,7 +22,8 @@ ENABLED = setting("ALPHA_WS_CHECK_BEFORE_SEND", True,
 _PROMISE = re.compile(r"\bI(?:'ll| will| am going to|'m going to)\s+(remind|call|text|message|email|e-mail|send|"
                       r"ring|book|order|set (an? )?(alarm|reminder|timer)|pay|transfer|buy)\b", re.IGNORECASE)
 _PAST = re.compile(r"\b(used to|before|previously|formerly|no longer|not anymore|anymore|moved from|quit|left|"
-                   r"was|were|until|back then|old|earlier)\b", re.IGNORECASE)
+                   r"was|were|until|back then|old|earlier|not|instead of|rather than|from|visit|visited|"
+                   r"went back|former|past)\b", re.IGNORECASE)
 _SENTENCE = re.compile(r"(?<=[.!?])\s+")
 
 

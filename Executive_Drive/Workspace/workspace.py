@@ -54,6 +54,10 @@ RECALL_MIN_SIM = setting("ALPHA_WS_RECALL_MIN_SIM", 0.3,
                          "Least a memory must match the turn to come to mind (none may).")
 RECALL_MAX_READ = setting("ALPHA_WS_RECALL_MAX_READ", 2,
                           "Most facts from reading among a turn's memories (lived memories come first).")
+RECALL_MAX_DREAM = setting("ALPHA_WS_RECALL_MAX_DREAM", 1,
+                           "Most dreams among a turn's memories; none when the turn asks a question.")
+RECALL_HOPS = setting("ALPHA_WS_RECALL_HOPS", 1,
+                      "Memories reached by a second hop: a name in a recalled lived memory, used as a new cue.")
 RECALL_BRIDGED = setting("ALPHA_WS_RECALL_BRIDGED", 1,
                          "Associative leaps per turn: a memory reached only by spreading activation (a concept "
                          "that passed the recall/bridge gate but not the cue itself), kept even when its words "
@@ -490,6 +494,8 @@ class GlobalWorkspace:
         try:
             # a question cannot contradict what Alpha believes about the speaker
             contra = 0.0 if getattr(a, "intent", "") == "question" else float(getattr(a, "contradicts", 0.0) or 0.0)
+            if contra and self._own_change(user_text):
+                contra = 0.0         # "I moved", "I went back to my old town": their life, not a stranger
             r = people.observe(user_text, name=getattr(a, "speaker_name", None),
                                other=bool(getattr(a, "speaker_new", False)),
                                contradicts=contra,
@@ -504,6 +510,24 @@ class GlobalWorkspace:
             name = people.name_of(r.person)
             self._say_thought("someone new, I think" if r.new_person and not people.people[r.person].name
                               else f"I think this is {name} now")
+
+    def _own_change(self, user_text: str) -> bool:
+        """The message says their life changed, or names what they themselves
+        held before: knowing someone's old town is evidence it is them."""
+        from Self_Drive.SelfModel.user_model import says_changed
+        if says_changed(user_text):
+            return True
+        um = getattr(self, "user_model", None)
+        if um is None or not hasattr(um, "past"):
+            return False
+        said = (user_text or "").lower()
+        for p in um.past():
+            for m in re.finditer(r"[A-Za-z][A-Za-z'-]{3,}|\d+", p.get("text", "")):
+                w = m.group(0)
+                if (w.isdigit() or (w[0].isupper() and m.start() > 0)) and w.lower() in said \
+                        and w.lower() not in _STOPWORDS:
+                    return True
+        return False
 
     def _switch_person(self, pid: str, keep_session: bool = False) -> None:
         organs = getattr(self, "person_organs", None)
@@ -767,19 +791,53 @@ class GlobalWorkspace:
                         break
             except Exception as e:
                 log.debug("associative leap skipped: %s", e)
-        picked, reads = [], 0
+        asking = "?" in (user_text or "")
+        picked, reads, dreams = [], 0, 0
         for o in obs:                        # lived memories first; reading cannot crowd them out
             if len(picked) >= k - len(leaps):
                 break
-            if sources.get(o) in LEARNED or is_read(o):
+            if sources.get(o) == "dream":    # imagined, not told: never the answer to a question
+                if asking or dreams >= RECALL_MAX_DREAM:
+                    continue
+                dreams += 1
+            elif sources.get(o) in LEARNED or is_read(o):
                 if reads >= RECALL_MAX_READ:
                     continue
                 reads += 1
             picked.append(o)
+        picked += self._second_hop(user_text, picked, sources)
         picked += leaps                      # what came by association, not by matching words
         if sims:
             self._recall_relevance = max((sims.get(o, 0.0) for o in picked), default=0.0)
         return picked
+
+    def _second_hop(self, user_text: str, picked: list[str], sources: dict) -> list[str]:
+        """What answers only with two memories together: a name that came up in a
+        recalled lived memory (where the sister lives) is a new cue for what was
+        read about it (the river there). The cue itself never named it."""
+        if RECALL_HOPS <= 0 or not hasattr(getattr(self.memory, "storage", None), "observations_naming"):
+            return []
+        from Memory_Drive.GraphMemory.graph_memory import LEARNED, is_read
+        cue = (user_text or "").lower()
+        out: list[str] = []
+        try:
+            for o in picked:
+                if sources.get(o) in LEARNED or sources.get(o) == "dream" or is_read(o):
+                    continue
+                for m in re.finditer(r"[A-Za-z][A-Za-z'-]{3,}", o):
+                    w = m.group(0)
+                    if (m.start() == 0 or not w[0].isupper() or w.lower() in cue
+                            or w.lower() in _STOPWORDS or w.lower() in _CENSOR_GENERIC):
+                        continue
+                    for hit in self.memory.storage.observations_naming(w, sources=tuple(LEARNED), limit=3):
+                        if hit.content not in picked and hit.content not in out:
+                            out.append(hit.content)
+                            break
+                    if len(out) >= RECALL_HOPS:
+                        return out
+        except Exception as e:
+            log.debug("second hop skipped: %s", e)
+        return out
 
     # ---- reasoning --------------------------------------------------------
     def _needs_reasoning(self, user_text: str) -> bool:
@@ -1013,7 +1071,12 @@ class GlobalWorkspace:
             revised.insert(-1, {"role": "system", "content": render("workspace/censor_redraft", why=why)})
             second = (self._chat(revised, stop, stream=False) or "").strip()
             again = check(second, **kw) if second else problems
-            draft = second if second and not again else (cut(second or draft, again) or msg("workspace/censor_fallback"))
+            if second and all(kind == "stale" for kind, _ in again):
+                # an old value named once is not worth refusing to answer
+                draft = (cut(second, again) or second) if again else second
+            else:
+                draft = second if second and not again else (cut(second or draft, again)
+                                                             or msg("workspace/censor_fallback"))
             self._censored = problems
         else:
             self._censored = []
@@ -1051,8 +1114,14 @@ class GlobalWorkspace:
         if self.user_model is not None and hasattr(self.user_model, "past"):
             now_text = " ".join(self.user_model.beliefs()).lower()
             for p in self.user_model.past():
-                for w in _re.findall(r"[A-Za-z][A-Za-z'-]{3,}", p.get("text", "")):
-                    if w.lower() not in now_text and w.lower() not in _STOPWORDS and w.lower() not in _CENSOR_GENERIC:
+                # only the value itself (a name, a place, a number), never the
+                # words around it: "town", "more", "don't" from "I don't live in
+                # that town any more" vetoed every answer that said "town"
+                for m in _re.finditer(r"[A-Za-z][A-Za-z'-]{3,}|\d+", p.get("text", "")):
+                    w = m.group(0)
+                    valued = w.isdigit() or (w[0].isupper() and m.start() > 0)
+                    if (valued and w.lower() not in now_text and w.lower() not in _STOPWORDS
+                            and w.lower() not in _CENSOR_GENERIC):
                         old.add(w)
         return {"private_words": sorted(private), "heard": heard, "old_values": sorted(old)}
 

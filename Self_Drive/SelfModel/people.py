@@ -40,8 +40,9 @@ CONTRADICT_WEIGHT = setting("ALPHA_PEOPLE_CONTRADICT_WEIGHT", 0.8,
 NEW = "new"
 _NOT_NAMES = frozenset("""i im it its this that here there just back home fine good okay ok tired sorry sure
 not so very really still also new done ready hungry happy sad bored busy free alpha the a an""".split())
-_NAME_RULES = (re.compile(r"\b(?:i'm|i am|im|it's|its|this is|my name is|call me)\s+([A-Z][a-z]{1,20})\b"),
-               re.compile(r"^\s*(?:hey|hi|hello)?[,! ]*([A-Z][a-z]{1,20})\s+here\b"))
+# the phrase in any case ("I'm", "i'm"), the name capitalised ("I'm tired" is no name)
+_NAME_RULES = (re.compile(r"\b(?i:i'm|i am|im|it's|its|this is|my name is|call me)\s+([A-Z][a-z]{1,20})\b"),
+               re.compile(r"^\s*(?i:hey|hi|hello)?[,! ]*([A-Z][a-z]{1,20})\s+here\b"))
 _OTHER = re.compile(r"\b(this is (his|her|their|nate'?s?|my) |not (him|her)\b|someone else|"
                     r"(his|her) (brother|sister|friend|son|daughter|wife|husband|cousin|mum|dad|mother|father)\b|"
                     r"using (his|her|their) (laptop|computer|phone))", re.IGNORECASE)
@@ -207,7 +208,10 @@ class People:
                 self.belief[NEW] = self.belief.get(NEW, 0.0) + (0.5 if strong_other else 0.1)
                 self._norm()
             if contradicts > 0 and self.current in self.belief:
+                # evidence against them, weighed against the alternatives (Bayes):
+                # with nobody else likely, a changed life is likelier than a stranger
                 self.belief[self.current] *= max(0.05, 1.0 - CONTRADICT_WEIGHT * contradicts)
+                self._norm()
             self._style_evidence(x)
             top = max(self.belief, key=self.belief.get)
             if top == NEW and self.belief[NEW] >= SWITCH_P:

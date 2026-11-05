@@ -349,6 +349,23 @@ def grounded(fact: str, source: str) -> bool:
     return True
 
 
+def outdated(fact: str, um) -> bool:
+    """A fact naming a value the person has since left behind ("lives in
+    Naesfeirplo" after they moved on to Tokquamtroum). The night replays old
+    episodes; what they said then must not overwrite what is true now."""
+    if um is None or not hasattr(um, "past"):
+        return False
+    import re as _re
+    now = " ".join(um.beliefs()).lower()
+    left = set()
+    for p in um.past():
+        for m in _re.finditer(r"[A-Za-z][A-Za-z'-]{3,}|\d+", p.get("text", "")):
+            w = m.group(0)
+            if (w.isdigit() or (w[0].isupper() and m.start() > 0)) and w.lower() not in now:
+                left.add(w.lower())
+    return any(w.lower() in left for w in _re.findall(r"[A-Za-z][A-Za-z'-]{3,}|\d+", fact or ""))
+
+
 class Brain:
     def __init__(self, background=True, ablate=frozenset()):
         """`background=False` starts no reminder/consolidation/spontaneity threads,
@@ -1158,6 +1175,9 @@ class Brain:
                         continue
                     if not grounded(fact, moments):
                         logging.info(f"Consolidation: dropped an ungrounded fact: {fact!r}")
+                        continue
+                    if outdated(fact, um):
+                        logging.info(f"Consolidation: dropped an outdated fact: {fact!r}")
                         continue
                     replaces = f.get("replaces") if isinstance(f.get("replaces"), str) else None
                     if um is not None:

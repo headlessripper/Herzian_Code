@@ -416,6 +416,19 @@ class Storage:
         ).fetchall()
         return [_obs(r) for r in rows]
 
+    def observations_naming(self, word: str, sources: tuple[str, ...] = (), limit: int = 5) -> list[Observation]:
+        """Memories whose text names `word` (a name, a place), newest first;
+        sources: only these (empty: any). Exact names find what embeddings blur."""
+        if not word:
+            return []
+        sql, args = "SELECT * FROM observations WHERE content LIKE ? ESCAPE '\\'", [
+            "%" + word.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"]
+        if sources:
+            sql += f" AND source IN ({','.join('?' for _ in sources)})"
+            args += list(sources)
+        rows = self.conn.execute(sql + " ORDER BY created DESC LIMIT ?", [*args, int(limit)]).fetchall()
+        return [_obs(r) for r in rows]
+
     def all_observations(self) -> list[Observation]:
         rows = self.conn.execute("SELECT * FROM observations").fetchall()
         return [_obs(r) for r in rows]

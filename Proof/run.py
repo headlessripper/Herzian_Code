@@ -77,7 +77,8 @@ def commit() -> str:
         return "unknown"
 
 
-def play(trial: Trial, contestant: str, factory=None, sandbox_root: str | None = None) -> dict:
+def play(trial: Trial, contestant: str, factory=None, sandbox_root: str | None = None,
+         keep: bool = False) -> dict:
     """Live one trial as one contestant. Never raises: a crash is an error row."""
     factory = factory or CONTESTANTS[contestant]
     prev = {k: os.environ.get(k) for k in _ENV_KEYS}
@@ -131,7 +132,10 @@ def play(trial: Trial, contestant: str, factory=None, sandbox_root: str | None =
                 os.environ.pop(k, None)
             else:
                 os.environ[k] = v
-        shutil.rmtree(sandbox, ignore_errors=True)
+        if keep:
+            row["sandbox"] = sandbox
+        else:
+            shutil.rmtree(sandbox, ignore_errors=True)
     row["seconds"] = round(time.time() - t0, 1)
     return row
 

@@ -220,8 +220,7 @@ class UserModel:
             else:
                 self._facts.append({"text": value, "kind": "fact", "ts": ts, "count": 1})
 
-        if len(self._facts) > self.max_facts:
-            self._facts = self._facts[-self.max_facts:]
+        self._trim()
 
     def note(self, user_text: str, now: float | None = None, facts: list | None = None) -> None:
         """facts: what the appraisal judged salient (None without an appraiser).
@@ -272,6 +271,22 @@ class UserModel:
                     best, score = r, s
         return best
 
+    def _trim(self) -> None:
+        """Over the cap, forget the passing facts first (oldest first); a lasting
+        fact (worked out in sleep, or a change the person stated) goes only if
+        lasting ones alone exceed the cap. The old rule cut the oldest of all,
+        so a new chatty day could push out the person's name or home town."""
+        over = len(self._facts) - self.max_facts
+        if over <= 0:
+            return
+        def lasting(r):
+            return isinstance(r, dict) and bool(r.get("lasting"))
+        passing = [r for r in self._facts if not lasting(r)]
+        drop = {id(r) for r in passing[:over]}
+        self._facts = [r for r in self._facts if id(r) not in drop]
+        if len(self._facts) > self.max_facts:
+            self._facts = self._facts[-self.max_facts:]
+
     def add_lasting(self, statement: str, support: list | None = None, now: float | None = None) -> None:
         """A fact worked out in sleep: confirm a close one, else add it; never expires."""
         statement = (statement or "").strip()
@@ -311,8 +326,7 @@ class UserModel:
                 self._past.append({"text": t, "until": ts})
         self._facts.append({"text": now_text, "kind": "fact", "ts": ts, "count": 1, "lasting": True,
                             "was": old_text or (was or "").strip() or None, "since": ts})
-        if len(self._facts) > self.max_facts:
-            self._facts = self._facts[-self.max_facts:]
+        self._trim()
         self.save()
         return old_text
 
