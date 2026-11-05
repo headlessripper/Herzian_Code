@@ -173,7 +173,7 @@ Also measured, not judged: human interventions, repeated investigations, steps, 
 ## 12. Calls made by Claude (check these)
 
 - Package name `Alpha_Code/` inside this repo on branch `Alpha_Code`, not a separate repo.
-- Cortex: Ollama locally for development; Claude Haiku 5.5 for paid validation (Nate's call: under $25, Haiku); Sonnet or Opus selectable later for production.
+- Cortex: Ollama locally for development; Claude Haiku 5.5 for paid validation (Nate's call: under $25, Haiku); Sonnet or Opus switched in later for pre-production testing once deployed, to see how Alpha and Alpha Code act with a frontier model plugged in.
 - Jobs always run in a git worktree on a new branch; nothing is ever pushed by Alpha Code in v1.
 - Tool creation triggers on the cortex saying no tool fits, or the same sequence seen three times.
 - The OpenClaw-style baseline is a notes file the model manages, as its documented memory works; not OpenClaw itself.
