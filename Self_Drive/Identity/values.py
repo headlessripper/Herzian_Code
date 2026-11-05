@@ -34,6 +34,15 @@ _VALUES: dict[str, tuple[str, dict[str, float]]] = {
 
 VALUE_NAMES = tuple(_VALUES)
 
+# The pan-cultural value hierarchy (Schwartz & Bardi 2001): across ~60 nations
+# people rank benevolence, universalism and self-direction highest and power,
+# tradition and stimulation lowest. Individuals differ around this baseline;
+# from a flat 0.5 a low-agreeableness draw made "status, control, influence"
+# a newborn's leading value, and its whole persona became a power struggle.
+_BASELINE = {"benevolence": 0.66, "universalism": 0.60, "self_direction": 0.60, "security": 0.55,
+             "conformity": 0.50, "achievement": 0.50, "hedonism": 0.45, "stimulation": 0.40,
+             "tradition": 0.40, "power": 0.30}
+
 
 def sample_values(traits: BigFive, rng: random.Random) -> dict[str, float]:
     """Return {value: weight in 0..1}, summing to 1, grown from the traits."""
@@ -42,11 +51,14 @@ def sample_values(traits: BigFive, rng: random.Random) -> dict[str, float]:
     for name, (_, loadings) in _VALUES.items():
         # Base pull from traits (centered), plus idiosyncratic noise.
         pull = sum(w * (u[t] - 0.5) for t, w in loadings.items())
-        raw[name] = 0.5 + pull + rng.gauss(0.0, 0.12)
+        raw[name] = _BASELINE.get(name, 0.5) + pull + rng.gauss(0.0, 0.12)
     # Clamp to non-negative and normalize into a priority distribution.
     floored = {k: max(v, 0.0) for k, v in raw.items()}
     total = sum(floored.values()) or 1.0
-    return {k: round(v / total, 4) for k, v in floored.items()}
+    out = {k: round(v / total, 4) for k, v in floored.items()}
+    top = max(out, key=out.get)                 # rounding residue onto the largest: sums to 1
+    out[top] = round(out[top] + 1.0 - sum(out.values()), 4)
+    return out
 
 
 from Core.config import setting

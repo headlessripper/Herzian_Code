@@ -26,7 +26,7 @@ def unfold(identity, llm) -> dict:
     if llm is None:
         return {}
     try:
-        prompt = render("self/self_concept_request", profile=identity.describe())
+        prompt = render("self/self_concept_request", profile=identity.describe(temperament=False))
         data = llm.json(prompt, system=_SYS, max_tokens=MAX_TOKENS)
         if not isinstance(data, dict):
             return {}

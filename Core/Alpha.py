@@ -349,6 +349,20 @@ def grounded(fact: str, source: str) -> bool:
     return True
 
 
+def borrowed(story: str, told: str, own: str = "") -> list[str]:
+    """Names and places in Alpha's self-story that came from what people told
+    it (their towns, their dogs): a source-monitoring error, someone else's
+    life recalled as one's own. `own`: Alpha's own name and words."""
+    import re as _re
+    hay, mine = (told or "").lower(), (own or "").lower()
+    out = []
+    for m in _re.finditer(r"[A-Za-z][A-Za-z'-]{3,}", story or ""):
+        w = m.group(0)
+        if m.start() > 0 and w[0].isupper() and w.lower() in hay and w.lower() not in mine and w not in out:
+            out.append(w)
+    return out
+
+
 def outdated(fact: str, um) -> bool:
     """A fact naming a value the person has since left behind ("lives in
     Naesfeirplo" after they moved on to Tokquamtroum). The night replays old
@@ -1215,6 +1229,15 @@ class Brain:
         import numpy as np
         old = getattr(self.identity, "self_narrative", "") or ""
         ab = self.autobiography
+        try:
+            told = " ".join(o.content for o in self.mind.memory.storage.all_observations()
+                            if o.source in ("lived", "general"))
+        except Exception:
+            told = ""
+        taken = borrowed(narrative, told, own=f"{getattr(self.identity, 'name', '')} {getattr(self.identity, 'persona', '')}")
+        if taken:
+            logging.info("self-story borrows from what people told me (%s); kept the current one", ", ".join(taken))
+            return False
         if not old.strip():
             ab.drift_streak = 0
             return True

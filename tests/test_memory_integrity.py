@@ -185,3 +185,13 @@ def test_a_new_speaker_who_says_im_with_a_capital_i_is_recognised(tmp_path):
     pp.begin()
     r = pp.observe("Hello, I'm Chidi, a friend of Ifeoma's, on the same computer.")
     assert r.switched and pp.name_of(pp.current) == "Chidi"
+
+
+def test_alpha_does_not_take_a_persons_life_as_its_own():
+    """The self-story said 'my life fractures across Puldraendrael and Naesfeirplo':
+    the user's moves, recalled as Alpha's own (a source-monitoring error)."""
+    from Core.Alpha import borrowed
+    told = "The user shared that they moved from Puldraendrael to Naesfeirplo. The user has a dog named Brithplol."
+    assert borrowed("My life fractures across Puldraendrael and Naesfeirplo.", told) == ["Puldraendrael", "Naesfeirplo"]
+    assert borrowed("I am Thaervaia, and I care about honest talk with the people I meet.", told,
+                    own="Thaervaia") == []

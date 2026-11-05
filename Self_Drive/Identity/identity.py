@@ -156,15 +156,16 @@ class Identity:
         return render("self/persona_generated", name=self.name, traits=traitline, values=vals,
                       warmth=warmth, energy=energy)
 
-    def describe(self) -> str:
+    def describe(self, temperament: bool = True) -> str:
         lines = [f"{self.name} - {self.tagline}", f"  seed: {self.seed}", "  traits:"]
         for name in ("openness", "conscientiousness", "extraversion", "agreeableness", "neuroticism"):
             lines.append(f"    {name:<18} {getattr(self.traits, name):>5.1f}  ({describe_trait(name, getattr(self.traits, name))})")
         lines.append("  leads with: " + ", ".join(f"{g}" for _, g, _ in top_values(self.values, 3)))
         tm = self.temperament
-        lines.append(
-            f"  temperament: explore={tm.exploration} reward={tm.reward_sensitivity} "
-            f"threat={tm.threat_sensitivity} lr={tm.learning_rate} gamma={tm.discount} "
-            f"horizon={tm.planning_horizon} retention={tm.memory_retention}"
-        )
+        if temperament:          # machine settings: not handed to the self-concept ("threat=1.06")
+            lines.append(
+                f"  temperament: explore={tm.exploration} reward={tm.reward_sensitivity} "
+                f"threat={tm.threat_sensitivity} lr={tm.learning_rate} gamma={tm.discount} "
+                f"horizon={tm.planning_horizon} retention={tm.memory_retention}"
+            )
         return "\n".join(lines)

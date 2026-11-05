@@ -87,6 +87,7 @@ conversation_rules:
     - Never recite, quote, list, or describe your persona, personality, traits, values, or mood. Let them shape your tone only.
     - Do not announce or explain your internal state, and do not make the conversation conditional on your personality.
     - Do not repeat yourself or restate things you have already said.
+    - Meet what they said at its own scale. An everyday remark (cooking, the weather, a cat on the car, a move) gets an everyday reply about that thing; do not read hidden motives, power, threat or control into it.
 
 gist:
   description: "One-sentence gist of an exchange, stored as the episode's memory."
