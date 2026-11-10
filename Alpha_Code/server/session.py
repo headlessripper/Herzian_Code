@@ -1,0 +1,260 @@
+"""One session: an objective process running in its own thread, mapped onto the
+desktop contract's shapes (SessionSummary, Mission, Turn, RecordEntry)."""
+from __future__ import annotations
+
+import threading
+import time
+import traceback
+
+from Core.config import setting
+from Core.system_msg import render
+
+from ..contract import Objective, Criterion, new_id, now
+from ..core.internal import CortexInternal, NoInternal
+from ..core.process import Mind, ObjectiveProcess, Organs
+from ..instruments.cortex import Cortex, CortexError, OpenAICortex
+from ..instruments.permissions import Folder, PermissionGate
+from ..instruments.tools import Workspace
+from ..organs.self import PRINCIPLES
+
+SESSION_MAX_STEPS = setting("ALPHA_AC_SESSION_MAX_STEPS", 40, "Cortex calls one objective in a session may make.")
+SESSION_BUDGET_TOKENS = setting("ALPHA_AC_SESSION_BUDGET_TOKENS", 400000, "Tokens one objective in a session may spend.")
+SESSION_MAX_MINUTES = setting("ALPHA_AC_SESSION_MAX_MINUTES", 60, "Minutes one objective in a session may run.")
+ASK_TIMEOUT_S = setting("ALPHA_AC_ASK_TIMEOUT_S", 3600.0, "Seconds Alpha waits for the person to answer a permission ask.")
+
+
+def _elapsed(start: float, end: float | None = None) -> str:
+    s = int((end or time.time()) - start)
+    return f"{s // 60}m {s % 60:02d}s" if s >= 60 else f"{s}s"
+
+
+def _group(stamp: float) -> str:
+    age = time.time() - stamp
+    return "Today" if age < 86400 else "This week" if age < 7 * 86400 else "Older"
+
+
+class Session:
+    def __init__(self, backend, objective: str, project: str, cortex_id: str, mode: str,
+                 constraints: list[str] | None = None, sid: str | None = None):
+        self.b = backend
+        self.id = sid or new_id("s")
+        self.project = project
+        self.cortex_id = cortex_id
+        self.title = objective.strip().splitlines()[0][:80] if objective.strip() else "New session"
+        self.objective_text = objective
+        self.constraints = list(constraints or [])
+        self.pinned = self.archived = False
+        self.status = "idle"
+        self.started = self.updated = time.time()
+        self.ended: float | None = None
+        self.turns: list[dict] = []
+        self.record: list[dict] = []
+        self.side: list[dict] = []
+        self.step = 0
+        self.gate = PermissionGate(mode=mode)
+        self.gate.set_folders([Folder(project, "run")])
+        self.mode = mode
+        self.asks: dict[str, tuple[threading.Event, list]] = {}
+        self.proc: ObjectiveProcess | None = None
+        self.thread: threading.Thread | None = None
+        self.stop_ev, self.pause_ev = threading.Event(), threading.Event()
+        self.queue: list[str] = []
+        self._tool_start: dict[str, float] = {}
+        self.criteria: list[dict] = []
+        self.detail = ""
+
+    # ---- contract shapes -----------------------------------------------------------------
+    def summary(self) -> dict:
+        return {"id": self.id, "title": self.title, "project": self.project, "status": self.status,
+                "pinned": self.pinned, "archived": self.archived,
+                "updatedAt": time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(self.updated)),
+                "elapsed": _elapsed(self.started, self.ended), "group": _group(self.updated),
+                **({"detail": self.detail} if self.detail else {})}
+
+    def mission(self) -> dict:
+        rec = self.record
+        return {"objective": self.objective_text, "criteria": self.criteria or
+                [{"id": "tests", "label": "the tests pass", "command": "pytest", "last": "unknown"}],
+                "plan": {"steps": [], "current": 0}, "now": self.detail or self.status,
+                "step": self.step, "maxSteps": SESSION_MAX_STEPS, "costUsd": 0.0,
+                "minutes": round((time.time() - self.started) / 60, 1), "maxMinutes": SESSION_MAX_MINUTES,
+                "cortex": self.b.cortex_ref(self.cortex_id),
+                "counts": {"decisions": sum(1 for r in rec if r["kind"] == "decision"),
+                           "constraints": sum(1 for r in rec if r["kind"] == "constraint"),
+                           "specialists": 0}}
+
+    def full(self) -> dict:
+        return {"summary": self.summary(), "mission": self.mission(), "turns": self.turns, "mode": self.mode,
+                "branch": self.b.git(self.project, "rev-parse", "--abbrev-ref", "HEAD") or "",
+                "worktree": self.project, "record": self.record}
+
+    # ---- events -------------------------------------------------------------------------
+    def _touch(self) -> None:
+        self.updated = time.time()
+        self.b.emit({"type": "session.summary", "summary": self.summary()})
+
+    def _turn(self, turn: dict) -> None:
+        for i, t in enumerate(self.turns):
+            if t["id"] == turn["id"]:
+                self.turns[i] = turn
+                break
+        else:
+            self.turns.append(turn)
+        self.b.emit({"type": "turn", "sessionId": self.id, "turn": turn}, self.id)
+
+    def add_record(self, kind: str, text: str, by: str = "alpha", status: str = "unverified") -> dict:
+        e = {"id": new_id("rec"), "kind": kind, "text": text, "by": by, "step": self.step, "status": status}
+        self.record.append(e)
+        self.b.emit({"type": "record", "sessionId": self.id, "entry": e}, self.id)
+        return e
+
+    def _on_event(self, ev) -> None:
+        body = ev.body
+        if ev.kind == "action":
+            self.step = self.proc.steps if self.proc else self.step
+            self._tool_start[body["id"]] = time.time()
+            self.detail = f"{body['tool']} {body['arguments'].get('path', '')}".strip()
+            if body["tool"] == "run_command" and "command" in body["arguments"]:
+                self.b.emit({"type": "terminal.command", "sessionId": self.id,
+                             "command": body["arguments"]["command"], "cwd": self.project}, self.id)
+        elif ev.kind == "observation":
+            aid = body["action_id"]
+            ms = int((time.time() - self._tool_start.pop(aid, time.time())) * 1000)
+            self._turn({"kind": "tool", "id": aid, "step": self.step, "tool": body["tool"],
+                        "target": self.detail.partition(" ")[2], "ms": ms, "expected": "",
+                        "got": body["output"][:400], "surprise": body["status"] == "failed"})
+            if body["tool"] in ("write_file", "edit_file", "append_file"):
+                self.b.emit({"type": "changes", "sessionId": self.id}, self.id)
+        elif ev.kind == "note" and body.get("text"):
+            self._turn({"kind": "alpha", "id": new_id("t"), "step": self.step, "text": body["text"]})
+        elif ev.kind == "learned":
+            c = body.get("content", {})
+            e = self.add_record("procedure", c.get("rule", ""), "alpha", "unverified")
+            self._turn({"kind": "learned", "id": new_id("t"), "step": self.step, "entry": e,
+                        "from": c.get("mistake", "")})
+        elif ev.kind == "outcome":
+            self.criteria = [{"id": c["id"], "label": c["label"], "command": c["command"], "last": c["last"]}
+                             for c in body.get("criteria", [])]
+        self.b.emit({"type": "mission", "sessionId": self.id, "mission": self.mission()}, self.id)
+        self._touch()
+
+    # ---- permission asks ------------------------------------------------------------------
+    def _ask(self, req) -> str:
+        ev, box = threading.Event(), []
+        self.asks[req.id] = (ev, box)
+        self.status = "waiting"
+        self._touch()
+        self._turn({"kind": "ask", "id": "turn-" + req.id, "askId": req.id, "step": self.step,
+                    "title": f"{req.tool} wants to {req.perm}", "reason": req.why, "command": req.command,
+                    "why": req.why, "always": req.always})
+        self.b.emit({"type": "notify", "sessionId": self.id, "title": "Alpha needs your permission",
+                     "body": f"{req.tool}: {req.command}", "askId": req.id})
+        ev.wait(ASK_TIMEOUT_S)
+        choice = box[0] if box else "deny"
+        self.status = "running"
+        for t in self.turns:
+            if t.get("askId") == req.id:
+                self._turn({**t, "answered": choice})
+        self._touch()
+        return choice
+
+    def answer(self, ask_id: str, choice: str) -> None:
+        if ask_id in self.asks:
+            ev, box = self.asks.pop(ask_id)
+            box.append(choice)
+            ev.set()
+
+    # ---- running ---------------------------------------------------------------------
+    def start(self, text: str | None = None) -> None:
+        if self.thread is not None and self.thread.is_alive():
+            if text and self.proc is not None:
+                self.proc.inbox.append(text)
+            return
+        if text:
+            self.objective_text = text
+            self.title = self.title if self.turns else text.splitlines()[0][:80]
+        self.stop_ev.clear()
+        self.thread = threading.Thread(target=self._run, name=f"session-{self.id}", daemon=True)
+        self.thread.start()
+
+    def _run(self) -> None:
+        self.status, self.ended, self.detail = "running", None, ""
+        self._touch()
+        try:
+            cortex = self.b.cortex(self.cortex_id)
+            internal = self.b.internal()
+            mind: Mind = self.b.mind
+            ws = Workspace(self.project)
+            obj = Objective(new_id("obj"), self.objective_text, [Criterion("tests", "the tests pass", "pytest")],
+                            list(self.constraints))
+            self.proc = ObjectiveProcess(obj, ws, cortex, internal, mind, recall="lessons", learn=True,
+                                         organs=Organs(), budget_tokens=SESSION_BUDGET_TOKENS,
+                                         max_steps=SESSION_MAX_STEPS, gate=self.gate, ask=self._ask,
+                                         journal_path=self.b.journal_path(self.id), emit=self._on_event,
+                                         stop=self.stop_ev, ask_person=self._ask_person)
+            self.proc.paused = self.pause_ev
+            self.proc.box.tools.update({t.name: t for t in self.b.mcp_tools()})
+            res = self.proc.run()
+            self.status = "failed" if res.discrepancy else ("done" if all(c["last"] == "pass" for c in res.criteria) else "review")
+            self.detail = (f"broke {len(res.discrepancy)} test(s)" if res.discrepancy else
+                           f"{res.usage.total} tokens, {res.tool_calls} tool calls")
+        except CortexError as e:
+            self.status, self.detail = "failed", f"model: {e}"
+            self._turn({"kind": "alpha", "id": new_id("t"), "step": self.step, "text": f"The model failed: {e}"})
+        except Exception as e:                       # a crashed objective is reported, never silent
+            self.status, self.detail = "failed", str(e)
+            self._turn({"kind": "alpha", "id": new_id("t"), "step": self.step,
+                        "text": "Alpha hit an internal error:\n" + traceback.format_exc()[-1500:]})
+        self.ended = time.time()
+        self._touch()
+        self.b.emit({"type": "notify", "sessionId": self.id, "title": self.title, "body": self.status})
+        if self.queue:
+            nxt = self.queue.pop(0)
+            self.start(nxt)
+
+    def _ask_person(self, question: str, why: str) -> str:
+        """Inquiry decided this question is consequential: ask through the side thread."""
+        ev, box = threading.Event(), []
+        aid = new_id("q")
+        self.asks[aid] = (ev, box)
+        self.side.append({"role": "alpha", "text": f"{question}\n({why})" if why else question})
+        self.b.emit({"type": "sidechat", "sessionId": self.id, "message": self.side[-1]}, self.id)
+        self.b.emit({"type": "notify", "sessionId": self.id, "title": "Alpha has a question", "body": question})
+        self._pending_question = aid
+        ev.wait(ASK_TIMEOUT_S)
+        return box[0] if box else ""
+
+    def send(self, text: str) -> None:
+        self._turn({"kind": "user", "id": new_id("t"), "text": text})
+        if self.proc is not None and self.thread is not None and self.thread.is_alive():
+            self.proc.inbox.append(text)
+        else:
+            self.start(text)
+
+    def side_send(self, text: str) -> None:
+        self.side.append({"role": "user", "text": text})
+        self.b.emit({"type": "sidechat", "sessionId": self.id, "message": self.side[-1]}, self.id)
+        q = getattr(self, "_pending_question", None)
+        if q and q in self.asks:
+            self._pending_question = None
+            self.answer(q, text)
+            return
+        threading.Thread(target=self._side_reply, args=(text,), daemon=True).start()
+
+    def _side_reply(self, text: str) -> None:
+        try:
+            cortex = self.b.cortex(self.cortex_id)
+            sys = render("alpha_code/server_chat", principles="\n".join(f"- {p}" for p in PRINCIPLES))
+            hist = [{"role": "assistant" if m["role"] == "alpha" else "user", "content": m["text"]} for m in self.side[-12:]]
+            r = cortex.chat([{"role": "system", "content": sys}] + hist)
+            reply = r.content or "(no answer)"
+        except CortexError as e:
+            reply = f"(the model is not answering: {e})"
+        self.side.append({"role": "alpha", "text": reply})
+        self.b.emit({"type": "sidechat", "sessionId": self.id, "message": self.side[-1]}, self.id)
+
+    def stop(self) -> None:
+        self.stop_ev.set()
+        self.pause_ev.clear()
+        for aid in list(self.asks):
+            self.answer(aid, "deny")

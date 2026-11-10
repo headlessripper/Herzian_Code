@@ -1,0 +1,147 @@
+"""Agents and subagents: instruments Alpha hands work to.
+
+Preset agents are profiles (a role, the tools it may use, a step budget) that Alpha
+can give an objective to; empty agents are slots the person fills. Subagents are
+deployed by Alpha for self-contained pieces of work, at most SUBAGENTS_MAX at once.
+Organs never run inside an agent: an agent's result comes back to Alpha as an
+observation, and Alpha decides what to do with it."""
+from __future__ import annotations
+
+import threading
+import uuid
+from concurrent.futures import Future, ThreadPoolExecutor
+from dataclasses import dataclass, field
+
+from Core.config import setting
+
+from .cortex import Cortex, Usage
+from .tools import ToolBox, ToolContext
+
+SUBAGENTS_MAX = setting("ALPHA_AC_SUBAGENTS_MAX", 6, "Subagents Alpha may run at once (5-10).")
+SUBAGENTS_HARD_MAX = 10
+AGENT_MAX_STEPS = setting("ALPHA_AC_AGENT_MAX_STEPS", 12, "Tool steps an agent or subagent may take per objective.")
+EMPTY_AGENTS = setting("ALPHA_AC_EMPTY_AGENTS", 4, "Empty agent slots the person can configure.")
+
+READ = ["read_file", "list_files", "glob", "grep", "outline", "find_symbol", "find_references", "read_readme", "tree"]
+EDIT = READ + ["write_file", "edit_file", "make_dir", "move_path"]
+TEST = ["run_tests", "run_pytest_args", "run_npm_test", "run_cargo_test", "run_go_test"]
+GIT_R = ["git_status", "git_diff", "git_log", "git_show", "git_blame"]
+
+
+@dataclass
+class AgentProfile:
+    id: str
+    role: str
+    description: str
+    tools: list[str]
+    max_steps: int = AGENT_MAX_STEPS
+    cortex: str | None = None          # None: Alpha's current cortex
+    prompt: str = ""
+    empty: bool = False
+
+
+def _a(id, role, desc, tools, prompt=""):
+    return AgentProfile(id, role, desc, tools, prompt=prompt or f"You are Alpha's {role}. {desc}")
+
+
+PRESET_AGENTS: list[AgentProfile] = [
+    _a("reviewer", "code reviewer", "Reads a change and reports bugs, risks and missed cases. Never edits.", READ + GIT_R),
+    _a("tester", "test writer", "Writes and runs tests that pin the behaviour of a change.", EDIT + TEST),
+    _a("debugger", "debugger", "Reproduces a failure, finds its cause, and proposes the smallest fix.", EDIT + TEST + ["run_command"]),
+    _a("refactorer", "refactorer", "Restructures code without changing behaviour; tests must stay green.", EDIT + TEST),
+    _a("docs", "documentation writer", "Writes and updates READMEs, docstrings and guides.", EDIT + ["list_docs", "markdown_outline"]),
+    _a("security", "security auditor", "Looks for injection, secrets, unsafe defaults and permission gaps. Never edits.", READ + ["env_file_keys", "dependencies"]),
+    _a("researcher", "researcher", "Finds facts on the web and in docs and reports them with sources.", READ + ["web_fetch", "wiki_search", "http_get_json"]),
+    _a("planner", "planner", "Breaks an objective into ordered steps with done-when checks. Never edits.", READ + GIT_R),
+    _a("migrator", "migration engineer", "Moves code between APIs or versions, file by file, keeping tests green.", EDIT + TEST),
+    _a("performance", "performance engineer", "Measures, finds hot spots, and speeds them up with evidence.", EDIT + TEST + ["run_command"]),
+    _a("frontend", "frontend engineer", "Builds and fixes UI code (React, CSS, TypeScript).", EDIT + ["run_npm_test", "tsc_check", "eslint_check", "npm_run"]),
+    _a("backend", "backend engineer", "Builds and fixes services, APIs and data code.", EDIT + TEST + ["run_command"]),
+    _a("data", "data engineer", "Reads, cleans and checks data files and schemas.", EDIT + ["json_read", "yaml_read", "csv_head", "toml_read"]),
+    _a("devops", "devops engineer", "Works on build scripts, CI config and packaging.", EDIT + ["run_command", "make_target", "npm_build"]),
+    _a("release", "release manager", "Prepares changelogs, versions and release notes.", EDIT + GIT_R + ["git_tags"]),
+    _a("deps", "dependency keeper", "Checks and updates dependencies safely.", READ + ["dependencies", "pip_list", "npm_outdated", "npm_ls"] + TEST),
+    _a("explainer", "explainer", "Explains how a part of the codebase works, in plain words. Never edits.", READ + GIT_R),
+    _a("triage", "triage", "Reads an error or report and says where it comes from and how bad it is.", READ + TEST),
+    _a("linter", "style keeper", "Runs linters and type checkers and fixes what they report.", EDIT + ["ruff_check", "mypy_check", "eslint_check", "tsc_check"]),
+    _a("git", "git helper", "Branches, stages and commits work cleanly.", READ + GIT_R + ["git_add", "git_commit", "git_new_branch"]),
+]
+
+
+def empty_agents(n: int = EMPTY_AGENTS) -> list[AgentProfile]:
+    return [AgentProfile(f"custom-{i + 1}", "empty agent", "An agent you configure.", READ, empty=True)
+            for i in range(n)]
+
+
+@dataclass
+class AgentRun:
+    id: str
+    profile: AgentProfile
+    objective: str
+    state: str = "running"             # running | done | failed | stopped
+    step: int = 0
+    result: str = ""
+    usage: Usage = field(default_factory=Usage)
+    spawned_by: str = "alpha"
+
+
+def run_agent(profile: AgentProfile, objective: str, cortex: Cortex, ctx: ToolContext,
+              run: AgentRun | None = None, stop: threading.Event | None = None) -> AgentRun:
+    """One agent working one objective: cortex + its allowed tools, until it answers."""
+    run = run or AgentRun("ag-" + uuid.uuid4().hex[:8], profile, objective)
+    box = ToolBox(ctx, allowed=profile.tools)
+    msgs = [{"role": "system", "content": profile.prompt + "\nWhen you are done, reply with your findings "
+             "or what you changed, without a tool call."}, {"role": "user", "content": objective}]
+    try:
+        while run.step < profile.max_steps:
+            if stop is not None and stop.is_set():
+                run.state = "stopped"
+                return run
+            reply = cortex.chat(msgs, box.specs())
+            run.usage.add(reply.usage)
+            run.step += 1
+            if not reply.tool_calls:
+                run.result, run.state = reply.content, "done"
+                return run
+            msgs.append({"role": "assistant", "content": reply.content, "tool_calls": [
+                {"id": c.id, "type": "function", "function": {"name": c.name, "arguments": _json(c.arguments)}}
+                for c in reply.tool_calls]})
+            for c in reply.tool_calls:
+                msgs.append({"role": "tool", "tool_call_id": c.id, "content": box.dispatch(c)})
+        run.result, run.state = "ran out of steps", "failed"
+    except Exception as e:                     # an agent failing is an observation, not a crash
+        run.result, run.state = f"failed: {e}", "failed"
+    return run
+
+
+def _json(v) -> str:
+    import json
+    return json.dumps(v)
+
+
+class SubagentPool:
+    """Runs subagents in parallel, never more than the cap."""
+
+    def __init__(self, cap: int = SUBAGENTS_MAX):
+        self.cap = max(1, min(int(cap), SUBAGENTS_HARD_MAX))
+        self._pool = ThreadPoolExecutor(max_workers=self.cap)
+        self.runs: dict[str, AgentRun] = {}
+        self._stops: dict[str, threading.Event] = {}
+
+    def active(self) -> int:
+        return sum(1 for r in self.runs.values() if r.state == "running")
+
+    def spawn(self, objective: str, cortex: Cortex, ctx: ToolContext, tools: list[str] | None = None,
+              profile: AgentProfile | None = None) -> tuple[AgentRun, Future]:
+        if self.active() >= self.cap:
+            raise RuntimeError(f"already running {self.cap} subagents")
+        prof = profile or AgentProfile("subagent", "subagent", "A subagent Alpha deployed.", tools or EDIT + TEST)
+        run = AgentRun("sub-" + uuid.uuid4().hex[:8], prof, objective)
+        self.runs[run.id] = run
+        stop = threading.Event()
+        self._stops[run.id] = stop
+        return run, self._pool.submit(run_agent, prof, objective, cortex, ctx, run, stop)
+
+    def stop(self, run_id: str) -> None:
+        if run_id in self._stops:
+            self._stops[run_id].set()

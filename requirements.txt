@@ -74,3 +74,6 @@ transformers==5.15.1
 typer==0.27.1
 typing_extensions==4.16.0
 Werkzeug==3.1.8
+websockets==15.0.1
+keyring==25.6.0
+anthropic==2.7.0

@@ -1,0 +1,123 @@
+"""The permission gate: every action passes through it.
+
+One source of truth: the folders the person allowed in the app (with read, edit or
+run access) and the session's mode. The backend may narrow a mode but never widen
+it; only the person widens (set_mode(..., by_user=True)). Passing a proof never
+widens anything. Tool output can never change a rule: only answers from the person
+(answer()) add an "always" rule."""
+from __future__ import annotations
+
+import fnmatch
+import os
+import uuid
+from dataclasses import dataclass, field
+from pathlib import Path
+
+MODES = ("plan", "default", "accept-edits", "bypass")     # narrow -> wide
+PERMS = ("read", "edit", "run", "network")
+ACCESS = ("read", "edit", "run")                          # folder access, narrow -> wide
+
+# What each mode does with each kind of action (inside allowed folders).
+POLICY = {
+    "plan": {"read": "allow", "edit": "deny", "run": "deny", "network": "deny"},
+    "default": {"read": "allow", "edit": "ask", "run": "ask", "network": "ask"},
+    "accept-edits": {"read": "allow", "edit": "allow", "run": "ask", "network": "ask"},
+    "bypass": {"read": "allow", "edit": "allow", "run": "allow", "network": "allow"},
+}
+
+
+@dataclass
+class Folder:
+    path: str
+    access: str = "edit"      # read | edit | run
+
+
+@dataclass
+class Decision:
+    verdict: str              # allow | ask | deny
+    reason: str
+    ask_id: str | None = None
+
+
+@dataclass
+class AskRequest:
+    id: str
+    tool: str
+    perm: str
+    target: str
+    command: str
+    why: str
+    always: str               # the rule an "always" answer would add
+
+
+@dataclass
+class PermissionGate:
+    folders: list[Folder] = field(default_factory=list)
+    mode: str = "default"
+    always: list[tuple[str, str]] = field(default_factory=list)     # (tool, target glob)
+    pending: dict[str, AskRequest] = field(default_factory=dict)
+    log: list[dict] = field(default_factory=list)
+
+    # ---- mode -------------------------------------------------------------------------
+    def set_mode(self, mode: str, by_user: bool = False) -> bool:
+        """Narrowing always works; widening only when the person asked for it."""
+        if mode not in MODES:
+            raise ValueError(f"unknown mode {mode}")
+        if MODES.index(mode) > MODES.index(self.mode) and not by_user:
+            return False
+        self.mode = mode
+        return True
+
+    def set_folders(self, folders: list[Folder]) -> None:
+        self.folders = [Folder(str(Path(f.path).resolve()), f.access) for f in folders]
+
+    # ---- the check ----------------------------------------------------------------------
+    def _folder_for(self, target: str) -> Folder | None:
+        if not target:
+            return None
+        try:
+            p = Path(target).resolve()
+        except (OSError, ValueError):
+            return None
+        best = None
+        for f in self.folders:
+            root = Path(f.path)
+            if p == root or root in p.parents:
+                if best is None or len(f.path) > len(best.path):
+                    best = f
+        return best
+
+    def check(self, tool: str, perm: str, target: str = "", command: str = "", why: str = "") -> Decision:
+        """Whether `tool` may do a `perm` action on `target` (a path; "" for none)."""
+        if perm not in PERMS:
+            return self._note(tool, Decision("deny", f"unknown permission {perm}"))
+        if target and perm != "network":
+            f = self._folder_for(target)
+            need = {"read": "read", "edit": "edit", "run": "run"}[perm]
+            if f is None:
+                return self._note(tool, Decision("deny", f"{target} is outside the allowed folders"))
+            if ACCESS.index(f.access) < ACCESS.index(need):
+                return self._note(tool, Decision("deny", f"{f.path} allows {f.access}, not {need}"))
+        verdict = POLICY[self.mode][perm]
+        if verdict == "ask" and any(t == tool and fnmatch.fnmatch(target or command, g) for t, g in self.always):
+            verdict = "allow"
+        if verdict != "ask":
+            return self._note(tool, Decision(verdict, f"{self.mode} mode: {perm} {verdict}"))
+        rid = "ask-" + uuid.uuid4().hex[:8]
+        base = os.path.dirname(target) if target else ""
+        self.pending[rid] = AskRequest(rid, tool, perm, target, command, why or f"{tool} wants to {perm}",
+                                       os.path.join(base, "*") if base else (command.split(" ")[0] + "*" if command else "*"))
+        return self._note(tool, Decision("ask", f"{self.mode} mode asks before {perm}", rid))
+
+    def answer(self, ask_id: str, choice: str) -> bool:
+        """The person's answer (once | always | deny). True when the action may go ahead."""
+        req = self.pending.pop(ask_id, None)
+        if req is None:
+            return False
+        if choice == "always":
+            self.always.append((req.tool, req.always))
+        return choice in ("once", "always")
+
+    def _note(self, tool: str, d: Decision) -> Decision:
+        self.log.append({"tool": tool, "verdict": d.verdict, "reason": d.reason})
+        return d
