@@ -69,3 +69,6 @@ desktop/node_modules/
 desktop/dist/
 desktop/src-tauri/target/
 desktop/src-tauri/gen/
+
+# Alpha Code desktop: its JSON configs are source (the root *.json rule above is for model/state dumps)
+!desktop/**/*.json

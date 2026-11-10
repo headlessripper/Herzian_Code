@@ -1,0 +1,265 @@
+{
+ "v": 3,
+ "createdOnFiles": {
+  "v": 1,
+  "at": "2026-11-10T05:12:00Z"
+ },
+ "title": "Alpha Code Screens",
+ "launch": {
+  "view": "canvas"
+ },
+ "pages": [],
+ "boards": {
+  "Main.dc.html": {
+   "x": 0,
+   "y": 0,
+   "w": 1440,
+   "h": 900,
+   "title": "Main window, mid-job (Terminal)",
+   "expand": "fill"
+  },
+  "Changes.dc.html": {
+   "x": 1520,
+   "y": 0,
+   "w": 1440,
+   "h": 900,
+   "title": "Changes pane, job done",
+   "expand": "fill"
+  },
+  "Empty.dc.html": {
+   "x": 3040,
+   "y": 0,
+   "w": 1440,
+   "h": 900,
+   "title": "New session",
+   "expand": "fill"
+  },
+  "Browser.dc.html": {
+   "x": 0,
+   "y": 1300,
+   "w": 1440,
+   "h": 900,
+   "title": "Browser pane",
+   "expand": "fill"
+  },
+  "Files.dc.html": {
+   "x": 1520,
+   "y": 1300,
+   "w": 1440,
+   "h": 900,
+   "title": "Files pane",
+   "expand": "fill"
+  },
+  "Tasks.dc.html": {
+   "x": 3040,
+   "y": 1300,
+   "w": 1440,
+   "h": 900,
+   "title": "Tasks pane (background work)",
+   "expand": "fill"
+  },
+  "SideChat.dc.html": {
+   "x": 4560,
+   "y": 1300,
+   "w": 1440,
+   "h": 900,
+   "title": "Side chat",
+   "expand": "fill"
+  },
+  "Agents.dc.html": {
+   "x": 0,
+   "y": 2600,
+   "w": 1440,
+   "h": 900,
+   "title": "Agents canvas",
+   "expand": "fill"
+  },
+  "Memory.dc.html": {
+   "x": 1520,
+   "y": 2600,
+   "w": 1440,
+   "h": 900,
+   "title": "Memory canvas",
+   "expand": "fill"
+  },
+  "Tools.dc.html": {
+   "x": 3040,
+   "y": 2600,
+   "w": 1440,
+   "h": 900,
+   "title": "Tools canvas and the forge",
+   "expand": "fill"
+  },
+  "Bubble.dc.html": {
+   "x": 0,
+   "y": 3900,
+   "w": 1600,
+   "h": 760,
+   "title": "Bubble and its panels"
+  },
+  "Screenshot.dc.html": {
+   "x": 1680,
+   "y": 3900,
+   "w": 1440,
+   "h": 900,
+   "title": "Screenshot overlay",
+   "expand": "fill"
+  },
+  "Cortex.dc.html": {
+   "x": 3200,
+   "y": 3900,
+   "w": 1440,
+   "h": 900,
+   "title": "Switch cortex",
+   "expand": "fill"
+  },
+  "SettingsCode.dc.html": {
+   "x": 0,
+   "y": 5200,
+   "w": 1440,
+   "h": 900,
+   "title": "Settings: Code",
+   "expand": "fill"
+  },
+  "SettingsNotifications.dc.html": {
+   "x": 1520,
+   "y": 5200,
+   "w": 1440,
+   "h": 900,
+   "title": "Settings: Notifications",
+   "expand": "fill"
+  },
+  "SettingsCapabilities.dc.html": {
+   "x": 3040,
+   "y": 5200,
+   "w": 1440,
+   "h": 900,
+   "title": "Settings: Capabilities",
+   "expand": "fill"
+  },
+  "SettingsAlpha.dc.html": {
+   "x": 0,
+   "y": 6500,
+   "w": 1440,
+   "h": 900,
+   "title": "Settings: Your Alpha",
+   "expand": "fill"
+  },
+  "SettingsCustomize.dc.html": {
+   "x": 1520,
+   "y": 6500,
+   "w": 1440,
+   "h": 900,
+   "title": "Settings: Customize",
+   "expand": "fill"
+  },
+  "SettingsAppearance.dc.html": {
+   "x": 3040,
+   "y": 6500,
+   "w": 1440,
+   "h": 900,
+   "title": "Settings: Appearance",
+   "expand": "fill"
+  },
+  "MainPaper.dc.html": {
+   "x": 0,
+   "y": 7800,
+   "w": 1440,
+   "h": 900,
+   "title": "Main window in Paper (light)",
+   "expand": "fill"
+  },
+  "EmptyTide.dc.html": {
+   "x": 1520,
+   "y": 7800,
+   "w": 1440,
+   "h": 900,
+   "title": "New session in Tide",
+   "expand": "fill"
+  }
+ },
+ "order": [
+  "Main.dc.html",
+  "Changes.dc.html",
+  "Empty.dc.html",
+  "Browser.dc.html",
+  "Files.dc.html",
+  "Tasks.dc.html",
+  "SideChat.dc.html",
+  "Agents.dc.html",
+  "Memory.dc.html",
+  "Tools.dc.html",
+  "Bubble.dc.html",
+  "Screenshot.dc.html",
+  "Cortex.dc.html",
+  "SettingsCode.dc.html",
+  "SettingsNotifications.dc.html",
+  "SettingsCapabilities.dc.html",
+  "SettingsAlpha.dc.html",
+  "SettingsCustomize.dc.html",
+  "SettingsAppearance.dc.html",
+  "MainPaper.dc.html",
+  "EmptyTide.dc.html"
+ ],
+ "notes": {
+  "row0": {
+   "x": 0,
+   "y": -260,
+   "text": "Working session",
+   "kind": "title1",
+   "maxW": 4640
+  },
+  "row1": {
+   "x": 0,
+   "y": 1040,
+   "text": "Panes",
+   "kind": "title1",
+   "maxW": 4640
+  },
+  "row2": {
+   "x": 0,
+   "y": 2340,
+   "text": "Canvases",
+   "kind": "title1",
+   "maxW": 4640
+  },
+  "row3": {
+   "x": 0,
+   "y": 3640,
+   "text": "Bubble and overlays",
+   "kind": "title1",
+   "maxW": 4640
+  },
+  "row4": {
+   "x": 0,
+   "y": 4940,
+   "text": "Settings",
+   "kind": "title1",
+   "maxW": 4640
+  },
+  "row5": {
+   "x": 0,
+   "y": 6240,
+   "text": "Settings, continued",
+   "kind": "title1",
+   "maxW": 4640
+  },
+  "row6": {
+   "x": 0,
+   "y": 7540,
+   "text": "Themes",
+   "kind": "title1",
+   "maxW": 4640
+  }
+ },
+ "designSystems": [
+  {
+   "title": "Alpha Code",
+   "namespace": "alphacode",
+   "artifact": "https://claude.ai/artifact/24MutJXK2Hx7WZWRnVFZ7W",
+   "version": "1794286925-a3a6",
+   "copiedAt": "2026-11-10T05:12:00Z"
+  }
+ ],
+ "attachments": {}
+}
