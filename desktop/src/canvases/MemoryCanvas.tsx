@@ -6,6 +6,7 @@ import { Icon } from "@/lib/icons";
 import { Confirm } from "@/overlays/Confirm";
 import { useBackend } from "@/rpc/BackendProvider";
 import { useSessions } from "@/store/sessions";
+import { useUi } from "@/store/ui";
 import { CanvasFrame } from "./CanvasFrame";
 import { layoutForceAtlas, toGraph } from "./layout";
 
@@ -150,6 +151,9 @@ export function MemoryCanvas({ sessionId }: { sessionId: string }) {
   }, [shown, tab]);
 
   useEffect(() => { sigma.current?.refresh({ skipIndexation: true }); }, [sel, highlight]);
+  // Folding the inspector widens the board; sigma only watches the window, so it is told.
+  const folded = useUi(s => s.collapsed.inspector);
+  useEffect(() => { const s = sigma.current as (Sigma & { resize?: () => void }) | null; s?.resize?.(); s?.refresh(); }, [folded]);
 
   // Recalled nodes pulse while the session holds them.
   useEffect(() => {

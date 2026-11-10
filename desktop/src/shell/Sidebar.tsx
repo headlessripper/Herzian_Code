@@ -81,6 +81,7 @@ export function Sidebar() {
       <div className="side-h">
         <b>Sessions</b>
         <button type="button" className="ib sm" aria-label="New session" onClick={() => go({ view: "new" })}><Icon name="plus" /></button>
+        <button type="button" className="ib sm" aria-label="Collapse sessions" title="Collapse sessions (Ctrl B)" onClick={() => useUi.getState().toggle("sidebar", true)}><Icon name="panelLeftClose" /></button>
       </div>
       <label className="search side-search">
         <Icon name="search" size={15} />

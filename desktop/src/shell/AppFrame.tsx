@@ -1,7 +1,8 @@
 import { WindowBubble } from "@/bubble/WindowBubble";
 import { AgentsCanvas } from "@/canvases/AgentsCanvas";
 import { ToolsCanvas } from "@/canvases/ToolsCanvas";
-import { lazy, Suspense } from "react";
+import { lazy, Suspense, useEffect } from "react";
+import { Icon } from "@/lib/icons";
 import { NewSession } from "@/newsession/NewSession";
 import { Confirm } from "@/overlays/Confirm";
 import { SessionView } from "@/session/SessionView";
@@ -23,17 +24,29 @@ export function AppFrame() {
   const route = useUi(s => s.route);
   const overlay = useUi(s => s.overlay);
   const setUi = useUi(s => s.set);
+  const collapsed = useUi(s => s.collapsed);
+  const toggle = useUi(s => s.toggle);
+  // Ctrl B folds the sessions list, as in most editors.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => { if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "b") { e.preventDefault(); toggle("sidebar"); } };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [toggle]);
 
   const body = route.view === "session" || route.view === "new" ? (
-    <div className="app g-session">
+    <div className={collapsed.sidebar ? "app g-session sb-off" : "app g-session"}>
       <Rail />
-      <Sidebar />
+      {collapsed.sidebar ? (
+        <div className="side-strip">
+          <button type="button" className="ib sm" aria-label="Expand sessions" title="Expand sessions (Ctrl B)" onClick={() => toggle("sidebar", false)}><Icon name="panelLeftOpen" /></button>
+        </div>
+      ) : <Sidebar />}
       <div className="col" style={{ height: "100%" }}>
         {route.view === "session" ? <SessionView key={route.id} id={route.id} /> : <NewSession />}
       </div>
     </div>
   ) : (
-    <div className="app g-canvas">
+    <div className={collapsed.inspector ? "app g-canvas insp-off" : "app g-canvas"}>
       <Rail />
       {route.view === "agents" ? <AgentsCanvas key={route.sessionId} sessionId={route.sessionId} />
         : route.view === "tools" ? <ToolsCanvas key={route.sessionId} sessionId={route.sessionId} />

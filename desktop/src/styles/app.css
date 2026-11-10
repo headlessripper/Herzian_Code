@@ -91,3 +91,13 @@ button.proj { width: 100%; text-align: left; color: var(--text); font-family: va
 .bubble-panel .fp-b { overflow: auto; }
 .bubble-panel .si { width: 100%; text-align: left; }
 .window-frame { position: fixed; inset: 0; z-index: 120; pointer-events: none; border: 1px solid rgba(255,255,255,.07); }
+
+/* Folded side panels: a thin strip that keeps the way back in reach. */
+.app.g-session.sb-off { grid-template-columns: 76px 44px minmax(0,1fr); }
+.app.g-canvas.insp-off { grid-template-columns: 76px minmax(0,1fr); }
+.side-strip { background: var(--rail); border-right: 1px solid var(--line); display: flex; flex-direction: column; align-items: center; padding: 18px 0; min-width: 0; }
+.dock-tabs .seg { flex: 1; min-width: 0; }
+.dock.dock-strip { width: 48px; flex: none; align-items: center; gap: 6px; padding: 12px 0; }
+.dock-strip .ib { position: relative; }
+.dock-strip .ib.on { color: var(--acc); background: var(--hover); }
+.dock-strip .ib .n { position: absolute; top: -3px; right: -4px; min-width: 15px; height: 15px; border-radius: 8px; background: var(--acc); color: var(--on-acc); font: 600 9.5px/15px var(--sans); text-align: center; padding: 0 3px; }

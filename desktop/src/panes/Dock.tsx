@@ -32,7 +32,8 @@ export function Pane({ pane, sessionId }: { pane: PaneId; sessionId: string }) {
 /** The dock beside the conversation: tabs in the board's order, one pane (or two, split). */
 export function Dock({ sessionId }: { sessionId: string }) {
   const c = useBackend();
-  const { dock, activePane, split, set } = useUi();
+  const { dock, activePane, split, set, toggle } = useUi();
+  const folded = useUi(s => s.collapsed.dock);
   const running = useTasks(s => tasksFor(s.byId, sessionId).filter(t => t.status === "running").length);
   const [changed, setChanged] = useState(0);
   const [menu, setMenu] = useState<{ pane: PaneId; x: number; y: number } | null>(null);
@@ -54,9 +55,27 @@ export function Dock({ sessionId }: { sessionId: string }) {
   const badge: Partial<Record<PaneId, number>> = { changes: changed, tasks: running };
   const tabs = PANES.filter(p => dock.includes(p));
 
+  // Folded: a strip of the pane icons; any of them opens its pane and unfolds the dock.
+  if (folded) {
+    return (
+      <aside className="dock dock-strip" aria-label="Panes">
+        <button type="button" className="ib sm" aria-label="Expand panes" title="Expand panes" onClick={() => toggle("dock", false)}><Icon name="panelRightOpen" /></button>
+        {tabs.map(p => {
+          const [label, icon] = PANE_META[p];
+          return (
+            <button key={p} type="button" className={p === activePane ? "ib sm on" : "ib sm"} aria-label={`Open ${label}`} title={label}
+              onClick={() => { set({ activePane: p }); toggle("dock", false); }}>
+              <Icon name={icon} size={15} />{badge[p] ? <span className="n">{badge[p]}</span> : null}
+            </button>
+          );
+        })}
+      </aside>
+    );
+  }
+
   return (
     <aside className="dock" aria-label="Panes" style={{ width: 460, flex: "none" }}>
-      <div className="dock-tabs">
+      <div className="dock-tabs row" style={{ gap: 6 }}>
         <nav className="seg" aria-label="Panes">
           {tabs.map(p => {
             const [label, icon] = PANE_META[p];
@@ -71,6 +90,7 @@ export function Dock({ sessionId }: { sessionId: string }) {
             );
           })}
         </nav>
+        <button type="button" className="ib sm" aria-label="Collapse panes" title="Collapse panes" onClick={() => toggle("dock", true)}><Icon name="panelRightClose" /></button>
       </div>
       <Pane pane={activePane} sessionId={sessionId} />
       {split && split !== activePane && (

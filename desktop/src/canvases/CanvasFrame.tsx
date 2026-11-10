@@ -13,6 +13,8 @@ export function CanvasFrame<T extends string>({ title, sessionId, tabs, tab, onT
   const go = useUi(s => s.go);
   const back = useSessions(s => s.list.find(x => x.id === sessionId)?.title);
   const step = useSessions(s => s.open[sessionId]?.mission.step);
+  const folded = useUi(s => s.collapsed.inspector);
+  const toggle = useUi(s => s.toggle);
   return (
     <>
       <div className="col" style={{ height: "100%", minWidth: 0 }}>
@@ -30,10 +32,12 @@ export function CanvasFrame<T extends string>({ title, sessionId, tabs, tab, onT
           <div className="grow" />
           {legend && <div className="legend">{legend.map(([st, l]) => <span key={l}><i style={st} />{l}</span>)}</div>}
           {live ?? (step != null && <span className="pill" style={{ fontSize: 12.5 }}><span className="dot run" />Live &middot; step {step}</span>)}
+          <button type="button" className="ib sm" aria-label={folded ? "Expand inspector" : "Collapse inspector"} title={folded ? "Expand inspector" : "Collapse inspector"}
+            onClick={() => toggle("inspector")}><Icon name={folded ? "panelRightOpen" : "panelRightClose"} /></button>
         </header>
         {children}
       </div>
-      <aside className="insp" aria-label="Inspector">{inspector}</aside>
+      {!folded && <aside className="insp" aria-label="Inspector">{inspector}</aside>}
     </>
   );
 }
