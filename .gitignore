@@ -63,3 +63,9 @@ tools/llama.cpp/
 
 # Phase 7.6b: borrowed dialogue corpora (third-party licences) stay local
 data/
+
+# Alpha Code desktop (Plan 2)
+desktop/node_modules/
+desktop/dist/
+desktop/src-tauri/target/
+desktop/src-tauri/gen/
