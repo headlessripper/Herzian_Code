@@ -92,6 +92,15 @@ describe("tasks pane", () => {
     expect(shown[0].textContent).toBe("line 300");
     expect(shown[199].textContent).toBe("line 499");
   });
+
+  it("a session waiting on Nate shows with Answer, which opens it", async () => {
+    await openSession("csv");
+    fireEvent.click(tab("Tasks"));
+    const row = (await screen.findByText("Upgrade httpx to 0.28", { selector: "[data-waiting] span" })).closest("[data-waiting]") as HTMLElement;
+    expect(screen.getByText(/1 waiting on you/)).toBeInTheDocument();
+    fireEvent.click(within(row).getByRole("button", { name: "Answer" }));
+    await waitFor(() => expect(useUi.getState().route).toEqual({ view: "session", id: "httpx" }));
+  });
 });
 
 describe("side chat", () => {

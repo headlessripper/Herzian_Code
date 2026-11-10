@@ -2,7 +2,9 @@ import { useState } from "react";
 import type { BgTask } from "@/contract/types";
 import { Icon, type IconName } from "@/lib/icons";
 import { useBackend } from "@/rpc/BackendProvider";
+import { useSessions } from "@/store/sessions";
 import { tasksFor, useTasks } from "@/store/tasks";
+import { useUi } from "@/store/ui";
 
 const ICON: Record<BgTask["kind"], IconName> = { server: "terminal", tests: "terminal", watcher: "eye", subagent: "workflow", download: "download", scheduled: "moon" };
 const DOT: Record<BgTask["status"], string> = { running: "run", done: "done", failed: "fail", stopped: "", scheduled: "" };
@@ -51,6 +53,9 @@ export function TasksPane({ sessionId }: { sessionId: string }) {
   const c = useBackend();
   const all = useTasks(s => s.byId);
   const tasks = tasksFor(all, sessionId);
+  // Other sessions held up on Nate (a push to approve, a question) sit here too, with a way to answer.
+  const waiting = useSessions(s => s.list).filter(s => s.id !== sessionId && !s.archived && s.status === "waiting");
+  const go = useUi(s => s.go);
   const now = tasks.filter(t => t.status !== "scheduled");
   const later = tasks.filter(t => t.status === "scheduled");
   const running = now.filter(t => t.status === "running");
@@ -58,10 +63,21 @@ export function TasksPane({ sessionId }: { sessionId: string }) {
 
   return (
     <>
-      <div className="dock-sub">{running.length} running in the background<span className="grow" /><span className="mono">this PC</span></div>
+      <div className="dock-sub">{running.length} running in the background{waiting.length > 0 && <> &middot; {waiting.length} waiting on you</>}<span className="grow" /><span className="mono">this PC</span></div>
       <div style={{ flex: 1, minHeight: 0, padding: 14, display: "flex", flexDirection: "column", gap: 14, overflow: "auto" }}>
-        <div className="list">{now.map(t => <TaskRow key={t.id} t={t} />)}</div>
-        {now.length === 0 && <div className="muted" style={{ fontSize: 12.5 }}>Nothing running.</div>}
+        <div className="list">
+          {now.map(t => <TaskRow key={t.id} t={t} />)}
+          {waiting.map(s => (
+            <div key={s.id} className="li" data-waiting={s.id} style={{ alignItems: "center" }}>
+              <span className="ic" style={{ width: 32, height: 32, borderRadius: 9, background: "var(--raised)", display: "grid", placeItems: "center", color: "var(--wait)", flex: "none" }}>
+                <Icon name="bell" size={16} />
+              </span>
+              <div className="t"><div className="row"><span className="dot wait" /><span>{s.title}</span></div><div>{s.detail ?? "waiting on you"}</div></div>
+              <button type="button" className="btn sm" onClick={() => go({ view: "session", id: s.id })}>Answer</button>
+            </div>
+          ))}
+        </div>
+        {now.length === 0 && waiting.length === 0 && <div className="muted" style={{ fontSize: 12.5 }}>Nothing running.</div>}
         {later.length > 0 && (
           <>
             <div className="label" style={{ marginTop: 4 }}>Scheduled</div>

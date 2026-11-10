@@ -10,7 +10,9 @@ export type Empty = Record<string, never>;
 export interface Methods {
   "session.list": [Empty, { sessions: SessionSummary[]; proposals: Proposal[] }];
   "session.get": [{ id: string }, Session];
-  "session.create": [{ objective: string; project: string; cortexId: string; mode: PermissionMode }, { id: string }];
+  "session.create": [{ objective: string; project: string; cortexId: string; mode: PermissionMode; constraints?: string[] }, { id: string }];
+  /** Constraints Alpha remembers for a project; a new session starts with them. */
+  "project.constraints": [{ project: string }, string[]];
   "session.fork": [{ id: string; fromTurnId: string }, { id: string }];
   "session.update": [{ id: string; title?: string; pinned?: boolean; archived?: boolean }, SessionSummary];
   "session.delete": [{ id: string }, Empty];

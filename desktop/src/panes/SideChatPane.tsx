@@ -35,7 +35,7 @@ export function SideChatPane({ sessionId }: { sessionId: string }) {
 
   return (
     <>
-      <div className="dock-sub"><Icon name="chat" size={14} /> Doesn&rsquo;t change the mission or touch files<span className="grow" />
+      <div className="dock-sub"><Icon name="chat" size={14} /> Doesn't change the mission or touch files<span className="grow" />
         <button className="btn sm ghost" type="button" onClick={() => setFrom(msgs.length)}>Clear</button></div>
       <div style={{ flex: 1, minHeight: 0, padding: 16, display: "flex", flexDirection: "column", gap: 16, overflow: "auto" }}>
         {msgs.map((m, i) => i < from ? null : m.role === "user" ? (

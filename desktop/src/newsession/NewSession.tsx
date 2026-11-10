@@ -44,12 +44,23 @@ export function NewSession() {
   const [filter, setFilter] = useState<Filter>("all");
   const chosen = project ?? projects[0]?.name ?? "";
   const cortex = cortexes.find(x => x.available !== false);
+  // What Alpha remembers for the chosen project; Nate can drop one before starting.
+  const [remembered, setRemembered] = useState<{ project: string; list: string[] } | null>(null);
+  // Only the chosen project's own constraints count, never a slower answer for the project picked before.
+  const constraints = remembered?.project === chosen ? remembered.list : [];
+  const setConstraints = (f: (cs: string[]) => string[]) => setRemembered(r => (r ? { ...r, list: f(r.list) } : r));
 
   useEffect(() => { void c.call("cortex.list", {}).then(setCortexes).catch(() => setCortexes([])); }, [c]);
+  useEffect(() => {
+    if (!chosen) return;
+    let live = true;
+    void c.call("project.constraints", { project: chosen }).then(list => { if (live) setRemembered({ project: chosen, list }); }).catch(() => { if (live) setRemembered(null); });
+    return () => { live = false; };
+  }, [c, chosen]);
 
   const start = async (objective: string) => {
     if (!chosen || !cortex) return;
-    const { id } = await c.call("session.create", { objective, project: chosen, cortexId: cortex.id, mode });
+    const { id } = await c.call("session.create", { objective, project: chosen, cortexId: cortex.id, mode, ...(constraints.length ? { constraints } : {}) });
     go({ view: "session", id });
   };
 
@@ -74,6 +85,7 @@ export function NewSession() {
           </div>
         )}
       </span>
+      <span className="chip"><Icon name="check" size={14} /> Done when: tests pass</span>
     </>
   );
 
@@ -103,6 +115,17 @@ export function NewSession() {
             </div>
             <Composer variant="new" mode={mode} chips={chips} onSubmit={t => void start(t)}
               placeholder="Describe the outcome. I'll keep it as the mission and check every step against it." />
+            {constraints.length > 0 && (
+              <div className="row wrap" aria-label="Constraints">
+                <span className="label">Constraints</span>
+                {constraints.map(k => (
+                  <span key={k} className="chip sm on">{k}
+                    <button type="button" className="chip-x" aria-label={`Drop constraint: ${k}`} onClick={() => setConstraints(cs => cs.filter(x => x !== k))}><Icon name="x" size={11} /></button>
+                  </span>
+                ))}
+                <span className="muted" style={{ fontSize: 12 }}>remembered for this project</span>
+              </div>
+            )}
           </div>
           <div className="orb-wrap" aria-hidden="true">
             <div className="orb-glow" />
@@ -130,7 +153,7 @@ export function NewSession() {
             ))}
             <button type="button" className="pcard" onClick={() => setUi({ panel: "pc" })}>
               <span className="ic" style={{ color: "var(--text-2)" }}><Icon name="plus" size={18} /></span>
-              <div className="col" style={{ gap: 2, alignItems: "flex-start" }}><b>Open a folder</b><span>from This PC</span></div>
+              <div className="col" style={{ gap: 2, alignItems: "flex-start" }}><b>Open a folder</b><span>or clone from GitHub</span></div>
             </button>
           </div>
         </div>

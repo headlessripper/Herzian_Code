@@ -84,6 +84,8 @@ export function createMockBackend(opts: MockOptions = {}): MockBackend {
       s.mission.cortex = S.CORTEXES.find(c => c.id === p.cortexId) ?? S.CORTEXES[0];
       s.mode = p.mode;
       s.turns = [{ kind: "user", id: `${id}-t1`, text: p.objective }];
+      s.record = (p.constraints ?? []).map((text: string, i: number) => ({ id: `${id}-con-${i}`, kind: "constraint" as const, text, by: "Nate", step: 0, status: "reliable" as const }));
+      s.mission.counts.constraints = s.record.length;
       open.set(id, s);
       emit({ type: "session.summary", summary: sum });
       return { id };
@@ -160,6 +162,7 @@ export function createMockBackend(opts: MockOptions = {}): MockBackend {
       return c;
     },
     "cortex.list": () => S.CORTEXES,
+    "project.constraints": p => clone(S.PROJECT_CONSTRAINTS[p.project] ?? []),
     "cortex.switch": p => {
       const s = session(p.sessionId);
       const c = S.CORTEXES.find(x => x.id === p.cortexId) ?? fault(-32602, `no cortex ${p.cortexId}`);

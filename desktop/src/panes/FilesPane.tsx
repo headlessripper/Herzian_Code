@@ -47,7 +47,7 @@ function Viewer({ path, rel, mark }: { path: string; rel: string; mark?: FileCha
       <div className="dock-sub" style={{ borderTop: "1px solid var(--line)" }}>
         <Icon name="file" size={14} /><span className="mono" style={{ color: "var(--text)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{rel}</span>
         <span className="grow" />
-        {mark && <span className="tag a">changed in this job</span>}
+        {mark && <span className="tag a">{mark === "A" ? "added by Alpha" : "edited by Alpha"}</span>}
       </div>
       {err ? <div className="placeholder">{err}</div>
         : !view ? <div className="placeholder">Opening&hellip;</div>

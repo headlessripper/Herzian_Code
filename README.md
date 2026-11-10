@@ -254,6 +254,8 @@ To use a different model, set `ALPHA_GGUF` to its path before launching.
 
 ### Two laptops: the cortex on one GPU, the mind on the other
 
+The Alpha Code desktop app (`desktop/`) runs on either laptop; see `desktop/README.md`.
+
 The language cortex can run on one machine and the rest of Alpha (memory, predictive coding, embedder, web UI) on another, over the local Wi-Fi. `.env` is shared through git; each machine's own values and the API key go in `.env.local`, which overrides `.env`. (`.env.local` is committed to this private repo, so it carries the cortex laptop's values: after pulling on the mind laptop, point `ALPHA_LLM_URL` at the cortex laptop.)
 
 **Cortex machine** (e.g. the 8 GB RTX 4060 laptop): unzip llama.cpp's official Windows CUDA build (`llama-*-bin-win-cuda-12.4-x64.zip` plus `cudart-llama-bin-win-cuda-12.4-x64.zip`) into `tools/llama.cpp/`, put the model (default `Qwen3.5-9B-Q4_K_M.gguf`) in `models/`, then:

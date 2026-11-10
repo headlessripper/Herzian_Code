@@ -101,6 +101,12 @@ export function csvSession(stage: Stage): Session {
 }
 
 /** The other sessions open with a short record of their own. */
+/** Constraints remembered per project (shown on the new-session screen). */
+export const PROJECT_CONSTRAINTS: Record<string, string[]> = {
+  Alpha_Project: ["LF line endings", "every tunable lives in .env"],
+  csvio: [],
+};
+
 export function otherSession(s: SessionSummary): Session {
   return {
     summary: s,

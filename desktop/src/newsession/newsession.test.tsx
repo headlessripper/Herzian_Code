@@ -25,6 +25,18 @@ describe("new session", () => {
     await waitFor(() => expect(document.querySelector(".mission")).not.toBeNull());
   });
 
+  it("constraints remembered for the project show, can be dropped, and travel with the new session", async () => {
+    await openNew();
+    const create = spyOnCall("session.create");
+    fireEvent.click(await screen.findByRole("button", { name: /^Project Alpha_Project/ }));
+    expect(await screen.findByText("remembered for this project")).toBeInTheDocument();
+    expect(screen.getByText("Done when: tests pass")).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole("button", { name: "Drop constraint: every tunable lives in .env" }));
+    fireEvent.change(screen.getByLabelText("Objective"), { target: { value: "Tidy the config" } });
+    fireEvent.click(screen.getByRole("button", { name: "Start" }));
+    await waitFor(() => expect(create).toHaveBeenCalledWith(expect.objectContaining({ project: "Alpha_Project", constraints: ["LF line endings"] })));
+  });
+
   it("empty objective keeps Start disabled", async () => {
     await openNew();
     const start = screen.getByRole("button", { name: "Start" });
