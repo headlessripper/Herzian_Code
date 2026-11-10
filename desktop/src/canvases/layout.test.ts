@@ -13,7 +13,8 @@ describe("memory layout", () => {
     expect(new Set(a.mapNodes((_, at) => `${Math.round(at.x)}:${Math.round(at.y)}`)).size).toBeGreaterThan(50);
   });
 
-  it("5,000-node graph builds and lays out under 3 s", () => {
+  // A wall-clock budget: other test workers compete for the CPU, so a contended run gets two more tries.
+  it("5,000-node graph builds and lays out under 3 s", { retry: 2 }, () => {
     const t0 = performance.now();
     const g = toGraph(buildMemoryGraph(1, 5000));
     layoutForceAtlas(g, 50);
