@@ -104,11 +104,11 @@ export function ChangesPane({ sessionId }: { sessionId: string }) {
       </div>
       <div className="files" role="list" aria-label="Changed files">
         {files.map(f => (
-          <button key={f.path} type="button" role="listitem" className={f === file ? "file on" : "file"} style={{ width: "100%", border: 0, background: f === file ? undefined : "none", cursor: "pointer" }}
+          <div key={f.path} role="listitem"><button type="button" className={f === file ? "file on" : "file"} style={{ width: "100%", border: 0, background: f === file ? undefined : "none", cursor: "pointer" }}
             onClick={() => { setPath(f.path); setHunkId(null); }}>
             <span className="s" style={f.status === "D" ? { color: "var(--bad)" } : undefined}>{f.status}</span>{f.path}
             <span className="n ok">+{f.add} &minus;{f.del}</span>
-          </button>
+          </button></div>
         ))}
         {files.length === 0 && <div className="muted" style={{ padding: 10, fontSize: 12.5 }}>No changes yet.</div>}
       </div>

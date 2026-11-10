@@ -5,6 +5,7 @@ import { useBackend } from "@/rpc/BackendProvider";
 import { tasksFor, useTasks } from "@/store/tasks";
 import { PANES, type PaneId, useUi } from "@/store/ui";
 import { ChangesPane } from "./ChangesPane";
+import { FilesPane } from "./FilesPane";
 import { SideChatPane } from "./SideChatPane";
 import { TasksPane } from "./TasksPane";
 
@@ -19,6 +20,7 @@ export function Pane({ pane, sessionId }: { pane: PaneId; sessionId: string }) {
   const body = pane === "changes" ? <ChangesPane sessionId={sessionId} />
     : pane === "tasks" ? <TasksPane sessionId={sessionId} />
     : pane === "sidechat" ? <SideChatPane sessionId={sessionId} />
+    : pane === "files" ? <FilesPane sessionId={sessionId} />
     : <div className="placeholder">{label}</div>;
   return <section className="col pane" aria-label={`${label} pane`} style={{ flex: 1, minHeight: 0 }}>{body}</section>;
 }

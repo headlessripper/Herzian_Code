@@ -63,3 +63,11 @@ button.proj { width: 100%; text-align: left; color: var(--text); font-family: va
 @keyframes ac-orbit { to { rotate: 360deg; } }
 @keyframes ac-glow { from { opacity: .75; } to { opacity: 1; } }
 [data-motion=reduced] .orbit, [data-motion=reduced] .orb-glow { animation-name: none; }
+
+/* Files viewer: highlight.js tokens in the board's palette */
+.code-view .hljs-keyword, .code-view .hljs-built_in, .code-view .hljs-literal, .code-view .hljs-selector-tag { color: var(--acc-3); }
+.code-view .hljs-string, .code-view .hljs-regexp, .code-view .hljs-addition { color: var(--ok); }
+.code-view .hljs-number, .code-view .hljs-symbol, .code-view .hljs-variable, .code-view .hljs-template-variable { color: var(--mind); }
+.code-view .hljs-comment, .code-view .hljs-quote, .code-view .hljs-meta { color: var(--text-3); font-style: italic; }
+.code-view .hljs-title, .code-view .hljs-section, .code-view .hljs-name, .code-view .hljs-attr { color: var(--text); }
+.code-view .hljs-deletion { color: var(--bad); }

@@ -1,0 +1,12 @@
+// This PC folders: what Alpha Code may read, edit or run in. Rust keeps the list and gates every file command.
+import { invoke } from "./tauri";
+
+export type Access = "read" | "edit" | "run";
+export interface Folder { path: string; access: Access; pinned: boolean }
+
+export const foldersList = () => invoke<Folder[]>("folders_list");
+/** `path` "" opens the system folder picker. Call with "run" only after the person confirmed it. */
+export const foldersAdd = (path: string, access: Access) => invoke<Folder[]>("folders_add", { path, access });
+export const foldersSetAccess = (path: string, access: Access) => invoke<Folder[]>("folders_set_access", { path, access });
+export const foldersRemove = (path: string) => invoke<Folder[]>("folders_remove", { path });
+export const foldersPin = (path: string, pinned: boolean) => invoke<Folder[]>("folders_pin", { path, pinned });
