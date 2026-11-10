@@ -24,8 +24,8 @@ export interface Methods {
   "decision.pin": [{ sessionId: string; entryId: string; pinned: boolean }, Empty];
   "decision.overrule": [{ sessionId: string; entryId: string; constraint: string }, RecordEntry];
   "cortex.list": [Empty, CortexRef[]];
-  "cortex.switch": [{ sessionId: string; cortexId: string }, Empty];
-  "changes.list": [{ sessionId: string }, { files: FileChange[]; pr: PrState }];
+  "cortex.switch": [{ sessionId: string; cortexId: string; newSessionsToo?: boolean }, Empty];
+  "changes.list": [{ sessionId: string }, { files: FileChange[]; pr: PrState; repo: string; base: string }];
   "changes.hunk": [{ sessionId: string; path: string; hunkId: string; action: "accept" | "revert" }, Empty];
   "changes.commit": [{ sessionId: string; message: string }, { sha: string }];
   "changes.push": [{ sessionId: string }, Empty];

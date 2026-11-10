@@ -8,11 +8,13 @@ export type PermissionChoice = "once" | "always" | "deny";
 export interface CortexRef {
   id: string; label: string; where: "local" | "remote" | "frontier";
   fitsGpu?: boolean; costPerMTok?: number; sizeGb?: number; available?: boolean;
+  detail?: string; contextK?: number; tokPerSec?: number; record?: string; note?: string;
 }
 
 export interface SessionSummary {
   id: string; title: string; project: string; status: SessionStatus;
   pinned: boolean; archived: boolean; updatedAt: string; elapsed: string;
+  group: "Today" | "This week" | "Older"; detail?: string;
 }
 
 export interface Proposal { id: string; title: string; why: string; project: string }
@@ -41,7 +43,8 @@ export type Turn =
   | { kind: "alpha"; id: string; step: number; text: string }
   | { kind: "tool"; id: string; step: number; tool: string; target: string; ms: number; expected: string; got: string; surprise: boolean; replanned?: string }
   | { kind: "decision"; id: string; entry: RecordEntry }
-  | { kind: "ask"; id: string; askId: string; step: number; title: string; reason: string; command: string; answered?: PermissionChoice };
+  | { kind: "ask"; id: string; askId: string; step: number; title: string; reason: string; command: string; why: string; always: string; answered?: PermissionChoice }
+  | { kind: "learned"; id: string; step: number; entry: RecordEntry; from: string };
 
 export interface Session {
   summary: SessionSummary; mission: Mission; turns: Turn[]; mode: PermissionMode;
@@ -54,8 +57,8 @@ export interface FileChange { path: string; status: "M" | "A" | "D"; add: number
 export type PrState = { url?: string; ci?: "pending" | "pass" | "fail"; draft: boolean } | null;
 
 export interface BgTask {
-  id: string; sessionId: string; title: string; kind: "server" | "tests" | "watcher" | "subagent";
-  status: "running" | "done" | "failed" | "stopped"; keepAwake: boolean; tail: string[];
+  id: string; sessionId: string; title: string; kind: "server" | "tests" | "watcher" | "subagent" | "download" | "scheduled";
+  status: "running" | "done" | "failed" | "stopped" | "scheduled"; keepAwake: boolean; tail: string[]; detail: string; when?: string;
 }
 
 export type AgentState = "running" | "blocked" | "waiting" | "done" | "failed" | "resting";
@@ -78,6 +81,7 @@ export type MemSource = "lived" | "told" | "read" | "inferred";
 export interface MemNode {
   id: string; label: string; kind: MemKind; source: MemSource; strength: number; stale: boolean;
   project?: string; born: string; changedBySleep?: boolean; contradicted?: boolean;
+  recalledAtStep?: number; decay?: string; history?: { when: string; text: string }[];
 }
 export interface MemEdge { a: string; b: string }
 export interface MemGraph { nodes: MemNode[]; edges: MemEdge[]; asOf: string }
@@ -95,4 +99,4 @@ export interface Connector {
   tools: string[]; perms: string; note?: string;
 }
 export interface Identity { name: string; persona: string; values: string[] }
-export interface SideMessage { role: "user" | "alpha"; text: string }
+export interface SideMessage { role: "user" | "alpha"; text: string; from?: string }

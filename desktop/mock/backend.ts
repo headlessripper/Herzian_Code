@@ -1,0 +1,320 @@
+// The mock backend: implements the contract (src/contract) over the boards' data, and plays
+// a timed script of events so every screen moves the way it will with the real Alpha Code.
+import type { AppEvent } from "../src/contract/events";
+import type { ConnState, Transport } from "../src/rpc/client";
+import type {
+  BgTask, Download, MemGraph, PermissionChoice, RecordEntry, Session, SessionSummary, Settings, SideMessage, ToolNode, Turn,
+} from "../src/contract/types";
+import { buildMemoryGraph, WHY } from "./memory-graph";
+import * as S from "./scenario";
+
+export interface MockBackend {
+  handle(method: string, params: unknown): Promise<unknown>;
+  onEvent(cb: (e: AppEvent) => void): () => void;
+  play(): void;
+  stop(): void;
+}
+
+export interface MockOptions { clock?: () => number; speed?: number; stage?: S.Stage }
+
+class RpcFault extends Error {
+  constructor(public code: number, message: string) { super(message); }
+}
+
+const clone = <T,>(x: T): T => structuredClone(x);
+
+export function createMockBackend(opts: MockOptions = {}): MockBackend {
+  const stage = opts.stage ?? "mid";
+  const speed = opts.speed ?? 1;
+  // All state lives here, one copy per backend, so tests stay isolated.
+  const list: SessionSummary[] = S.sessions(stage);
+  let proposals = clone(S.PROPOSALS);
+  const open = new Map<string, Session>();
+  const changes = clone(S.CHANGES);
+  const tasks: BgTask[] = clone(S.TASKS);
+  const downloads: Download[] = clone(S.DOWNLOADS);
+  const tools: ToolNode[] = clone(S.TOOLS);
+  const agents = clone(S.AGENTS);
+  const side: SideMessage[] = clone(S.SIDECHAT);
+  const settings: Settings = S.settingsDefaults();
+  const connectors = clone(S.CONNECTORS);
+  let graph: MemGraph = buildMemoryGraph(7, 320);
+  const listeners = new Set<(e: AppEvent) => void>();
+  let timer: ReturnType<typeof setInterval> | null = null;
+  let nextId = 100;
+
+  const emit = (e: AppEvent) => { for (const cb of listeners) cb(clone(e)); };
+  const fault = (code: number, msg: string): never => { throw new RpcFault(code, msg); };
+
+  const session = (id: string): Session => {
+    let s = open.get(id);
+    if (!s) {
+      const sum = list.find(x => x.id === id);
+      if (!sum) fault(-32602, `no session ${id}`);
+      s = id === "csv" ? S.csvSession(stage) : S.otherSession(sum!);
+      s.summary = sum!;
+      open.set(id, s);
+    }
+    return s;
+  };
+
+  const putTurn = (sid: string, turn: Turn) => {
+    const s = session(sid);
+    const i = s.turns.findIndex(t => t.id === turn.id);
+    if (i >= 0) s.turns[i] = turn; else s.turns.push(turn);
+    emit({ type: "turn", sessionId: sid, turn });
+  };
+
+  const addRecord = (sid: string, entry: RecordEntry) => {
+    session(sid).record.push(entry);
+    emit({ type: "record", sessionId: sid, entry });
+  };
+
+  // `p` is untyped JSON from the wire; each case reads only what its method's params promise.
+  const handlers: Record<string, (p: any) => unknown> = {
+    "session.list": () => ({ sessions: list.filter(s => !s.archived), proposals }),
+    "session.get": p => session(p.id),
+    "session.create": p => {
+      const id = `s${nextId++}`;
+      const sum: SessionSummary = { id, title: String(p.objective).slice(0, 60), project: p.project, status: "running", pinned: false, archived: false, updatedAt: new Date(opts.clock?.() ?? Date.now()).toISOString(), elapsed: "now", group: "Today", detail: "step 1 of 200" };
+      list.unshift(sum);
+      const s = S.otherSession(sum);
+      s.mission.objective = p.objective;
+      s.mission.cortex = S.CORTEXES.find(c => c.id === p.cortexId) ?? S.CORTEXES[0];
+      s.mode = p.mode;
+      s.turns = [{ kind: "user", id: `${id}-t1`, text: p.objective }];
+      open.set(id, s);
+      emit({ type: "session.summary", summary: sum });
+      return { id };
+    },
+    "session.fork": p => {
+      const src = session(p.id);
+      const i = src.turns.findIndex(t => t.id === p.fromTurnId);
+      if (i < 0) fault(-32602, `no turn ${p.fromTurnId}`);
+      const id = `s${nextId++}`;
+      const sum: SessionSummary = { ...src.summary, id, title: `${src.summary.title} (fork)`, pinned: false, status: "idle", elapsed: "now", group: "Today" };
+      list.unshift(sum);
+      open.set(id, { ...clone(src), summary: sum, turns: clone(src.turns.slice(0, i + 1)) });
+      emit({ type: "session.summary", summary: sum });
+      return { id };
+    },
+    "session.update": p => {
+      const sum = list.find(s => s.id === p.id) ?? fault(-32602, `no session ${p.id}`);
+      if (p.title !== undefined) sum.title = p.title;
+      if (p.pinned !== undefined) sum.pinned = p.pinned;
+      if (p.archived !== undefined) sum.archived = p.archived;
+      emit({ type: "session.summary", summary: sum });
+      return sum;
+    },
+    "session.delete": p => {
+      const i = list.findIndex(s => s.id === p.id);
+      if (i < 0) fault(-32602, `no session ${p.id}`);
+      list.splice(i, 1);
+      open.delete(p.id);
+      return {};
+    },
+    "session.send": p => {
+      putTurn(p.id, { kind: "user", id: `u${nextId++}`, text: p.text });
+      return {};
+    },
+    "session.pause": p => { const s = session(p.id); s.summary.status = "idle"; emit({ type: "session.summary", summary: s.summary }); return {}; },
+    "session.resume": p => { const s = session(p.id); s.summary.status = "running"; emit({ type: "session.summary", summary: s.summary }); return {}; },
+    "session.setMode": p => { session(p.id).mode = p.mode; return {}; },
+    "proposal.accept": p => {
+      const pr = proposals.find(x => x.id === p.id) ?? fault(-32602, `no proposal ${p.id}`);
+      proposals = proposals.filter(x => x.id !== p.id);
+      const { id } = handlers["session.create"]({ objective: pr.title, project: pr.project, cortexId: S.CORTEXES[0].id, mode: "default" }) as { id: string };
+      return { sessionId: id };
+    },
+    "proposal.dismiss": p => { proposals = proposals.filter(x => x.id !== p.id); return {}; },
+    "permission.answer": p => {
+      const s = session(p.sessionId);
+      const ask = s.turns.find(t => t.kind === "ask" && t.askId === p.askId);
+      if (!ask || ask.kind !== "ask") fault(-32602, `no ask ${p.askId}`);
+      if (ask!.kind === "ask" && ask!.answered) return {}; // answered already: the first answer stands
+      const answered = { ...(ask as Extract<Turn, { kind: "ask" }>), answered: p.choice as PermissionChoice };
+      putTurn(p.sessionId, answered);
+      if (p.choice !== "deny") {
+        setTimeout(() => {
+          emit({ type: "terminal.command", sessionId: p.sessionId, command: answered.command, cwd: s.worktree });
+          putTurn(p.sessionId, { kind: "alpha", id: `a${nextId++}`, step: s.mission.step + 1, text: "Installed. Benchmarking the buffer…" });
+        }, 1200 / speed);
+      }
+      return {};
+    },
+    "decision.pin": p => {
+      const e = session(p.sessionId).record.find(r => r.id === p.entryId) ?? fault(-32602, `no entry ${p.entryId}`);
+      e.pinned = p.pinned;
+      emit({ type: "record", sessionId: p.sessionId, entry: e });
+      return {};
+    },
+    "decision.overrule": p => {
+      const s = session(p.sessionId);
+      const e = s.record.find(r => r.id === p.entryId) ?? fault(-32602, `no entry ${p.entryId}`);
+      e.status = "contradicted";
+      const c: RecordEntry = { id: `r-con-${nextId++}`, kind: "constraint", text: p.constraint, by: "Nate", step: s.mission.step, status: "reliable" };
+      addRecord(p.sessionId, c);
+      s.mission.counts.constraints += 1;
+      emit({ type: "mission", sessionId: p.sessionId, mission: s.mission });
+      return c;
+    },
+    "cortex.list": () => S.CORTEXES,
+    "cortex.switch": p => {
+      const s = session(p.sessionId);
+      const c = S.CORTEXES.find(x => x.id === p.cortexId) ?? fault(-32602, `no cortex ${p.cortexId}`);
+      if (!c.available) fault(-32602, `${c.label} is not available yet`);
+      s.mission.cortex = c;
+      emit({ type: "mission", sessionId: p.sessionId, mission: s.mission });
+      return {};
+    },
+    "changes.list": () => ({ files: changes, pr: null, repo: "nategreat/csvio", base: "main" }),
+    "changes.hunk": p => {
+      const h = changes.find(f => f.path === p.path)?.hunks.find(x => x.id === p.hunkId) ?? fault(-32602, `no hunk ${p.hunkId}`);
+      h.state = p.action === "accept" ? "accepted" : "reverted";
+      emit({ type: "changes", sessionId: p.sessionId });
+      return {};
+    },
+    "changes.commit": () => ({ sha: "4f2a9c1" }),
+    "changes.push": () => ({}),
+    "changes.pr": () => ({ url: "https://github.com/nategreat/csvio/pull/12" }),
+    "changes.land": () => ({}),
+    "tasks.list": p => tasks.filter(t => !p?.sessionId || t.sessionId === p.sessionId || t.sessionId === ""),
+    "tasks.stop": p => {
+      const t = tasks.find(x => x.id === p.id) ?? fault(-32602, `no task ${p.id}`);
+      t.status = "stopped";
+      emit({ type: "task", task: t });
+      return {};
+    },
+    "tasks.keepAwake": p => {
+      const t = tasks.find(x => x.id === p.id) ?? fault(-32602, `no task ${p.id}`);
+      t.keepAwake = p.on;
+      emit({ type: "task", task: t });
+      return {};
+    },
+    "sidechat.history": () => side,
+    "sidechat.send": p => {
+      side.push({ role: "user", text: p.text });
+      setTimeout(() => side.push({ role: "alpha", text: "Noted. That doesn't change the job unless you send it." }), 800 / speed);
+      return {};
+    },
+    "sidechat.toSession": p => { addRecord(p.sessionId, { id: `r-con-${nextId++}`, kind: "constraint", text: p.text, by: "Nate", step: session(p.sessionId).mission.step, status: "reliable" }); return {}; },
+    "agents.graph": () => agents,
+    "agents.stop": p => {
+      const a = agents.agents.find(x => x.id === p.agentId) ?? fault(-32602, `no agent ${p.agentId}`);
+      a.state = "done";
+      emit({ type: "agents", sessionId: p.sessionId, graph: agents });
+      return {};
+    },
+    "agents.wake": p => {
+      const a = agents.agents.find(x => x.id === p.agentId) ?? fault(-32602, `no agent ${p.agentId}`);
+      a.state = "running";
+      a.spawnedBy = "alpha";
+      emit({ type: "agents", sessionId: p.sessionId, graph: agents });
+      return {};
+    },
+    "tools.list": () => tools,
+    "tools.review": p => {
+      const t = tools.find(x => x.id === p.toolId) ?? fault(-32602, `no tool ${p.toolId}`);
+      if (p.verdict === "approve") { t.kind = "forged"; t.stage = "registered"; } else t.stage = "retired";
+      return {};
+    },
+    "memory.graph": p => {
+      if (!p?.at) return graph;
+      return { ...graph, nodes: graph.nodes.filter(n => n.born <= p.at), edges: graph.edges, asOf: p.at };
+    },
+    "memory.why": p => WHY[p.nodeId] ?? [{ text: "Alpha lived it", source: "lived", where: "a session", when: "Oct" }],
+    "memory.correct": p => {
+      const n = graph.nodes.find(x => x.id === p.nodeId) ?? fault(-32602, `no node ${p.nodeId}`);
+      n.label = p.text; n.source = "told"; n.contradicted = false;
+      return n;
+    },
+    "memory.forget": p => {
+      graph = { ...graph, nodes: graph.nodes.filter(n => n.id !== p.nodeId), edges: graph.edges.filter(e => e.a !== p.nodeId && e.b !== p.nodeId) };
+      return {};
+    },
+    "memory.merge": p => {
+      const a = graph.nodes.find(x => x.id === p.a) ?? fault(-32602, `no node ${p.a}`);
+      handlers["memory.forget"]({ nodeId: p.b });
+      a.strength = Math.min(1, a.strength + 0.05);
+      return a;
+    },
+    "memory.export": () => ({ markdown: graph.nodes.slice(0, 50).map(n => `- ${n.label} (${n.source})`).join("\n") }),
+    "memory.import": p => {
+      const lines = String(p.text).split(/\r?\n/).map(s => s.replace(/^[-*]\s*/, "").trim()).filter(Boolean);
+      for (const l of lines) graph.nodes.push({ id: `m-imp-${nextId++}`, label: l, kind: "fact", source: "told", strength: 0.5, stale: false, born: "2026-11-10" });
+      return { added: lines.length };
+    },
+    "downloads.list": () => downloads,
+    "downloads.answer": p => {
+      const d = downloads.find(x => x.id === p.id) ?? fault(-32602, `no download ${p.id}`);
+      d.state = p.allow ? "running" : "cancelled";
+      emit({ type: "download", download: d });
+      return {};
+    },
+    "settings.get": () => settings,
+    "settings.set": p => { settings[p.key] = p.value; emit({ type: "settings.changed", key: p.key, value: p.value }); return settings; },
+    "identity.get": () => S.IDENTITY,
+    "connectors.list": () => connectors,
+    "connectors.toggle": p => {
+      const c = connectors.find(x => x.id === p.id) ?? fault(-32602, `no connector ${p.id}`);
+      c.enabled = p.enabled;
+      return {};
+    },
+    "events.subscribe": () => ({}),
+  };
+
+  // The script `play()` loops through: a long job that keeps moving.
+  let beat = 0;
+  const script: (() => void)[] = [
+    () => { const s = session("csv"); s.mission.minutes = Math.min(s.mission.maxMinutes, s.mission.minutes + 1); emit({ type: "mission", sessionId: "csv", mission: s.mission }); },
+    () => emit({ type: "memory.recalled", sessionId: "csv", nodeIds: ["m-lf", "m-tests", "m-env"].slice(0, 1 + (beat % 3)) }),
+    () => { const t = tasks.find(x => x.id === "inv")!; t.tail = [...t.tail, `grep -n read_csv csvio/export.py · beat ${beat}`].slice(-200); emit({ type: "task", task: t }); },
+    () => {
+      const d = downloads.find(x => x.id === "d-qwen")!;
+      if (d.state === "running") {
+        d.doneBytes = Math.min(d.sizeBytes, d.doneBytes + 0.1e9);
+        if (d.doneBytes >= d.sizeBytes) d.state = "done";
+        emit({ type: "download", download: d });
+      }
+    },
+  ];
+
+  return {
+    async handle(method, params) {
+      const h = handlers[method];
+      if (!h) throw new RpcFault(-32601, `no such method: ${method}`);
+      return clone(h(params ?? {}));
+    },
+    onEvent(cb) { listeners.add(cb); return () => { listeners.delete(cb); }; },
+    play() {
+      if (timer) return;
+      timer = setInterval(() => { script[beat % script.length](); beat++; }, 2500 / speed);
+    },
+    stop() { if (timer) clearInterval(timer); timer = null; },
+  };
+}
+
+export type MemoryTransport = Transport & { setState(s: ConnState): void };
+
+/** JSON-RPC frames in-process: for tests and the browser dev fallback (?mock=inproc). */
+export function createMemoryTransport(backend: MockBackend): MemoryTransport {
+  const msg: ((t: string) => void)[] = [];
+  const st: ((s: ConnState) => void)[] = [];
+  let up = true;
+  const deliver = (o: unknown) => { const text = JSON.stringify(o); for (const cb of msg) cb(text); };
+  const off = backend.onEvent(e => { if (up) deliver({ jsonrpc: "2.0", method: "event", params: e }); });
+  return {
+    send(text) {
+      if (!up) return;
+      const req = JSON.parse(text) as { id: number; method: string; params: unknown };
+      backend.handle(req.method, req.params).then(
+        result => { if (up) deliver({ jsonrpc: "2.0", id: req.id, result }); },
+        (err: { code?: number; message?: string }) => { if (up) deliver({ jsonrpc: "2.0", id: req.id, error: { code: err.code ?? -32603, message: err.message ?? "error" } }); },
+      );
+    },
+    onMessage(cb) { msg.push(cb); },
+    onState(cb) { st.push(cb); },
+    close() { up = false; off(); },
+    setState(s) { up = s === "open"; for (const cb of st) cb(s); },
+  };
+}
