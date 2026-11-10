@@ -235,7 +235,7 @@ Each adapter supports streaming, tool calls and token accounting, and reports it
 
 **MCP.** Both a client for external servers and the existing connectors list.
 
-**The forge.** Alpha can write, test and register its own tools, as in v1 §6. A forged tool is a Lesson of kind `forged tool` and passes through governance (§4.6) like any other lesson. It needs its own proof claim before Stage 2. It comes after the two-day proof and the Stage 1 gates; until then, `tools.review` returns an empty list. **(my call)**
+**The forge.** Alpha can write, test and register its own tools, as in v1 §6. A forged tool is a Lesson of kind `forged tool` and passes through governance (§4.6) like any other lesson. It needs its own proof claim before Stage 2. It comes after the 30-minute proof and the Stage 1 gates; until then, `tools.review` returns an empty list. **(my call)**
 
 **The permission gate.** Every action passes through it. There is **one source of truth**: the app's allowed folders and site list. The app sends them to the sidecar at start-up and whenever they change (a contract addition), and the sidecar refuses any action outside them. Alpha's own commands run in the sidecar, not in the user's visible terminal. OS-level sandboxing (a restricted user or job object) is a Stage 1 risk to assess, not a requirement yet. **(my call)** The modes come from the app (`session.setMode`, `permission.answer`). The backend can narrow a permission but never widen it, and passing a proof never widens one.
 
@@ -414,44 +414,39 @@ Every run records:
 
 The report successor to `PROOF.md` lists each claim as **PROVEN**, **SCREENED** or **UNPROVEN**. It always separates Alpha's contribution from the model's.
 
-### 6.9 The two-day proof (the first claim)
+### 6.9 The 30-minute proof (the first claim)
 
-Nate has **1–2 days**, not months **(Nate)**. Everything above stays the long-term standard. The first proof is one narrow, honest, confirmatory claim built as a thin vertical slice. **(my call on the scope; Nate to confirm the claim)**
+Nate wants the first proof run to take **about 30 minutes** of machine time **(Nate)**. Everything above stays the long-term standard. The first proof is one narrow, honest claim built as a thin vertical slice, sized to fit that window. **(my call on the scope)**
 
-**The claim:** the Plasticity experiment (§5.1) in miniature. Alpha fails on repo A from a family, forms a lesson, then avoids the same trap on a different repo B in a fresh session, unreminded. Rolling the lesson back brings the mistake back.
+**The claim:** Alpha fails on repo A, forms a lesson, and then avoids the same trap on a different repo B from the same family in a fresh session, without being reminded. Rolling the lesson back brings the mistake back.
 
 **What gets built**, and only this:
 - one cortex adapter: OpenAI-compatible, to the Legion's llama-server, with tool calls
 - tools: read, write and list files, and run tests
-- a minimal objective loop: task → model with tools → visible tests → outcome
+- a minimal objective loop: task → model with tools → one review pass → visible tests → outcome
 - task episodes and Lesson objects (provisional, provenance, rollback, as in §4.6)
-- one gym family with one structural trap, plus a second family with the same trap for the transfer check
+- one gym family with one structural trap
 
-**Contestants:**
+**Design for speed:** each trial runs repo A **once**. Its state is snapshotted, and the B runs start from that snapshot, so every contestant has lived through exactly the same experience and differs only in what it carries into B.
 
-| | Contestant |
+| | Contestant on repo B |
 |---|---|
-| A | Full slice |
-| B | Lessons off (the Plasticity lesion) |
-| D | Retrieval of past episodes at an equal token budget |
+| A | Full Alpha, with its lesson active |
+| B | The same Alpha with that lesson **rolled back**. This is the Plasticity lesion done through governance, so a single comparison tests both causality and reversibility. |
+| D | Retrieval of the A episode at the same token budget as Alpha's lesson, with no lesson |
 
-C and E are added if time allows.
-
-**Model:** Qwen3.5-9B on the Legion. Claude only if calibration fails, and only with Nate's yes on the cost.
+**Model:** Qwen3.5-9B on the Legion, thinking off, with small token budgets so a task run takes about 45 seconds.
 
 **Protocol:**
-- calibrate first (the model should hit the trap on the first attempt about 60% of the time or more)
-- preregister 30 paired trials
-- primary test: one-sided exact McNemar, A vs B, α = 0.05
-- secondary tests (A vs D, rollback, transfer) Holm-corrected
-- the effect size and CI are always reported
+- preregister **10 trials** (40 task runs, about 30 minutes)
+- the runner stops starting trials when the 30-minute budget would be exceeded, and the report says how many completed
+- primary test: A vs B on "trap avoided in B", one-sided exact McNemar, α = 0.05
+- secondary test: A vs D, Holm-corrected
+- the report gives the paired risk difference with a bootstrap 95% CI, plus the trap-hit rate on the first attempt (repo A) as the calibration figure
 
-**Time:** about 180–270 task runs at about 2 minutes each, roughly 6–9 hours. That's one overnight run on the Legion.
-- **Day 1:** build the slice and calibrate.
-- **Night:** run it.
-- **Day 2:** report, then fix and re-run if needed.
+With 10 trials, only a large effect can be proven. If every discordant pair favours Alpha, 5 of them reach p = 0.031.
 
-**What it proves:** one causal learning claim, on invented repos, with one model. **What it doesn't:** the other organs, interactions, the learning curve, or cross-model continuity. The report says so in its first lines.
+**What it proves:** one causal, reversible learning effect, on invented repos, with one model. **What it doesn't:** transfer to a different family, the other organs, interactions, the learning curve, or cross-model continuity. The report says so in its first lines.
 
 ## 7. Release gates (Nate)
 
@@ -491,7 +486,7 @@ Cross-model continuity must also be demonstrated.
 
 ## 8. Development order (Nate)
 
-0. **The two-day proof (§6.9)** comes first. It is the seed of steps 1–3, so it isn't throwaway work.
+0. **The 30-minute proof (§6.9)** comes first. It is the seed of steps 1–3, so it isn't throwaway work.
 1. **The cognitive contract and a minimal instrument interface.**
    - Contract types and the event journal.
    - One OpenAI-compatible cortex adapter, and the core file, shell, git and test tools.
@@ -508,7 +503,7 @@ Cross-model continuity must also be demonstrated.
 5. **Organ by organ:** adapt each organ, then screen it and confirm it (§5.1), then the interaction claims (§5.2), then the system claims (§5.3). The Stage 1 gates come first, then the Stage 2 organs.
 6. **Real-world validation:** real repos, then Aretlyx as another environment.
 
-Each step produces software that works and can be tested on its own, and each gets its own plan. **The first plan covers step 0 only** (the two-day proof), at task-by-task test-driven granularity.
+Each step produces software that works and can be tested on its own, and each gets its own plan. **The first plan covers step 0 only** (the 30-minute proof), at task-by-task test-driven granularity.
 
 ## 9. Remaining technical risks and unresolved decisions
 
