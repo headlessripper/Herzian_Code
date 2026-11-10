@@ -1,25 +1,22 @@
 // @vitest-environment node
 import { buildMemoryGraph } from "../../mock/memory-graph";
-import { layoutForceAtlas, toGraph } from "./layout";
+import { filtered } from "./memoryData";
+import { gridAt } from "./layout";
 
-describe("memory layout", () => {
-  it("layout is deterministic", () => {
-    const mem = buildMemoryGraph(3, 300);
-    const a = toGraph(mem), b = toGraph(mem);
-    layoutForceAtlas(a, 60);
-    layoutForceAtlas(b, 60);
-    const pos = (g: typeof a) => g.mapNodes((n, at) => [n, Math.round(at.x * 1e6), Math.round(at.y * 1e6)]);
-    expect(pos(a)).toEqual(pos(b));
-    expect(new Set(a.mapNodes((_, at) => `${Math.round(at.x)}:${Math.round(at.y)}`)).size).toBeGreaterThan(50);
+describe("memory graph data", () => {
+  it("filtering a 5,000-memory graph keeps only links between kept memories, fast", { retry: 2 }, () => {
+    const mem = buildMemoryGraph(1, 5000);
+    const t0 = performance.now();
+    const f = filtered(mem.nodes, mem.edges, { sources: new Set(["lived", "told", "read"]), kind: "", project: "", search: "", removed: new Set() });
+    expect(performance.now() - t0).toBeLessThan(500);
+    const ids = new Set(f.nodes.map(n => n.id));
+    expect(f.nodes.every(n => n.source !== "inferred")).toBe(true);
+    expect(f.edges.every(e => ids.has(e.a) && ids.has(e.b))).toBe(true);
+    expect(f.nodes.length).toBeGreaterThan(1000);
   });
 
-  // A wall-clock budget: other test workers compete for the CPU, so a contended run gets two more tries.
-  it("5,000-node graph builds and lays out under 3 s", { retry: 2 }, () => {
-    const t0 = performance.now();
-    const g = toGraph(buildMemoryGraph(1, 5000));
-    layoutForceAtlas(g, 50);
-    const elapsed = performance.now() - t0;
-    expect(g.order).toBe(5000);
-    expect(elapsed).toBeLessThan(3000);
+  it("grid positions run across, then down", () => {
+    expect(gridAt(0, 2, 10, 20, 100, 50)).toEqual({ x: 10, y: 20 });
+    expect(gridAt(3, 2, 10, 20, 100, 50)).toEqual({ x: 110, y: 70 });
   });
 });

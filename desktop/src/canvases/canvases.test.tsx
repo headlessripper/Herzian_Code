@@ -1,20 +1,25 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
-import type Graph from "graphology";
+import type { MemNode } from "@/contract/types";
+import { useAppearance } from "@/store/settings";
 import { useUi } from "@/store/ui";
 import { renderApp, spyOnCall } from "@/test/harness";
 
-const sg = vi.hoisted(() => ({ graphs: [] as unknown[] }));
-vi.mock("sigma", () => ({
+// The 3D memory graph draws with WebGL, which jsdom lacks. The stand-in keeps what the canvas hands it.
+type Fg = { data: { nodes: MemNode[]; links: { source: string; target: string }[] }; acc: Record<string, unknown>; camera: unknown[] };
+const fg = vi.hoisted(() => ({ all: [] as Fg[] }));
+vi.mock("3d-force-graph", () => ({
   default: class {
-    constructor(graph: unknown) { sg.graphs.push(graph); }
-    on() {}
-    refresh() {}
-    kill() {}
-    setSetting() {}
-    getCamera() { return { animatedReset() {} }; }
+    s: Fg = { data: { nodes: [], links: [] }, acc: {}, camera: [] };
+    constructor() { fg.all.push(this.s); return new Proxy(this, { get: (t, k: string, me) => (k in t ? (t as never)[k] : (...a: unknown[]) => {
+      if (k === "graphData") { if (a.length) { t.s.data = a[0] as Fg["data"]; return me; } return t.s.data; }
+      if (k === "cameraPosition" && a.length) t.s.camera.push(a);
+      if (a.length) { t.s.acc[k] = a[0]; return me; }
+      return t.s.acc[k];
+    }) }); }
   },
 }));
-const lastGraph = () => sg.graphs[sg.graphs.length - 1] as Graph;
+const lastFg = () => fg.all[fg.all.length - 1];
+const shownNodes = () => lastFg().data.nodes;
 
 async function openCanvas(view: "agents" | "tools" | "memory") {
   renderApp();
@@ -22,7 +27,7 @@ async function openCanvas(view: "agents" | "tools" | "memory") {
   act(() => useUi.getState().go({ view, sessionId: "csv" }));
 }
 
-beforeEach(() => { sg.graphs.length = 0; });
+beforeEach(() => { fg.all.length = 0; });
 
 describe("agents canvas", () => {
   it("agents canvas draws the team and unverified entry", async () => {
@@ -72,20 +77,70 @@ describe("tools canvas", () => {
 describe("memory canvas", () => {
   async function openMemory() {
     await openCanvas("memory");
-    await waitFor(() => expect(sg.graphs.length).toBeGreaterThan(0));
-    await waitFor(() => expect(lastGraph().order).toBeGreaterThan(100));
+    await waitFor(() => expect(fg.all.length).toBeGreaterThan(0));
+    await waitFor(() => expect(shownNodes().length).toBeGreaterThan(100));
   }
   async function select(text: string) {
     fireEvent.change(screen.getByRole("searchbox", { name: "Search memory" }), { target: { value: text } });
     fireEvent.click(await screen.findByRole("button", { name: new RegExp(`^${text}`) }));
   }
 
-  it("memory filters by source", async () => {
+  it("memory is drawn in 3D and filters by source", async () => {
     await openMemory();
-    expect(lastGraph().filterNodes((_, a) => a.source === "inferred").length).toBeGreaterThan(0);
+    expect(screen.getByRole("img", { name: "Memory graph in 3D" })).toBeInTheDocument();
+    expect(shownNodes().filter(n => n.source === "inferred").length).toBeGreaterThan(0);
     fireEvent.click(screen.getByRole("checkbox", { name: "inferred" }));
-    await waitFor(() => expect(lastGraph().filterNodes((_, a) => a.source === "inferred")).toHaveLength(0));
-    expect(lastGraph().order).toBeGreaterThan(100);
+    await waitFor(() => expect(shownNodes().filter(n => n.source === "inferred")).toHaveLength(0));
+    expect(shownNodes().length).toBeGreaterThan(100);
+  });
+
+  it("filtering keeps where the other memories sit", async () => {
+    await openMemory();
+    const before = shownNodes().find(n => n.id === "m-lf") as MemNode & { x?: number };
+    before.x = 42;
+    fireEvent.click(screen.getByRole("checkbox", { name: "inferred" }));
+    await waitFor(() => expect(shownNodes().filter(n => n.source === "inferred")).toHaveLength(0));
+    expect((shownNodes().find(n => n.id === "m-lf") as MemNode & { x?: number }).x).toBe(42);
+  });
+
+  it("clicking a node selects it and flies the camera there", async () => {
+    await openMemory();
+    const node = shownNodes().find(n => n.id === "m-lf")! as MemNode & { x: number; y: number; z: number };
+    Object.assign(node, { x: 10, y: 20, z: 30 });
+    act(() => (lastFg().acc.onNodeClick as (n: MemNode) => void)(node));
+    expect(await screen.findByRole("region", { name: "Details" })).toBeInTheDocument();
+    await waitFor(() => expect(lastFg().camera.length).toBeGreaterThan(0));
+  });
+
+  it("the inspector shows the details and the connected memories", async () => {
+    await openMemory();
+    await select("LF line endings");
+    const details = await screen.findByRole("region", { name: "Details" });
+    for (const term of ["Kind", "Source", "Confidence", "First stored", "Project"]) expect(within(details).getByText(term)).toBeInTheDocument();
+    const links = screen.getByRole("list", { name: "Connected memories" });
+    const items = within(links).getAllByRole("button");
+    expect(items.length).toBeGreaterThan(0);
+    const other = items[0].textContent ?? "";
+    fireEvent.click(items[0]);
+    await waitFor(() => expect(screen.getByRole("heading", { level: 3 }).textContent).toBe(other.split(" · ")[0]));
+  });
+
+  it("the selected memory's links light up", async () => {
+    await openMemory();
+    await select("LF line endings");
+    await screen.findByRole("region", { name: "Details" });
+    const width = lastFg().acc.linkWidth as (l: { source: MemNode | string; target: MemNode | string }) => number;
+    const touching = lastFg().data.links.find(l => [l.source, l.target].some(e => (typeof e === "string" ? e : (e as MemNode).id) === "m-lf"))!;
+    const other = lastFg().data.links.find(l => ![l.source, l.target].some(e => (typeof e === "string" ? e : (e as MemNode).id) === "m-lf"))!;
+    expect(width(touching)).toBeGreaterThan(width(other));
+  });
+
+  it("hovering a node shows its details, escaped", async () => {
+    await openMemory();
+    const label = lastFg().acc.nodeLabel as (n: MemNode) => string;
+    const html = label({ id: "x", label: "<b>x</b>", kind: "fact", source: "told", strength: 0.5, stale: false, born: "2026-10-01" });
+    expect(html).toContain("&lt;b&gt;x&lt;/b&gt;");
+    expect(html).toContain("told");
   });
 
   it("forget needs confirm and removes the node", async () => {
@@ -97,7 +152,7 @@ describe("memory canvas", () => {
     expect(forget).not.toHaveBeenCalled();
     fireEvent.click(within(dlg).getByRole("button", { name: "Forget" }));
     await waitFor(() => expect(forget).toHaveBeenCalledWith({ nodeId: "m-flask" }));
-    await waitFor(() => expect(lastGraph().hasNode("m-flask")).toBe(false));
+    await waitFor(() => expect(shownNodes().some(n => n.id === "m-flask")).toBe(false));
   });
 
   it("why trail lists three steps for the LF node", async () => {
@@ -106,5 +161,53 @@ describe("memory canvas", () => {
     const why = await screen.findByRole("list", { name: "Why Alpha believes this" });
     await waitFor(() => expect(within(why).getAllByRole("listitem")).toHaveLength(3));
     expect(within(why).getByText("Nate said so")).toBeInTheDocument();
+  });
+
+  it("threads are white on dark themes and dark on Paper", async () => {
+    const root = document.documentElement;
+    root.style.setProperty("--text", "#f4f1ea");
+    await openMemory();
+    const color = () => (lastFg().acc.linkColor as (l?: unknown) => string)({ source: "a", target: "b" });
+    await waitFor(() => expect(color()).toBe("#f4f1ea"));
+    root.style.setProperty("--text", "#1c1a17");
+    act(() => useAppearance.getState().update({ theme: "paper" }));
+    await waitFor(() => expect(color()).toBe("#1c1a17"));
+    root.style.removeProperty("--text");
+  });
+
+  const labelOf = (id: string) => document.querySelectorAll<HTMLElement>(`.mem3d-labels .mem-label[data-id="${id}"]`);
+
+  it("labels show from the start on the strongest memories, and on the selected one's neighbourhood", async () => {
+    await openMemory();
+    const nodes = shownNodes();
+    const strongest = [...nodes].sort((a, b) => b.strength - a.strength)[0];
+    const weakest = [...nodes].sort((a, b) => a.strength - b.strength)[0];
+    await waitFor(() => expect(labelOf(strongest.id)).toHaveLength(1));
+    expect(labelOf(strongest.id)[0].textContent).toBe(strongest.label.length > 32 ? strongest.label.slice(0, 31) + "…" : strongest.label);
+    expect(labelOf(weakest.id)).toHaveLength(0);
+    act(() => (lastFg().acc.onNodeClick as (n: MemNode) => void)(weakest));
+    await waitFor(() => expect(labelOf(weakest.id)).toHaveLength(1));
+  });
+
+  it("each memory has one label at most, however often the graph restyles", async () => {
+    await openMemory();
+    const strongest = [...shownNodes()].sort((a, b) => b.strength - a.strength)[0];
+    await waitFor(() => expect(labelOf(strongest.id)).toHaveLength(1));
+    for (const h of ["Contradicted", "Changed by sleep", "Recalled now"]) fireEvent.click(screen.getByRole("button", { name: h }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "inferred" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "inferred" }));
+    await waitFor(() => expect(labelOf(strongest.id)).toHaveLength(1));
+    const ids = [...document.querySelectorAll<HTMLElement>(".mem3d-labels .mem-label")].map(e => e.dataset.id);
+    expect(new Set(ids).size).toBe(ids.length);
+  });
+
+  it("with a memory selected, the other threads step back", async () => {
+    await openMemory();
+    await select("LF line endings");
+    await screen.findByRole("region", { name: "Details" });
+    const color = lastFg().acc.linkColor as (l: { source: MemNode | string; target: MemNode | string }) => string;
+    const touches = (l: { source: MemNode | string; target: MemNode | string }) => [l.source, l.target].some(e => (typeof e === "string" ? e : e.id) === "m-lf");
+    const near = lastFg().data.links.find(touches)!, far = lastFg().data.links.find(l => !touches(l))!;
+    expect(color(near)).not.toBe(color(far));
   });
 });

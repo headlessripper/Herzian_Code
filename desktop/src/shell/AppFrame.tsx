@@ -17,7 +17,7 @@ import { Sidebar } from "./Sidebar";
 import { Toasts } from "./Toasts";
 import { useLive } from "./useLive";
 
-// sigma needs WebGL at import time; load the memory canvas only when it is opened.
+// The 3D memory graph needs WebGL; load the memory canvas only when it is opened.
 const MemoryCanvas = lazy(() => import("@/canvases/MemoryCanvas").then(m => ({ default: m.MemoryCanvas })));
 
 const SHORTCUTS: [string, string][] = [

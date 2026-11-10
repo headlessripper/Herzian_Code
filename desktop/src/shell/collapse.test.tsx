@@ -2,7 +2,7 @@ import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import { useUi } from "@/store/ui";
 import { renderApp } from "@/test/harness";
 
-vi.mock("sigma", () => ({ default: class { on() {} refresh() {} kill() {} } }));
+vi.mock("3d-force-graph", () => ({ default: class { constructor() { return new Proxy(this, { get: (t, k, me) => (k in t ? (t as never)[k] : () => me) }); } } }));
 beforeEach(() => { try { localStorage.clear(); } catch { /* none */ } });
 
 test("sessions sidebar collapses, expands, and remembers", async () => {

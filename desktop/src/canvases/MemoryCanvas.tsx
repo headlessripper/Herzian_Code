@@ -1,6 +1,4 @@
-import type Graph from "graphology";
-import Sigma from "sigma";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import type { MemGraph, MemKind, MemNode, MemSource, WhyStep } from "@/contract/types";
 import { Icon } from "@/lib/icons";
 import { Confirm } from "@/overlays/Confirm";
@@ -8,48 +6,19 @@ import { useBackend } from "@/rpc/BackendProvider";
 import { useSessions } from "@/store/sessions";
 import { useUi } from "@/store/ui";
 import { CanvasFrame } from "./CanvasFrame";
-import { layoutForceAtlas, toGraph } from "./layout";
+import { filtered } from "./memoryData";
+import { MemoryGraph3D, type Highlight } from "./MemoryGraph3D";
 
 const TABS = ["Graph", "Timeline", "Procedures"] as const;
 type Tab = (typeof TABS)[number];
 const SOURCES: MemSource[] = ["lived", "told", "read", "inferred"];
 const KINDS: MemKind[] = ["person", "fact", "decision", "procedure", "project", "episode"];
 const SOURCE_VAR: Record<MemSource, string> = { lived: "--acc", told: "--told", read: "--read", inferred: "--text-3" };
-type Highlight = "recalled" | "sleep" | "contradicted";
-type G = Graph<MemNode & { x: number; y: number }>;
-
-const cssVar = (name: string, fallback: string) => {
-  if (typeof document === "undefined") return fallback;
-  return getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fallback;
+const SOURCE_MEANS: Record<MemSource, string> = {
+  lived: "Alpha did or saw this itself", told: "You (or someone) said so", read: "Read in a file, doc or page", inferred: "Alpha concluded it; never counts as told",
 };
-/** Sigma's highlighted label sits on a white box; this draws it on the theme's panel colour instead. */
-function hoverLabel(bg: string, fg: string) {
-  return (ctx: CanvasRenderingContext2D, d: { x: number; y: number; size: number; label?: string | null; color: string }, st: { labelSize: number; labelFont: string; labelWeight: string }) => {
-    ctx.font = `${st.labelWeight} ${st.labelSize}px ${st.labelFont}`;
-    ctx.beginPath(); ctx.arc(d.x, d.y, d.size + 2, 0, Math.PI * 2); ctx.fillStyle = bg; ctx.fill();
-    ctx.beginPath(); ctx.arc(d.x, d.y, d.size, 0, Math.PI * 2); ctx.fillStyle = d.color; ctx.fill();
-    if (!d.label) return;
-    const w = ctx.measureText(d.label).width, h = st.labelSize + 8, x = d.x + d.size + 4, y = d.y - h / 2;
-    ctx.fillStyle = bg; ctx.beginPath(); ctx.roundRect(x, y, w + 12, h, 6); ctx.fill();
-    ctx.fillStyle = fg; ctx.fillText(d.label, x + 6, d.y + st.labelSize / 3);
-  };
-}
 /** Debounce for the time scrub (ms). */
 const SCRUB_MS = 200;
-
-export interface MemFilter { sources: Set<MemSource>; kind: MemKind | ""; project: string; search: string; removed: Set<string> }
-
-/** The graph sigma draws: the laid-out graph minus what the filters leave out. Positions are kept. */
-export function filtered(full: G, f: MemFilter): G {
-  const g = full.copy() as G;
-  const q = f.search.trim().toLowerCase();
-  g.forEachNode((n, a) => {
-    const keep = !f.removed.has(n) && f.sources.has(a.source) && (!f.kind || a.kind === f.kind)
-      && (!f.project || a.project === f.project) && (!q || a.label.toLowerCase().includes(q));
-    if (!keep) g.dropNode(n);
-  });
-  return g;
-}
 
 function WhyList({ steps }: { steps: WhyStep[] | null }) {
   return (
@@ -64,7 +33,7 @@ function WhyList({ steps }: { steps: WhyStep[] | null }) {
   );
 }
 
-/** Memory.dc.html: Alpha's memory as a graph (sigma), with filters, a time scrub, and the why of each node. */
+/** Memory.dc.html: Alpha's memory as a 3D graph, with filters, a time scrub, and the details and why of each memory. */
 export function MemoryCanvas({ sessionId }: { sessionId: string }) {
   const memoryScope = useUi(s => s.memoryScope);
   const c = useBackend();
@@ -78,7 +47,8 @@ export function MemoryCanvas({ sessionId }: { sessionId: string }) {
   const [project, setProject] = useState("");
   const [search, setSearch] = useState("");
   const [removed, setRemoved] = useState<Set<string>>(new Set());
-  const [version, setVersion] = useState(0);
+  const [patches, setPatches] = useState<Map<string, MemNode>>(new Map());
+  const [fit, setFit] = useState(0);
   const [sel, setSel] = useState<string | null>(null);
   const [why, setWhy] = useState<WhyStep[] | null>(null);
   const [highlight, setHighlight] = useState<Highlight>("recalled");
@@ -87,13 +57,7 @@ export function MemoryCanvas({ sessionId }: { sessionId: string }) {
   const [merging, setMerging] = useState(false);
   const [mergeQ, setMergeQ] = useState("");
   const [forgetting, setForgetting] = useState(false);
-  const box = useRef<HTMLDivElement>(null);
-  const sigma = useRef<Sigma<MemNode & { x: number; y: number }> | null>(null);
-  const positions = useRef(new Map<string, { x: number; y: number }>());
-  const live = useRef({ sel, recalled: new Set<string>(), highlight, pulse: 0 });
-  live.current.sel = sel;
-  live.current.recalled = new Set(recalled ?? []);
-  live.current.highlight = highlight;
+  const recalledSet = useMemo(() => new Set(recalled ?? []), [recalled]);
 
   useEffect(() => {
     void c.call("memory.graph", { scope: memoryScope }).then(g => {
@@ -109,70 +73,29 @@ export function MemoryCanvas({ sessionId }: { sessionId: string }) {
     return () => clearTimeout(t);
   }, [at, dates, c, memoryScope]);
 
-  const full = useMemo(() => {
-    if (!mem) return null;
-    const g = toGraph(mem) as G;
-    const known = g.filterNodes(n => positions.current.has(n)).length;
-    if (known < g.order) {
-      layoutForceAtlas(g, g.order > 2000 ? 50 : 200);
-      g.forEachNode((n, a) => { if (!positions.current.has(n)) positions.current.set(n, { x: a.x, y: a.y }); });
-    }
-    g.forEachNode(n => g.mergeNodeAttributes(n, positions.current.get(n)!));
-    return g;
-  }, [mem]);
-
-  const shown = useMemo(() => (full ? filtered(full, { sources, kind, project, search, removed }) : null),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [full, sources, kind, project, search, removed, version]);
-
-  // Sigma draws `shown`; the reducers read the live refs so selection and pulses never rebuild it.
-  useEffect(() => {
-    if (!shown || !box.current || tab !== "Graph") return;
-    const col = Object.fromEntries(SOURCES.map(s => [s, cssVar(SOURCE_VAR[s], "#999")])) as Record<MemSource, string>;
-    const mind = cssVar("--mind", "#8b5cf6"), edge = cssVar("--line-3", "#333"), label = cssVar("--text-2", "#ccc");
-    const s = new Sigma(shown, box.current, {
-      allowInvalidContainer: true, renderEdgeLabels: false, labelColor: { color: label }, labelDensity: 0.6, labelRenderedSizeThreshold: 9,
-      defaultEdgeColor: edge, zIndex: true, defaultDrawNodeHover: hoverLabel(cssVar("--panel", "#16161a"), cssVar("--text", "#eee")),
-      nodeReducer: (n, a) => {
-        const d = a as unknown as MemNode;
-        const L = live.current;
-        const lit = L.highlight === "recalled" ? L.recalled.has(n) : L.highlight === "sleep" ? d.changedBySleep : d.contradicted;
-        const base = 3 + d.strength * 9;
-        const size = L.recalled.has(n) ? base * (1 + 0.35 * Math.abs(Math.sin(L.pulse))) : base;
-        const color = L.recalled.has(n) ? mind : col[d.source];
-        return {
-          x: a.x as number, y: a.y as number, label: d.label, size,
-          color: d.stale ? `${color}66` : color, highlighted: n === L.sel || Boolean(lit), zIndex: n === L.sel || lit ? 2 : 1,
-        };
-      },
-    });
-    s.on("clickNode", ({ node }) => setSel(node));
-    sigma.current = s;
-    return () => { s.kill(); sigma.current = null; };
-  }, [shown, tab]);
-
-  useEffect(() => { sigma.current?.refresh({ skipIndexation: true }); }, [sel, highlight]);
-  // Folding the inspector widens the board; sigma only watches the window, so it is told.
+  const all = useMemo(() => (mem ? mem.nodes.map(n => patches.get(n.id) ?? n).filter(n => !removed.has(n.id)) : []), [mem, patches, removed]);
+  const shown = useMemo(() => filtered(all, mem?.edges ?? [], { sources, kind, project, search, removed }),
+    [all, mem, sources, kind, project, search, removed]);
   const folded = useUi(s => s.collapsed.inspector);
-  useEffect(() => { const s = sigma.current as (Sigma & { resize?: () => void }) | null; s?.resize?.(); s?.refresh(); }, [folded]);
 
-  // Recalled nodes pulse while the session holds them.
-  useEffect(() => {
-    if (!recalled?.length || typeof requestAnimationFrame === "undefined") return;
-    let raf = 0;
-    const tick = (t: number) => { live.current.pulse = t / 380; sigma.current?.refresh({ skipIndexation: true }); raf = requestAnimationFrame(tick); };
-    raf = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(raf);
-  }, [recalled]);
-
-  const node: MemNode | null = sel && full?.hasNode(sel) && !removed.has(sel) ? (full.getNodeAttributes(sel) as MemNode) : null;
+  const node: MemNode | null = (sel && all.find(n => n.id === sel)) || null;
+  const byId = useMemo(() => new Map(all.map(n => [n.id, n])), [all]);
+  const connected = useMemo(() => {
+    if (!sel || !mem) return [];
+    const out: MemNode[] = [];
+    for (const e of mem.edges) {
+      const other = e.a === sel ? e.b : e.b === sel ? e.a : null;
+      const n = other ? byId.get(other) : undefined;
+      if (n && !out.includes(n)) out.push(n);
+    }
+    return out.sort((x, y) => y.strength - x.strength);
+  }, [sel, mem, byId]);
   useEffect(() => {
     setWhy(null); setCorrecting(false); setMerging(false);
     if (sel) void c.call("memory.why", { nodeId: sel }).then(setWhy).catch(() => setWhy([]));
   }, [c, sel]);
 
   const select = useCallback((id: string) => { setSel(id); setSearch(""); }, []);
-  const all = useMemo(() => (full ? full.mapNodes((_, a) => a as MemNode).filter(n => !removed.has(n.id)) : []), [full, removed, version]);
   const projects = useMemo(() => [...new Set(all.map(n => n.project).filter(Boolean) as string[])].sort(), [all]);
   const hits = search.trim() ? all.filter(n => n.label.toLowerCase().includes(search.trim().toLowerCase())).slice(0, 8) : [];
   const mergeHits = mergeQ.trim() ? all.filter(n => n.id !== sel && n.label.toLowerCase().includes(mergeQ.trim().toLowerCase())).slice(0, 6) : [];
@@ -180,13 +103,13 @@ export function MemoryCanvas({ sessionId }: { sessionId: string }) {
   const correct = async () => {
     if (!node || !correction.trim()) return;
     const n = await c.call("memory.correct", { nodeId: node.id, text: correction.trim() });
-    full?.mergeNodeAttributes(n.id, n);
-    setCorrecting(false); setCorrection(""); setVersion(v => v + 1);
+    setPatches(p => new Map(p).set(n.id, n));
+    setCorrecting(false); setCorrection("");
   };
   const merge = async (other: MemNode) => {
     if (!node) return;
     const n = await c.call("memory.merge", { a: node.id, b: other.id });
-    full?.mergeNodeAttributes(n.id, n);
+    setPatches(p => new Map(p).set(n.id, n));
     setRemoved(r => new Set(r).add(other.id));
     setMerging(false); setMergeQ("");
   };
@@ -204,16 +127,44 @@ export function MemoryCanvas({ sessionId }: { sessionId: string }) {
   const inspector = node ? (
     <>
       <div className="col" style={{ gap: 6 }}>
-        <span className="label">Selected &middot; {node.source}</span>
-        <b style={{ fontSize: 17, fontWeight: 600, lineHeight: 1.3 }}>{node.label}</b>
+        <span className="label">Selected &middot; {node.kind}</span>
+        <h3 className="mem-title">{node.label}</h3>
         <div className="row wrap">
-          <span className="tag c">confidence {node.strength.toFixed(2)}</span>
+          {recalledSet.has(node.id) && <span className="tag v">recalled now</span>}
           {node.recalledAtStep != null && <span className="tag g">recalled at step {node.recalledAtStep}</span>}
-          {node.decay && <span className="tag g">{node.decay}</span>}
+          {node.changedBySleep && <span className="tag g">changed by sleep</span>}
           {node.stale && <span className="tag a">stale</span>}
           {node.contradicted && <span className="tag r">contradicted</span>}
         </div>
       </div>
+      <section className="mem-details" aria-label="Details">
+        <dl>
+          <dt>Kind</dt><dd>{node.kind}</dd>
+          <dt>Source</dt><dd><i className="mem-dot" style={{ background: `var(${SOURCE_VAR[node.source]})` }} />{node.source}<span className="dim"> &middot; {SOURCE_MEANS[node.source]}</span></dd>
+          <dt>Confidence</dt><dd><span className="mem-bar" aria-hidden><i style={{ width: `${Math.round(node.strength * 100)}%` }} /></span>{node.strength.toFixed(2)}</dd>
+          <dt>First stored</dt><dd className="mono">{node.born}</dd>
+          <dt>Project</dt><dd>{node.project ?? <span className="dim">none</span>}</dd>
+          <dt>Fading</dt><dd>{node.decay ?? (node.stale ? "stale: not used lately" : <span className="dim">holding</span>)}</dd>
+          <dt>Links</dt><dd>{connected.length} connected</dd>
+          <dt>Id</dt><dd className="mono dim">{node.id}</dd>
+        </dl>
+      </section>
+      {connected.length > 0 && (
+        <>
+          <div className="label">Connected memories</div>
+          <div className="list mem-links" role="list" aria-label="Connected memories">
+            {connected.slice(0, 12).map(n => (
+              <div key={n.id} role="listitem">
+                <button type="button" className="li" onClick={() => setSel(n.id)}>
+                  <i className="mem-dot" style={{ background: `var(${SOURCE_VAR[n.source]})` }} />
+                  <span className="grow">{n.label}</span><span className="mono dim">{" \u00b7 " + n.kind}</span>
+                </button>
+              </div>
+            ))}
+            {connected.length > 12 && <div className="li dim">and {connected.length - 12} more</div>}
+          </div>
+        </>
+      )}
       <div className="label">Why Alpha believes this</div>
       <WhyList steps={why} />
       {node.history && node.history.length > 0 && (
@@ -289,7 +240,16 @@ export function MemoryCanvas({ sessionId }: { sessionId: string }) {
           <option value="">every project</option>{projects.map(p => <option key={p} value={p}>{p}</option>)}
         </select>
       </div>
-      {tab === "Graph" && <div ref={box} className="board" aria-label="Memory graph" style={{ background: "var(--bg)" }} />}
+      {tab === "Graph" && (
+        <div className="mem3d-wrap">
+          <MemoryGraph3D nodes={shown.nodes} edges={shown.edges} sel={sel} recalled={recalledSet} highlight={highlight}
+            onSelect={id => setSel(id)} resizeKey={folded} fitSignal={fit} />
+          <div className="mem3d-hint">
+            <span>Drag to orbit &middot; scroll to zoom &middot; click a memory</span>
+            <button type="button" className="btn sm ghost" onClick={() => setFit(f => f + 1)}><Icon name="maximize" size={13} /> Fit all</button>
+          </div>
+        </div>
+      )}
       {tab === "Timeline" && list([...all].sort((a, b) => b.born.localeCompare(a.born)).slice(0, 300))}
       {tab === "Procedures" && list(all.filter(n => n.kind === "procedure"))}
       <div className="row" style={{ flex: "none", height: 56, padding: "0 24px", borderTop: "1px solid var(--line)", gap: 16, background: "var(--rail)" }}>
