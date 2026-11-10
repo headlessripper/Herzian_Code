@@ -24,6 +24,10 @@ from Language_Drive.LLMRunner.remote import API_KEY, TIMEOUT_S, URL, _one_system
 
 MAX_TOKENS = setting("ALPHA_AC_MAX_TOKENS", 512, "Reply token budget per cortex call in Alpha Code.")
 TEMPERATURE = setting("ALPHA_AC_TEMPERATURE", 0.2, "Sampling temperature for Alpha Code's cortex calls.")
+TOOL_MODE = setting("ALPHA_AC_TOOL_MODE", "native",
+                    "How the OpenAI-compatible cortex gets tools: native (in the API) or prompted (in the text).")
+MIN_REPLY_TOKENS = setting("ALPHA_AC_MIN_REPLY_TOKENS", 0,
+                           "Floor on the reply token budget, for reasoning models that think before they answer.")
 ANTHROPIC_MODEL = setting("ALPHA_AC_ANTHROPIC_MODEL", "claude-opus-5-5",
                           "Default Claude model when the person connects an Anthropic key.")
 GOOGLE_MODEL = setting("ALPHA_AC_GOOGLE_MODEL", "gemini-2.5-pro",
@@ -128,7 +132,31 @@ def text_tool_calls(content: str) -> tuple[str, list[ToolCall]]:
         if isinstance(d, dict) and d.get("name"):
             args, err = _args(d.get("arguments", {}))
             calls.append(ToolCall("t" + uuid.uuid4().hex[:8], str(d["name"]), args, err))
-    return (_TEXT_CALL.sub("", content).strip() if calls else content), calls
+    if calls:
+        return _TEXT_CALL.sub("", content).strip(), calls
+    return _bare_calls(content)
+
+
+def _bare_calls(content: str) -> tuple[str, list[ToolCall]]:
+    """A reply that is nothing but tool-call JSON objects ({"name":..., "arguments":...}),
+    one after another: what a model writes when the server hides its tool-call tags."""
+    text = (content or "").strip()
+    if not text.startswith("{"):
+        return content, []
+    dec, i, calls = json.JSONDecoder(), 0, []
+    while i < len(text):
+        try:
+            d, end = dec.raw_decode(text, i)
+        except ValueError:
+            return content, []
+        if not (isinstance(d, dict) and isinstance(d.get("name"), str) and "arguments" in d):
+            return content, []
+        args, err = _args(d["arguments"])
+        calls.append(ToolCall("t" + uuid.uuid4().hex[:8], d["name"], args, err))
+        i = end
+        while i < len(text) and text[i] in " \n\r\t,":
+            i += 1
+    return "", calls
 
 
 class Cortex:
@@ -153,14 +181,64 @@ class Cortex:
         raise NotImplementedError
 
 
+def _merge_roles(messages: list[dict]) -> list[dict]:
+    out: list[dict] = []
+    for m in messages:
+        if out and out[-1]["role"] == m["role"] and m["role"] != "system":
+            out[-1] = {"role": m["role"], "content": (out[-1]["content"] or "") + "\n\n" + (m["content"] or "")}
+        else:
+            out.append({"role": m["role"], "content": m.get("content") or ""})
+    return out
+
+
+def prompted(messages: list[dict], tools: list[dict]) -> list[dict]:
+    """The conversation rewritten for a model whose chat template drops tool
+    definitions: tools are listed in the system message, past calls are written as
+    <tool_call> text and tool results come back as user messages."""
+    lines = []
+    for t in tools:
+        f = t["function"]
+        params = ", ".join(f"{k}" + ("" if k in f["parameters"].get("required", []) else "?")
+                           for k in f["parameters"].get("properties", {}))
+        lines.append(f"- {f['name']}({params}): {f['description']}")
+    guide = ("You can use these tools:\n" + "\n".join(lines) +
+             "\n\nTo use a tool, reply with one block and nothing after it:\n"
+             '<tool_call>{"name": "tool_name", "arguments": {"param": "value"}}</tool_call>\n'
+             "You will get the result in the next message. When you are done, reply without a tool call.")
+    out, seen_system = [], False
+    for m in messages:
+        role, content = m.get("role"), m.get("content") or ""
+        if role == "system":
+            out.append({"role": "system", "content": content + "\n\n" + guide})
+            seen_system = True
+        elif role == "assistant" and m.get("tool_calls"):
+            calls = "".join(f'\n<tool_call>{{"name": "{c["function"]["name"]}", "arguments": {c["function"]["arguments"]}}}</tool_call>'
+                            for c in m["tool_calls"])
+            out.append({"role": "assistant", "content": (content + calls).strip()})
+        elif role == "tool":
+            out.append({"role": "user", "content": "Tool result:\n" + content})
+        else:
+            out.append({"role": role, "content": content})
+    if not seen_system:
+        out.insert(0, {"role": "system", "content": guide})
+    return _merge_roles(out)
+
+
 class OpenAICortex(Cortex):
-    """Any OpenAI-compatible endpoint, including the Legion's llama-server."""
+    """Any OpenAI-compatible endpoint, including the Legion's llama-server.
+    tool_mode "native" sends tools in the API; "prompted" writes them into the
+    conversation, for models whose chat template drops them."""
     provider = "openai"
 
     def __init__(self, url: str = URL, api_key: str = API_KEY, model: str | None = None,
-                 timeout: float = TIMEOUT_S, transport=None, local_kwargs: bool | None = None):
+                 timeout: float = TIMEOUT_S, transport=None, local_kwargs: bool | None = None,
+                 tool_mode: str = TOOL_MODE, min_reply_tokens: int = MIN_REPLY_TOKENS):
         super().__init__()
         import httpx
+        if tool_mode not in ("native", "prompted"):
+            raise ValueError(f"unknown tool mode {tool_mode}")
+        self.tool_mode = tool_mode
+        self.min_reply_tokens = int(min_reply_tokens)    # reasoning models think before they answer
         self.url = url.rstrip("/")
         self.model = model
         self._model_id = model
@@ -193,7 +271,9 @@ class OpenAICortex(Cortex):
 
     def _chat(self, messages, tools, max_tokens, temperature) -> CortexReply:
         import httpx
-        p: dict = {"messages": _one_system_first(messages), "max_tokens": max_tokens,
+        if tools and self.tool_mode == "prompted":
+            messages, tools = prompted(messages, tools), None
+        p: dict = {"messages": _one_system_first(messages), "max_tokens": max(max_tokens, self.min_reply_tokens),
                    "temperature": temperature}
         if self.model:
             p["model"] = self.model
