@@ -263,11 +263,14 @@ class OpenAICortex(Cortex):
         return self._model_id or f"openai:{self.url}"
 
     def health(self) -> bool:
-        try:
-            r = self._http.get("/health") if not self.url.endswith("/v1") else self._http.get("/models")
-            return r.status_code == 200
-        except Exception:
-            return False
+        # llama-server answers /health; other OpenAI-compatible servers (Ollama) only the models list
+        for p in (("/health", "/v1/models") if not self.url.endswith("/v1") else ("/models",)):
+            try:
+                if self._http.get(p).status_code == 200:
+                    return True
+            except Exception:
+                continue
+        return False
 
     def _chat(self, messages, tools, max_tokens, temperature) -> CortexReply:
         import httpx

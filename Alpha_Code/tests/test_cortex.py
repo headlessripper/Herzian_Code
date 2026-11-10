@@ -62,3 +62,20 @@ def test_min_reply_tokens_raises_the_budget_floor():
     seen = []
     _cortex(seen, "ok", min_reply_tokens=2048).chat([{"role": "user", "content": "go"}], max_tokens=100)
     assert seen[0]["max_tokens"] == 2048
+
+
+def test_health_falls_back_to_the_models_list_for_servers_without_health():
+    def handler(req):
+        if req.url.path == "/health":
+            return httpx.Response(404)
+        if req.url.path == "/v1/models":
+            return httpx.Response(200, json={"data": [{"id": "m"}]})
+        return httpx.Response(500)
+    cx = OpenAICortex(url="http://example.test", api_key="", transport=httpx.MockTransport(handler))
+    assert cx.health() is True
+
+
+def test_health_is_false_when_nothing_answers():
+    cx = OpenAICortex(url="http://example.test", api_key="",
+                      transport=httpx.MockTransport(lambda req: httpx.Response(503)))
+    assert cx.health() is False
