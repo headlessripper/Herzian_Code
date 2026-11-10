@@ -1,0 +1,179 @@
+import { useEffect, useState } from "react";
+import type { CortexRef, PermissionMode, SessionStatus, SessionSummary } from "@/contract/types";
+import { env } from "@/lib/env";
+import { Icon } from "@/lib/icons";
+import { useBackend } from "@/rpc/BackendProvider";
+import { MODES } from "@/session/Composer";
+import { Composer } from "@/session/Composer";
+import { useSessions } from "@/store/sessions";
+import { useUi } from "@/store/ui";
+
+const DOT: Record<SessionStatus, string> = { running: "run", waiting: "wait", review: "wait", done: "done", failed: "fail", idle: "" };
+const TINTS = ["var(--acc)", "var(--mind)", "var(--read)", "var(--good)"];
+type Filter = "all" | "waiting" | "suggests";
+
+export function greeting(hour: number) {
+  return hour < 5 ? "Good evening" : hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
+}
+
+/** "step 41 of 200" -> 21 (percent), else null. */
+function progress(detail?: string) {
+  const m = detail?.match(/step (\d+) of (\d+)/);
+  return m ? Math.round((Number(m[1]) / Number(m[2])) * 100) : null;
+}
+
+/** Projects known from the sessions the backend lists, most used first. */
+function projectsOf(list: SessionSummary[]) {
+  const n = new Map<string, number>();
+  for (const s of list) if (!s.archived) n.set(s.project, (n.get(s.project) ?? 0) + 1);
+  return [...n.entries()].sort((a, b) => b[1] - a[1]).map(([name, count]) => ({ name, count }));
+}
+
+/** The new-session screen (Empty.dc.html): hero with the objective composer, projects on this PC, recent sessions. */
+export function NewSession() {
+  const c = useBackend();
+  const list = useSessions(s => s.list);
+  const proposals = useSessions(s => s.proposals);
+  const go = useUi(s => s.go);
+  const setUi = useUi(s => s.set);
+  const [cortexes, setCortexes] = useState<CortexRef[]>([]);
+  const projects = projectsOf(list);
+  const [project, setProject] = useState<string | null>(null);
+  const [mode, setMode] = useState<PermissionMode>("default");
+  const [modeMenu, setModeMenu] = useState(false);
+  const [filter, setFilter] = useState<Filter>("all");
+  const chosen = project ?? projects[0]?.name ?? "";
+  const cortex = cortexes.find(x => x.available !== false);
+
+  useEffect(() => { void c.call("cortex.list", {}).then(setCortexes).catch(() => setCortexes([])); }, [c]);
+
+  const start = async (objective: string) => {
+    if (!chosen || !cortex) return;
+    const { id } = await c.call("session.create", { objective, project: chosen, cortexId: cortex.id, mode });
+    go({ view: "session", id });
+  };
+
+  const accept = async (id: string) => {
+    const { sessionId } = await c.call("proposal.accept", { id });
+    go({ view: "session", id: sessionId });
+  };
+
+  const modeLabel = MODES.find(([m]) => m === mode)?.[1] ?? "Ask first";
+  const chips = (
+    <>
+      <span className="chip on"><Icon name="folder" size={14} /> {chosen || "No project"}</span>
+      <span style={{ position: "relative" }}>
+        <button type="button" className="chip" aria-label={`Permission mode: ${modeLabel}`} aria-expanded={modeMenu} onClick={() => setModeMenu(o => !o)}>
+          <Icon name="shield" size={14} /> {modeLabel} <Icon name="down" size={12} />
+        </button>
+        {modeMenu && (
+          <div className="menu" role="menu" style={{ position: "absolute", top: "calc(100% + 6px)", left: 0 }}>
+            {MODES.map(([m, label, icon]) => (
+              <button key={m} type="button" role="menuitem" onClick={() => { setMode(m); setModeMenu(false); }}><Icon name={icon} size={14} /> {label}</button>
+            ))}
+          </div>
+        )}
+      </span>
+    </>
+  );
+
+  const live = list.filter(s => !s.archived);
+  const recent = filter === "waiting" ? live.filter(s => s.status === "waiting" || s.status === "review") : live;
+
+  return (
+    <main className="col" style={{ height: "100%" }}>
+      <header className="top">
+        <button type="button" className="search" style={{ cursor: "text" }} onClick={() => (document.querySelector("input[aria-label='Find a session']") as HTMLInputElement | null)?.focus()}>
+          <Icon name="search" size={16} /> Search sessions<span className="kbd">Ctrl K</span>
+        </button>
+        <div className="grow" />
+        {cortex && (
+          <button type="button" className="pill" aria-label="Switch cortex" onClick={() => setUi({ overlay: "cortex" })}>
+            <span className="c"><Icon name="zap" size={15} /></span>{cortex.label}<span className="dim">{cortex.where}</span>
+          </button>
+        )}
+        <button type="button" className="btn pri" onClick={() => setUi({ settingsTab: "appearance" })}><Icon name="palette" size={15} /> Themes</button>
+      </header>
+      <div className="col" style={{ flex: 1, minHeight: 0, padding: "26px 32px", gap: 26, overflow: "auto" }}>
+        <section className="hero">
+          <div className="hero-l">
+            <div className="col" style={{ gap: 8 }}>
+              <span className="muted" style={{ fontSize: 14 }}>{greeting(new Date().getHours())}, {env.USER_NAME}</span>
+              <h1>What should I work on?</h1>
+            </div>
+            <Composer variant="new" mode={mode} chips={chips} onSubmit={t => void start(t)}
+              placeholder="Describe the outcome. I'll keep it as the mission and check every step against it." />
+          </div>
+          <div className="orb-wrap" aria-hidden="true">
+            <div className="orb-glow" />
+            <div className="orbit" style={{ width: 300, height: 300 }} />
+            <div className="orbit" style={{ width: 240, height: 240, transform: "translate(-50%,-50%) rotateX(70deg) rotateZ(40deg)" }} />
+            <div className="orb" />
+            <span className="sat" style={{ left: 62, top: 212 }} />
+            <span className="sat" style={{ left: 268, top: 118, width: 7, height: 7, background: "var(--acc)" }} />
+            {cortex && <span className="mono" style={{ position: "absolute", left: 0, right: 0, bottom: 22, textAlign: "center", fontSize: 11, color: "var(--text-3)" }}>{cortex.label}</span>}
+          </div>
+        </section>
+
+        <div className="col" style={{ gap: 12 }}>
+          <div className="row" style={{ justifyContent: "space-between" }}>
+            <span className="h2">Projects on this PC</span>
+            <button type="button" className="muted linkish" style={{ fontSize: 13 }} onClick={() => setUi({ panel: "pc" })}>This PC</button>
+          </div>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(4,minmax(0,1fr))", gap: 14 }}>
+            {projects.slice(0, 3).map((p, i) => (
+              <button key={p.name} type="button" className="pcard" aria-pressed={p.name === chosen} aria-label={`Project ${p.name}`}
+                style={p.name === chosen ? { borderColor: "var(--acc)" } : undefined} onClick={() => setProject(p.name)}>
+                <span className="ic" style={{ color: TINTS[i % TINTS.length] }}><Icon name="folder" size={18} /></span>
+                <div className="col" style={{ gap: 2, alignItems: "flex-start" }}><b>{p.name}</b><span>{p.count} {p.count === 1 ? "session" : "sessions"}</span></div>
+              </button>
+            ))}
+            <button type="button" className="pcard" onClick={() => setUi({ panel: "pc" })}>
+              <span className="ic" style={{ color: "var(--text-2)" }}><Icon name="plus" size={18} /></span>
+              <div className="col" style={{ gap: 2, alignItems: "flex-start" }}><b>Open a folder</b><span>from This PC</span></div>
+            </button>
+          </div>
+        </div>
+
+        <div className="col" style={{ gap: 12 }}>
+          <div className="row" style={{ gap: 14 }}>
+            <span className="h2">Recent</span>
+            <nav className="seg" aria-label="Filter">
+              <button type="button" className={filter === "all" ? "on" : ""} aria-pressed={filter === "all"} onClick={() => setFilter("all")}>All</button>
+              <button type="button" className={filter === "waiting" ? "on" : ""} aria-pressed={filter === "waiting"} onClick={() => setFilter("waiting")}>Waiting</button>
+              <button type="button" className={filter === "suggests" ? "on" : ""} aria-pressed={filter === "suggests"} onClick={() => setFilter("suggests")}>Alpha suggests {proposals.length > 0 && <span className="n">{proposals.length}</span>}</button>
+            </nav>
+          </div>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(4,minmax(0,1fr))", gap: 14 }}>
+            {filter === "suggests"
+              ? proposals.slice(0, 4).map(p => (
+                <button key={p.id} type="button" className="rcard" aria-label={`Start ${p.title}`} onClick={() => void accept(p.id)}>
+                  <span className="th"><span className="dot idea" /></span>
+                  <RcardText title={p.title} sub={p.why} />
+                </button>
+              ))
+              : recent.slice(0, 4).map(s => {
+                const pct = s.status === "running" ? progress(s.detail) : null;
+                return (
+                  <button key={s.id} type="button" className="rcard" onClick={() => go({ view: "session", id: s.id })}>
+                    <span className="th"><span className={`dot ${DOT[s.status]}`} /></span>
+                    <RcardText title={s.title} sub={s.detail ?? s.elapsed} pct={pct} />
+                  </button>
+                );
+              })}
+          </div>
+        </div>
+      </div>
+    </main>
+  );
+}
+
+function RcardText({ title, sub, pct }: { title: string; sub: string; pct?: number | null }) {
+  return (
+    <div className="col" style={{ gap: 3, flex: 1, minWidth: 0, alignItems: "stretch", textAlign: "left" }}>
+      <b style={{ fontSize: 13.5, fontWeight: 600, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{title}</b>
+      <span className="muted" style={{ fontSize: 12, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{sub}</span>
+      {pct != null && <div className="bar"><i style={{ width: `${pct}%` }} /></div>}
+    </div>
+  );
+}

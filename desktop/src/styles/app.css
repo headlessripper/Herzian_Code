@@ -53,3 +53,13 @@ button.proj { width: 100%; text-align: left; color: var(--text); font-family: va
   background: var(--panel); border: 1px solid var(--frame); border-radius: 16px; padding: 18px; box-shadow: var(--lift); }
 .rec { background: var(--card); border: 1px solid var(--line-2); border-radius: 10px; padding: 10px 12px; font-size: 13px; display: flex; flex-direction: column; gap: 6px; }
 .chip-x { all: unset; cursor: pointer; display: inline-grid; place-items: center; color: var(--text-3); }
+
+/* new session: cards are buttons; the orbits drift (static under data-motion=reduced, see ac.css) */
+.pcard, .rcard { width: 100%; text-align: left; cursor: pointer; font: inherit; color: inherit; }
+.pcard:hover, .rcard:hover { border-color: var(--line); }
+.orbit { animation-name: ac-orbit; animation-duration: 90s; animation-timing-function: linear; animation-iteration-count: infinite; }
+.orbit + .orbit { animation-duration: 140s; animation-direction: reverse; }
+.orb-glow { animation-name: ac-glow; animation-duration: 6s; animation-timing-function: ease-in-out; animation-iteration-count: infinite; animation-direction: alternate; }
+@keyframes ac-orbit { to { rotate: 360deg; } }
+@keyframes ac-glow { from { opacity: .75; } to { opacity: 1; } }
+[data-motion=reduced] .orbit, [data-motion=reduced] .orb-glow { animation-name: none; }

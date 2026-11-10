@@ -1,3 +1,4 @@
+import { NewSession } from "@/newsession/NewSession";
 import { Confirm } from "@/overlays/Confirm";
 import { SessionView } from "@/session/SessionView";
 import { useUi } from "@/store/ui";
@@ -21,7 +22,7 @@ export function AppFrame() {
       <Rail />
       <Sidebar />
       <div className="col" style={{ height: "100%" }}>
-        {route.view === "session" ? <SessionView key={route.id} id={route.id} /> : <div className="placeholder">New session</div>}
+        {route.view === "session" ? <SessionView key={route.id} id={route.id} /> : <NewSession />}
       </div>
     </div>
   ) : (

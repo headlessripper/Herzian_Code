@@ -296,6 +296,6 @@ textarea.box{width:100%;background:var(--well);border:1px solid var(--acc-line);
 .search{white-space:nowrap;overflow:hidden}
 .app,.desk,.modal,.t-ember,.t-aretlyx,.t-tide,.t-paper{color:var(--text)}
 
-[data-motion=reduced] .orbit,[data-motion=reduced] .orb-glow,[data-motion=reduced] .ring{animation:none!important}
+[data-motion=reduced] .orbit,[data-motion=reduced] .orb-glow,[data-motion=reduced] .ring{animation:none!important;animation-name:none!important}
 #root{zoom:var(--font-scale,1)}
 body{margin:0;background:var(--bg);color:var(--text);font-family:var(--sans)}
