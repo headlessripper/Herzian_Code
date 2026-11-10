@@ -34,6 +34,67 @@ def _module(rel: str) -> str:
     return rel[:-3].replace("/", ".").removesuffix(".__init__")
 
 
+_MUTABLE = (ast.Dict, ast.List, ast.Set)
+# methods that change a dict, list or set in place
+_IN_PLACE = {"update", "append", "extend", "insert", "sort", "reverse", "add", "remove", "discard", "pop",
+             "clear", "setdefault", "popitem", "intersection_update", "difference_update",
+             "symmetric_difference_update"}
+
+
+def _mutables(tree: ast.Module) -> list[str]:
+    """Module-level dict/list/set names, and class attributes holding one (Class.attr)."""
+    out = []
+    for n in tree.body:
+        if isinstance(n, ast.Assign) and isinstance(n.value, _MUTABLE):
+            out += [t.id for t in n.targets if isinstance(t, ast.Name)]
+        elif isinstance(n, ast.ClassDef):
+            for b in n.body:
+                if isinstance(b, ast.Assign) and isinstance(b.value, _MUTABLE):
+                    out += [f"{n.name}.{t.id}" for t in b.targets if isinstance(t, ast.Name)]
+    return out
+
+
+def _mutating_helpers(tree: ast.Module) -> list[str]:
+    """Functions that change one of their own parameters in place (p.update(...), p[k] = v, p += ...)."""
+    out = []
+    for fn in [n for n in tree.body if isinstance(n, ast.FunctionDef)]:
+        params = {a.arg for a in fn.args.args + fn.args.kwonlyargs}
+        hit = False
+        for n in ast.walk(fn):
+            if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr in _IN_PLACE \
+                    and isinstance(n.func.value, ast.Name) and n.func.value.id in params:
+                hit = True
+            elif isinstance(n, ast.Assign):
+                hit = hit or any(isinstance(t, ast.Subscript) and isinstance(t.value, ast.Name)
+                                 and t.value.id in params for t in n.targets)
+            elif isinstance(n, ast.AugAssign):
+                t = n.target.value if isinstance(n.target, ast.Subscript) else n.target
+                hit = hit or (isinstance(t, ast.Name) and t.id in params)
+        if hit:
+            out.append(fn.name)
+    return out
+
+
+def mechanisms(ws: Workspace) -> set[str]:
+    """The mechanisms a repo's code exposes, as Plasticity's retrieval cues: a shared
+    mutable value other modules read, and a helper that changes its argument in place."""
+    w = WorldModel().build(ws)
+    found = set()
+    for src, names in w.mutables.items():
+        if names and any(src != f and src in deps for f, deps in w.imports.items()):
+            found.add("shared-mutable-state")
+    for f in w.imports:
+        if f.split("/")[-1].startswith("test_"):
+            continue
+        try:
+            tree = ast.parse((ws.root / f).read_text(encoding="utf-8", errors="replace"))
+        except SyntaxError:
+            continue
+        if _mutating_helpers(tree):
+            found.add("mutating-helper")
+    return found
+
+
 class WorldModel:
     def __init__(self, path: str | None = None):
         self.path = path
@@ -75,9 +136,7 @@ class WorldModel:
                         names.add(a.name)
             self.imports[f] = deps
             self.uses[f] = names
-            self.mutables[f] = [t.id for n in tree.body if isinstance(n, ast.Assign)
-                                and isinstance(n.value, (ast.Dict, ast.List, ast.Set))
-                                for t in n.targets if isinstance(t, ast.Name)]
+            self.mutables[f] = _mutables(tree)
         return self
 
     def dependents(self, path: str) -> set[str]:
@@ -96,7 +155,8 @@ class WorldModel:
         files = sorted(f for f in deps if not os.path.basename(f).startswith("test_"))
         hazards = []
         for src, names in self.mutables.items():
-            readers = sorted(f for f in self.imports if src in self.imports[f] and set(names) & self.uses.get(f, set()))
+            roots = {n.split(".")[0] for n in names}            # Roles.viewer is read through Roles
+            readers = sorted(f for f in self.imports if src in self.imports[f] and roots & self.uses.get(f, set()))
             if names and (src == path or src in self.imports.get(path, set())) and readers:
                 hazards.append(f"{', '.join(names)} in {src} is a shared mutable value read by "
                                f"{', '.join(readers)}; changing it in place changes it for every reader. "

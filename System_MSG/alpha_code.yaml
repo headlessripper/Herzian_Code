@@ -27,14 +27,18 @@ review_lessons:
 form_lesson:
   description: "Plasticity asks the internal model to turn a regression into a general lesson."
   used_by: [Alpha_Code/organs/plasticity.py]
-  placeholders: [broken, diff, objective]
+  placeholders: [broken, diff, evidence, mechanisms, objective]
   text: |-
     You made a change that broke existing behaviour. Turn the mistake into a general lesson that would prevent it on a similar but different task. Do not mention file, function or variable names specific to this repo.
     Objective: $objective
     Tests that passed before your change and failed after it: $broken
+    Their source, which shows the behaviour you broke:
+    $evidence
     Your change:
     $diff
-    Reply only with JSON: {"situation": "the kind of task where this applies", "mistake": "what went wrong, in general terms", "rule": "what to do instead", "check": "a check to run before finishing"}
+    First work out the mechanism: which operation in your change caused the break, and which value it changed that other code relied on. The lesson must name that operation in general terms (for example "a helper that updates its argument in place was given a shared module-level value"), not just "keep changes isolated" or "run the tests": the tests you can see did not catch this.
+    The rule must say exactly what to do differently. The check must be something you can actually do that would have caught this break, such as calling the new code and then confirming the shared value is unchanged.
+    Reply only with JSON: {"situation": "the kind of task where this applies", "mistake": "what went wrong, naming the operation", "rule": "what to do instead", "check": "a concrete check that would catch it", "mechanism": "one of: $mechanisms"}
 
 server_chat:
   description: "System message when the person chats with Alpha in a session without an objective."
