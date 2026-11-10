@@ -7,7 +7,9 @@ pub mod downloads;
 pub mod folders;
 pub mod fs;
 pub mod hw;
+pub mod notify;
 pub mod pty;
+pub mod shot;
 
 pub fn run() {
   let mut builder = tauri::Builder::default();
@@ -24,6 +26,7 @@ pub fn run() {
   builder
     .plugin(tauri_plugin_opener::init())
     .plugin(tauri_plugin_dialog::init())
+    .plugin(tauri_plugin_notification::init())
     .manage(folders::Folders::default())
     .manage(pty::Ptys::default())
     .manage(browser::Browsers::default())
@@ -50,6 +53,7 @@ pub fn run() {
       browser::browser_open, browser::browser_navigate, browser::browser_bounds, browser::browser_history, browser::browser_hide, browser::browser_close,
       hw::bridge_hardware, awake::bridge_keep_awake,
       downloads::download_start, downloads::download_cancel, downloads::download_reveal, downloads::download_open,
+      shot::shot_targets, shot::shot_capture, shot::shot_save, notify::notify_send,
     ])
     .run(tauri::generate_context!())
     .expect("error while running Alpha Code");

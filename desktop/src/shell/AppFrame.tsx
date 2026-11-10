@@ -4,7 +4,9 @@ import { ToolsCanvas } from "@/canvases/ToolsCanvas";
 import { lazy, Suspense, useEffect } from "react";
 import { Icon } from "@/lib/icons";
 import { NewSession } from "@/newsession/NewSession";
+import { useNotifications } from "@/native/notify";
 import { Confirm } from "@/overlays/Confirm";
+import { ScreenshotOverlay } from "@/overlays/ScreenshotOverlay";
 import { SessionView } from "@/session/SessionView";
 import { useUi } from "@/store/ui";
 import { Banner } from "./Banner";
@@ -21,6 +23,7 @@ const SHORTCUTS: [string, string][] = [
 
 export function AppFrame() {
   useLive();
+  useNotifications();
   const route = useUi(s => s.route);
   const overlay = useUi(s => s.overlay);
   const setUi = useUi(s => s.set);
@@ -59,6 +62,7 @@ export function AppFrame() {
       {body}
       <Banner />
       <WindowBubble />
+      {overlay === "screenshot" && <ScreenshotOverlay />}
       {overlay === "help" && (
         <Confirm title="Keyboard" confirmLabel="Done" onConfirm={() => setUi({ overlay: null })} onCancel={() => setUi({ overlay: null })}
           body={<div className="col" style={{ gap: 6 }}>{SHORTCUTS.map(([k, v]) => <div key={k} className="row"><span className="kbd" style={{ marginLeft: 0 }}>{k}</span>{v}</div>)}</div>} />

@@ -305,7 +305,8 @@ export function createMockBackend(opts: MockOptions = {}): MockBackend {
   };
 }
 
-export type MemoryTransport = Transport & { setState(s: ConnState): void };
+/** `push` hands the app an event as if the backend sent it (tests). */
+export type MemoryTransport = Transport & { setState(s: ConnState): void; push(e: AppEvent): void };
 
 /** JSON-RPC frames in-process: for tests and the browser dev fallback (?mock=inproc). */
 export function createMemoryTransport(backend: MockBackend): MemoryTransport {
@@ -327,5 +328,6 @@ export function createMemoryTransport(backend: MockBackend): MemoryTransport {
     onState(cb) { st.push(cb); },
     close() { up = false; off(); },
     setState(s) { up = s === "open"; for (const cb of st) cb(s); },
+    push(e) { deliver({ jsonrpc: "2.0", method: "event", params: e }); },
   };
 }

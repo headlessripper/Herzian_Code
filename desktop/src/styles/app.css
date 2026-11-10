@@ -101,3 +101,20 @@ button.proj { width: 100%; text-align: left; color: var(--text); font-family: va
 .dock-strip .ib { position: relative; }
 .dock-strip .ib.on { color: var(--acc); background: var(--hover); }
 .dock-strip .ib .n { position: absolute; top: -3px; right: -4px; min-width: 15px; height: 15px; border-radius: 8px; background: var(--acc); color: var(--on-acc); font: 600 9.5px/15px var(--sans); text-align: center; padding: 0 3px; }
+
+/* The screenshot overlay (Screenshot.dc.html): a frozen capture, the chosen area, marks, and the bar. */
+.shot-overlay { position: fixed; inset: 0; z-index: 140; background: rgba(5,5,7,.88); }
+.shot-frozen, .shot-stage { position: absolute; }
+.shot-stage { touch-action: none; }
+.shot-sel { position: absolute; border: 2px solid var(--acc); border-radius: 6px; box-shadow: 0 0 0 9999px rgba(5,5,7,.6); }
+.shot-sel canvas { position: absolute; inset: 0; width: 100%; height: 100%; cursor: crosshair; }
+.shot-sel .h { position: absolute; width: 10px; height: 10px; background: var(--text); border: 2px solid var(--acc); border-radius: 2px; }
+.shot-sel .h.tl { left: -6px; top: -6px; } .shot-sel .h.tr { right: -6px; top: -6px; }
+.shot-sel .h.bl { left: -6px; bottom: -6px; } .shot-sel .h.br { right: -6px; bottom: -6px; }
+.shot-sel .size { position: absolute; left: 0; top: -30px; font-size: 11.5px; background: var(--acc); color: var(--on-acc); padding: 3px 8px; border-radius: 6px; white-space: nowrap; }
+.shot-text { position: absolute; z-index: 1; font: 600 15px var(--sans); color: var(--bad); background: rgba(5,5,7,.75); border: 1px solid var(--bad); border-radius: 6px; padding: 2px 6px; outline: none; }
+.shot-bar { position: absolute; left: 50%; top: 24px; transform: translateX(-50%); display: flex; align-items: center; gap: 8px; padding: 8px; background: color-mix(in srgb, var(--panel) 96%, transparent); border: 1px solid var(--frame); border-radius: 16px; box-shadow: var(--lift); }
+.shot-bar .ib.on { background: var(--acc-bg); color: var(--acc-3); }
+.shot-div { width: 1px; height: 24px; background: var(--line-2); }
+.shot-windows { position: absolute; top: calc(100% + 8px); left: 8px; min-width: 320px; max-height: 50vh; overflow: auto; }
+.shot-hint { position: absolute; left: 50%; bottom: 28px; transform: translateX(-50%); display: flex; align-items: center; gap: 10px; padding: 10px 16px; background: color-mix(in srgb, var(--panel) 96%, transparent); border: 1px solid var(--frame); border-radius: 14px; font-size: 13px; color: var(--text-2); max-width: min(760px, calc(100vw - 48px)); }

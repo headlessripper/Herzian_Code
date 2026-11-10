@@ -21,6 +21,8 @@ interface UiState {
   split: PaneId | null;
   settingsTab: SettingsTab | null;
   overlay: "screenshot" | "cortex" | "help" | null;
+  /** Alpha asked for a screenshot: which session, and in its words. */
+  shotAsk: { sessionId: string; text: string } | null;
   panel: BubblePanel | null;
   attachments: string[];
   /** Open modal dialogs; the browser webview hides while any is up so it never covers one. */
@@ -40,6 +42,7 @@ export const initialUi = {
   split: null,
   settingsTab: null,
   overlay: null,
+  shotAsk: null,
   panel: null,
   attachments: [] as string[],
   modals: 0,

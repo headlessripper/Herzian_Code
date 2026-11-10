@@ -24,7 +24,7 @@
         "transparent": false
       }
     ],
-    "security": { "csp": null, "assetProtocol": { "enable": true, "scope": [] } }
+    "security": { "csp": null, "assetProtocol": { "enable": true, "scope": ["$APPCACHE/shots/**"] } }
   },
   "bundle": {
     "active": true,
