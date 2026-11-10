@@ -161,3 +161,20 @@ button.proj { width: 100%; text-align: left; color: var(--text); font-family: va
 html[data-dock="bottom"] .work { flex-direction: column; }
 html[data-dock="bottom"] .work > .dock { width: auto !important; height: 40%; flex: none; border-left: 0; border-top: 1px solid var(--line); }
 html[data-dock="bottom"] .work > .dock.dock-strip { height: auto; flex-direction: row; padding: 0 12px; }
+/* No outlines on fields and panels (Nate): no accent border or glow ring; a field shows focus by a lighter border only. */
+:root, .t-ember, .t-aretlyx, .t-tide, .t-paper { --glow: none; }
+.composer, .ask, textarea.box, .tool.surprise, .node.alpha { border-color: var(--line-2); box-shadow: none; }
+.app input:focus-visible, .app textarea:focus-visible, .app select:focus-visible,
+input:focus-visible, textarea:focus-visible, select:focus-visible { outline: none; }
+.field:focus, textarea.box:focus, .composer:focus-within { border-color: var(--line-3); }
+/* Edge grips: a handle on each side panel's inner edge that folds it (shows on hover). */
+.side, .dock, .insp { position: relative; }
+.edge-grip { position: absolute; top: 50%; z-index: 5; width: 14px; height: 44px; margin-top: -22px; padding: 0; display: grid; place-items: center;
+  border: 1px solid var(--line-2); border-radius: 7px; background: var(--panel); color: var(--text-3); cursor: pointer; opacity: 0; transition: opacity .15s; }
+.edge-grip.right { right: -8px; }
+.edge-grip.left { left: -8px; }
+.side:hover > .edge-grip, .dock:hover > .edge-grip, .insp:hover > .edge-grip { opacity: 1; }
+.edge-grip:hover { color: var(--text); border-color: var(--line-3); }
+html[data-motion="reduced"] .edge-grip { transition: none; }
+html[data-dock="bottom"] .work > .dock > .edge-grip { display: none; }
+.insp.peek { box-shadow: -20px 0 40px rgba(0,0,0,.25); }

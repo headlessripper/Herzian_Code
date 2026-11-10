@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { EdgeGrip } from "./EdgeGrip";
 import type { SessionStatus, SessionSummary } from "@/contract/types";
 import { Icon } from "@/lib/icons";
 import { Confirm } from "@/overlays/Confirm";
@@ -78,6 +79,7 @@ export function Sidebar() {
 
   return (
     <aside className="side" aria-label="Sessions">
+      <EdgeGrip panel="sidebar" edge="right" />
       <div className="side-h">
         <b>Sessions</b>
         <button type="button" className="ib sm" aria-label="New session" onClick={() => go({ view: "new" })}><Icon name="plus" /></button>

@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { env } from "@/lib/env";
 
 export type Route =
   | { view: "session"; id: string }
@@ -27,13 +28,20 @@ interface UiState {
   attachments: string[];
   /** Open modal dialogs; the browser webview hides while any is up so it never covers one. */
   modals: number;
+  /** What is folded now: Nate's own choice where he made one, else what the window width calls for. */
   collapsed: Record<Collapsible, boolean>;
+  /** Nate's choices, remembered across launches; dropped when the window crosses that panel's width. */
+  pinned: Partial<Record<Collapsible, boolean>>;
+  /** Too narrow for the panel, by its threshold. */
+  narrow: Record<Collapsible, boolean>;
   /** Whose memory the Memory canvas shows: everything, or what Alpha knows about Nate. */
   memoryScope: "all" | "me";
   go(r: Route): void;
-  set(p: Partial<Omit<UiState, "go" | "set" | "toggle">>): void;
+  set(p: Partial<Omit<UiState, "go" | "set" | "toggle" | "fit">>): void;
   /** Fold or unfold a side panel (flip when `value` is left out); remembered across launches. */
   toggle(which: Collapsible, value?: boolean): void;
+  /** The window is now `width` px wide: fold or unfold whatever Nate has not decided himself. */
+  fit(width: number): void;
 }
 
 export const initialUi = {
@@ -50,24 +58,45 @@ export const initialUi = {
   modals: 0,
   memoryScope: "all" as "all" | "me",
   collapsed: { sidebar: false, dock: false, inspector: false } as Record<Collapsible, boolean>,
+  pinned: {} as Partial<Record<Collapsible, boolean>>,
+  narrow: { sidebar: false, dock: false, inspector: false } as Record<Collapsible, boolean>,
 };
 
-function loadCollapsed(): Record<Collapsible, boolean> {
+const PANELS: Collapsible[] = ["sidebar", "dock", "inspector"];
+const BELOW: Record<Collapsible, number> = { sidebar: env.FOLD_SIDEBAR_BELOW, dock: env.FOLD_DOCK_BELOW, inspector: env.FOLD_INSPECTOR_BELOW };
+
+function loadPinned(): Partial<Record<Collapsible, boolean>> {
   try {
     const c = JSON.parse(localStorage.getItem(COLLAPSED) ?? "null") as Partial<Record<Collapsible, boolean>> | null;
-    return { ...initialUi.collapsed, ...(c ?? {}) };
-  } catch { return { ...initialUi.collapsed }; }
+    return c && typeof c === "object" ? Object.fromEntries(PANELS.filter(p => typeof c[p] === "boolean").map(p => [p, c[p]])) : {};
+  } catch { return {}; }
 }
+function savePinned(p: Partial<Record<Collapsible, boolean>>) {
+  try { localStorage.setItem(COLLAPSED, JSON.stringify(p)); } catch { /* storage blocked: this launch only */ }
+}
+const resolve = (pinned: Partial<Record<Collapsible, boolean>>, narrow: Record<Collapsible, boolean>) =>
+  Object.fromEntries(PANELS.map(p => [p, pinned[p] ?? narrow[p]])) as Record<Collapsible, boolean>;
 
 export const useUi = create<UiState>((set, get) => ({
   ...initialUi,
-  collapsed: loadCollapsed(),
+  pinned: loadPinned(),
+  collapsed: resolve(loadPinned(), initialUi.narrow),
   go: r => set({ route: r, autoRouted: true }),
   set: p => set(p),
   toggle: (which, value) => {
-    const collapsed = { ...get().collapsed, [which]: value ?? !get().collapsed[which] };
-    set({ collapsed });
-    try { localStorage.setItem(COLLAPSED, JSON.stringify(collapsed)); } catch { /* storage blocked: this launch only */ }
+    const pinned = { ...get().pinned, [which]: value ?? !get().collapsed[which] };
+    set({ pinned, collapsed: resolve(pinned, get().narrow) });
+    savePinned(pinned);
+  },
+  fit: width => {
+    const narrow = Object.fromEntries(PANELS.map(p => [p, width < BELOW[p]])) as Record<Collapsible, boolean>;
+    const was = get().narrow;
+    if (PANELS.every(p => narrow[p] === was[p])) return;
+    // Crossing a panel's width hands it back to the window; Nate's other choices stay.
+    const pinned = { ...get().pinned };
+    for (const p of PANELS) if (narrow[p] !== was[p]) delete pinned[p];
+    set({ narrow, pinned, collapsed: resolve(pinned, narrow) });
+    savePinned(pinned);
   },
 }));
 

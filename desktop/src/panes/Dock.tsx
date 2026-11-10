@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { EdgeGrip } from "@/shell/EdgeGrip";
 import { Icon, type IconName } from "@/lib/icons";
 import { openPaneWindow } from "@/native/windows";
 import { useBackend } from "@/rpc/BackendProvider";
@@ -75,6 +76,7 @@ export function Dock({ sessionId }: { sessionId: string }) {
 
   return (
     <aside className="dock" aria-label="Panes" style={{ width: 460, flex: "none" }}>
+      <EdgeGrip panel="dock" edge="left" />
       <div className="dock-tabs row" style={{ gap: 6 }}>
         <nav className="seg" aria-label="Panes">
           {tabs.map(p => {

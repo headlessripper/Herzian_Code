@@ -184,7 +184,7 @@ export function AgentsCanvas({ sessionId }: { sessionId: string }) {
   ) : <div className="placeholder">No agents yet.</div>;
 
   return (
-    <CanvasFrame title="Agents" sessionId={sessionId} tabs={TABS} tab={tab} onTab={setTab} inspector={inspector}
+    <CanvasFrame title="Agents" sessionId={sessionId} tabs={TABS} tab={tab} onTab={setTab} inspector={inspector} selection={sel}
       legend={[[{ background: "var(--acc)" }, "Alpha"], [{ background: "var(--mind)" }, "running"], [{ background: "var(--wait)" }, "waiting"], [{ border: "1.5px dashed var(--text-2)" }, "unverified"]]}>
       <div className="board">
         <ReactFlow nodes={nodes} edges={edges} nodeTypes={NODE_TYPES} fitView={false} defaultViewport={{ x: 0, y: 0, zoom: 1 }}

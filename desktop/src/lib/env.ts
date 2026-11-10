@@ -12,6 +12,10 @@ export const env = {
   /** Appearance defaults for the bubble until Settings sets them. */
   BUBBLE_SIZE: num(e.VITE_ALPHA_CODE_BUBBLE_SIZE, 60),
   BUBBLE_EDGE: ((e.VITE_ALPHA_CODE_BUBBLE_EDGE as string | undefined) === "left" ? "left" : "right") as "left" | "right",
+  /** Below these window widths a side panel folds by itself (and unfolds when the window widens again). */
+  FOLD_SIDEBAR_BELOW: num(e.VITE_ALPHA_CODE_FOLD_SIDEBAR_BELOW, 1180),
+  FOLD_DOCK_BELOW: num(e.VITE_ALPHA_CODE_FOLD_DOCK_BELOW, 1040),
+  FOLD_INSPECTOR_BELOW: num(e.VITE_ALPHA_CODE_FOLD_INSPECTOR_BELOW, 1100),
   /** How long a toast stays up. */
   TOAST_MS: num(e.VITE_ALPHA_CODE_TOAST_MS, 6000),
   TERM_SCROLLBACK: num(e.VITE_ALPHA_CODE_TERM_SCROLLBACK, 10000),

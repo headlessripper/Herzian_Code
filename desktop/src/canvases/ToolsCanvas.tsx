@@ -26,8 +26,8 @@ function ToolCard({ t, x, y, selected, onSelect }: { t: ToolNode; x: number; y: 
     : t.kind === "plugin" ? [t.note?.split(" · ").slice(1).join(" · ") || "plugin", t.perms]
     : [t.tests ? `${t.tests[0]}/${t.tests[1]} tests` : "", t.kind === "trial" ? t.perms : `used ${t.uses} times`];
   return (
-    <div className={`node ${cls}`} role="button" tabIndex={0} aria-label={`Select ${t.name}`} aria-pressed={selected}
-      style={{ left: x, top: y, width: 290, cursor: "pointer", outline: selected ? "2px solid var(--acc-line)" : undefined }}
+    <div className={`node ${cls}`} role="button" tabIndex={0} aria-label={`Select ${t.name}`} aria-pressed={selected} data-tool={t.id}
+      style={{ left: x, top: y, width: 290, cursor: "pointer", borderColor: selected ? "var(--acc-line)" : undefined }}
       onClick={onSelect} onKeyDown={e => { if (e.key === "Enter") onSelect(); }}>
       <div className="nh"><span className="ic" style={{ color }}><Icon name={icon} size={16} /></span><span className="nn">{t.name}</span><span className="cx">{cx}</span></div>
       {t.kind !== "builtin" && t.kind !== "plugin" && t.note && <div className="nd">{t.note}</div>}
@@ -126,7 +126,7 @@ export function ToolsCanvas({ sessionId }: { sessionId: string }) {
 
   const forgedCount = tools.filter(t => t.kind === "forged").length;
   return (
-    <CanvasFrame title="Tools" sessionId={sessionId} tabs={TABS} tab={tab} onTab={setTab} inspector={inspector}
+    <CanvasFrame title="Tools" sessionId={sessionId} tabs={TABS} tab={tab} onTab={setTab} inspector={inspector} selection={sel}
       live={<span className="pill" style={{ fontSize: 12.5 }}><span className="dot run" />{tools.length} tools &middot; {forgedCount} forged</span>}
       legend={[[{ background: "var(--text-2)" }, "built in"], [{ background: "var(--acc)" }, "forged"], [{ background: "var(--mind)" }, "plugin"], [{ border: "1.5px dashed var(--wait)" }, "on trial"]]}>
       <div className="board" style={{ overflow: "auto" }}>

@@ -273,7 +273,7 @@ export function MemoryCanvas({ sessionId }: { sessionId: string }) {
   );
 
   return (
-    <CanvasFrame title="Memory" sessionId={sessionId} tabs={TABS} tab={tab} onTab={setTab} inspector={inspector} extra={searchBox}
+    <CanvasFrame title="Memory" sessionId={sessionId} tabs={TABS} tab={tab} onTab={setTab} inspector={inspector} selection={sel} extra={searchBox}
       live={<span className="pill" style={{ fontSize: 12.5 }}><Icon name="user" size={14} /> {all.length.toLocaleString()} memories</span>}>
       <div className="row wrap" style={{ flex: "none", gap: 14, padding: "8px 24px", borderBottom: "1px solid var(--line)", fontSize: 12.5, color: "var(--text-3)" }}>
         {SOURCES.map(s => (

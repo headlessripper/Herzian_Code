@@ -32,3 +32,6 @@ if (!("ResizeObserver" in globalThis)) (globalThis as Record<string, unknown>).R
 if (!("DOMMatrixReadOnly" in globalThis)) {
   (globalThis as Record<string, unknown>).DOMMatrixReadOnly = class { m22 = 1; constructor(t?: string) { const s = /scale\(([\d.]+)\)/.exec(t ?? ""); this.m22 = s ? Number(s[1]) : 1; } };
 }
+
+// The app folds side panels on narrow windows; tests run at the boards' 1440 px width unless they resize.
+beforeEach(() => { if (typeof window !== "undefined") Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: 1440 }); });

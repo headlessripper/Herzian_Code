@@ -33,12 +33,24 @@ export function AppFrame() {
   const setUi = useUi(s => s.set);
   const collapsed = useUi(s => s.collapsed);
   const toggle = useUi(s => s.toggle);
-  // Ctrl B folds the sessions list, as in most editors.
+  // Ctrl B folds the sessions list, as in most editors; Ctrl Shift B the page's right-hand panel (the dock, or a canvas inspector).
+  const right = route.view === "session" || route.view === "new" ? "dock" : "inspector";
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "b") { e.preventDefault(); toggle("sidebar"); } };
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.altKey || e.key.toLowerCase() !== "b") return;
+      e.preventDefault();
+      toggle(e.shiftKey ? right : "sidebar");
+    };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [toggle]);
+  }, [toggle, right]);
+  // Side panels fold on a narrow window and come back when it widens, unless Nate decided otherwise.
+  useEffect(() => {
+    const fit = () => useUi.getState().fit(window.innerWidth);
+    fit();
+    window.addEventListener("resize", fit);
+    return () => window.removeEventListener("resize", fit);
+  }, []);
 
   const body = route.view === "session" || route.view === "new" ? (
     <div className={collapsed.sidebar ? "app g-session sb-off" : "app g-session"}>
