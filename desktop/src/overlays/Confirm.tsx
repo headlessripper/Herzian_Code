@@ -1,4 +1,5 @@
 import { useEffect, useRef, type ReactNode } from "react";
+import { useUi } from "@/store/ui";
 
 /** The one confirm dialog. Every action that widens access, spends, pushes or deletes goes through it. */
 export function Confirm({ title, body, confirmLabel, danger, onConfirm, onCancel, children }: {
@@ -6,6 +7,10 @@ export function Confirm({ title, body, confirmLabel, danger, onConfirm, onCancel
   onConfirm: () => void; onCancel: () => void; children?: ReactNode;
 }) {
   const cancelRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    useUi.setState(s => ({ modals: s.modals + 1 }));
+    return () => useUi.setState(s => ({ modals: Math.max(0, s.modals - 1) }));
+  }, []);
   useEffect(() => {
     cancelRef.current?.focus();
     const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") { e.stopPropagation(); onCancel(); } };

@@ -49,6 +49,8 @@ export type Turn =
 export interface Session {
   summary: SessionSummary; mission: Mission; turns: Turn[]; mode: PermissionMode;
   branch: string; worktree: string; record: RecordEntry[];
+  /** The page Alpha is using in the built-in browser, and what it is reading there. */
+  browsing?: { url: string; reading: string };
 }
 
 export interface DiffLine { t: " " | "+" | "-"; s: string }

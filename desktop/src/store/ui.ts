@@ -20,6 +20,8 @@ interface UiState {
   overlay: "screenshot" | "cortex" | "help" | null;
   panel: BubblePanel | null;
   attachments: string[];
+  /** Open modal dialogs; the browser webview hides while any is up so it never covers one. */
+  modals: number;
   go(r: Route): void;
   set(p: Partial<Omit<UiState, "go" | "set">>): void;
 }
@@ -34,6 +36,7 @@ export const initialUi = {
   overlay: null,
   panel: null,
   attachments: [] as string[],
+  modals: 0,
 };
 
 export const useUi = create<UiState>(set => ({

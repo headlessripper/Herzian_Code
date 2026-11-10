@@ -4,6 +4,7 @@ import { openPaneWindow } from "@/native/windows";
 import { useBackend } from "@/rpc/BackendProvider";
 import { tasksFor, useTasks } from "@/store/tasks";
 import { PANES, type PaneId, useUi } from "@/store/ui";
+import { BrowserPane } from "./BrowserPane";
 import { ChangesPane } from "./ChangesPane";
 import { FilesPane } from "./FilesPane";
 import { SideChatPane } from "./SideChatPane";
@@ -23,6 +24,7 @@ export function Pane({ pane, sessionId }: { pane: PaneId; sessionId: string }) {
     : pane === "sidechat" ? <SideChatPane sessionId={sessionId} />
     : pane === "files" ? <FilesPane sessionId={sessionId} />
     : pane === "terminal" ? <TerminalPane sessionId={sessionId} />
+    : pane === "browser" ? <BrowserPane sessionId={sessionId} />
     : <div className="placeholder">{label}</div>;
   return <section className="col pane" aria-label={`${label} pane`} style={{ flex: 1, minHeight: 0 }}>{body}</section>;
 }

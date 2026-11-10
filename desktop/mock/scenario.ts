@@ -96,6 +96,7 @@ export function csvSession(stage: Stage): Session {
   return {
     summary: sessions(stage)[0], mission: mission(stage), turns: turns(stage), mode: "default",
     branch: "alpha-code/20261110-0412", worktree: "C:/Users/nateg/.alpha-code/worktrees/csvio/20261110-0412", record: record(stage),
+    browsing: stage === "mid" ? { url: "http://localhost:8000/docs/reading", reading: "Quoted fields may contain the delimiter, the quote character doubled, and line breaks." } : undefined,
   };
 }
 
