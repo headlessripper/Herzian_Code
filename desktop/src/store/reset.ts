@@ -1,5 +1,6 @@
 import { resetAnswers } from "@/session/answer";
 import { initialSessions, useSessions } from "./sessions";
+import { resetSettings } from "./settings";
 import { initialTasks, useTasks } from "./tasks";
 import { initialUi, useUi } from "./ui";
 
@@ -8,5 +9,6 @@ export function resetStores() {
   useSessions.setState({ ...initialSessions });
   useUi.setState({ ...initialUi });
   useTasks.setState({ ...initialTasks });
+  resetSettings();
   resetAnswers();
 }

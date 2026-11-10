@@ -28,6 +28,8 @@ interface UiState {
   /** Open modal dialogs; the browser webview hides while any is up so it never covers one. */
   modals: number;
   collapsed: Record<Collapsible, boolean>;
+  /** Whose memory the Memory canvas shows: everything, or what Alpha knows about Nate. */
+  memoryScope: "all" | "me";
   go(r: Route): void;
   set(p: Partial<Omit<UiState, "go" | "set" | "toggle">>): void;
   /** Fold or unfold a side panel (flip when `value` is left out); remembered across launches. */
@@ -46,6 +48,7 @@ export const initialUi = {
   panel: null,
   attachments: [] as string[],
   modals: 0,
+  memoryScope: "all" as "all" | "me",
   collapsed: { sidebar: false, dock: false, inspector: false } as Record<Collapsible, boolean>,
 };
 

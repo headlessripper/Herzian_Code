@@ -36,7 +36,7 @@ export function SessionView({ id }: { id: string }) {
   return (
     <>
       <TopBar session={s} onLand={() => setLanding(true)} />
-      <div className="row" style={{ flex: 1, minHeight: 0, alignItems: "stretch", gap: 0 }}>
+      <div className="row work" style={{ flex: 1, minHeight: 0, alignItems: "stretch", gap: 0 }}>
         <main className="col session-main" style={{ flex: 1, minHeight: 0, position: "relative" }}>
           <MissionBar sessionId={id} m={s.mission} done={done} onOpen={() => setRecord(r => !r)} />
           <Conversation session={s} footer={doneActions} />

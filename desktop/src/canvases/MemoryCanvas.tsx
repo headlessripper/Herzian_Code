@@ -66,6 +66,7 @@ function WhyList({ steps }: { steps: WhyStep[] | null }) {
 
 /** Memory.dc.html: Alpha's memory as a graph (sigma), with filters, a time scrub, and the why of each node. */
 export function MemoryCanvas({ sessionId }: { sessionId: string }) {
+  const memoryScope = useUi(s => s.memoryScope);
   const c = useBackend();
   const recalled = useSessions(s => s.recalled[sessionId]);
   const [mem, setMem] = useState<MemGraph | null>(null);
@@ -95,18 +96,18 @@ export function MemoryCanvas({ sessionId }: { sessionId: string }) {
   live.current.highlight = highlight;
 
   useEffect(() => {
-    void c.call("memory.graph", { scope: "all" }).then(g => {
+    void c.call("memory.graph", { scope: memoryScope }).then(g => {
       setMem(g);
       setDates([...new Set(g.nodes.map(n => n.born))].sort());
     }).catch(() => {});
-  }, [c]);
+  }, [c, memoryScope]);
 
   // The time scrub asks the backend for memory as of a date, debounced.
   useEffect(() => {
     if (at < 0 || !dates.length) return;
-    const t = setTimeout(() => void c.call("memory.graph", { scope: "all", at: dates[at] }).then(setMem).catch(() => {}), SCRUB_MS);
+    const t = setTimeout(() => void c.call("memory.graph", { scope: memoryScope, at: dates[at] }).then(setMem).catch(() => {}), SCRUB_MS);
     return () => clearTimeout(t);
-  }, [at, dates, c]);
+  }, [at, dates, c, memoryScope]);
 
   const full = useMemo(() => {
     if (!mem) return null;

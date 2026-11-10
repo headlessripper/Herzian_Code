@@ -22,7 +22,9 @@ export function BridgePanel({ side, top, onClose }: { side: "left" | "right"; to
   const [desktopOnly, setDesktopOnly] = useState(false);
   const [models, setModels] = useState<CortexRef[]>([]);
   const [awake, setAwake] = useSetting<boolean>("bridge.keepAwake", true);
-  const [shots, setShots] = useSetting<boolean>("bridge.screenshots", true);
+  const [shotsValue, setShotsValue] = useSetting<string | boolean>("bridge.screenshots", "ask");
+  const shots = shotsValue !== "off" && shotsValue !== false;
+  const setShots = (on: boolean) => setShotsValue(on ? "ask" : "off", true);
   const [askShots, setAskShots] = useState(false);
 
   useEffect(() => {

@@ -131,3 +131,33 @@ button.proj { width: 100%; text-align: left; color: var(--text); font-family: va
 .cortex-row .ic { width: 36px; height: 36px; border-radius: 10px; background: var(--raised); display: grid; place-items: center; flex: none; }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
 .btn:disabled, .ib:disabled { opacity: .5; cursor: not-allowed; }
+
+/* Settings (Task 15) */
+.settings-modal .mi { border: 0; background: none; text-align: left; cursor: pointer; font: inherit; font-size: 13.5px; }
+.settings-modal .mi:hover { background: var(--hover); }
+.settings-modal .mscroll { overflow: auto; }
+.sr.off { opacity: .6; }
+.sr select.field { padding-right: 28px; }
+.list-edit { height: auto; min-width: 320px; padding: 8px 12px; font: 12.5px/1.5 var(--mono); resize: vertical; }
+.cap-ic { width: 32px; height: 32px; border-radius: 9px; background: var(--raised); display: grid; place-items: center; color: var(--acc); flex: none; }
+.connector-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.card.connector { padding: 14px; display: flex; flex-direction: column; gap: 10px; }
+.card.connector .ic { width: 34px; height: 34px; border-radius: 10px; background: var(--raised); display: grid; place-items: center; }
+.card.identity { padding: 14px 16px; display: flex; flex-direction: column; gap: 8px; max-width: 560px; }
+.identity-values { margin: 0; padding-left: 18px; font-size: 13px; color: var(--text-2); display: flex; flex-direction: column; gap: 3px; }
+.theme-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; }
+.theme-card { display: flex; flex-direction: column; gap: 8px; background: none; border: 0; padding: 0; text-align: left; color: inherit; cursor: pointer; font: inherit; }
+.theme-frame { border-radius: 14px; padding: 3px; border: 2px solid transparent; }
+.theme-frame.on { border-color: var(--acc); }
+.theme-mini { height: 120px; border-radius: 12px; background: var(--bg); border: 1px solid var(--frame); display: grid; grid-template-columns: 26px 1fr; overflow: hidden; }
+.theme-mini-rail { background: var(--rail); border-right: 1px solid var(--line); display: flex; flex-direction: column; align-items: center; gap: 6px; padding-top: 8px; }
+.theme-mini-rail span { width: 14px; height: 14px; border-radius: 4px; }
+.theme-mini-rail span.sm { width: 10px; height: 10px; border-radius: 3px; background: var(--line-3); }
+.theme-mini-body { padding: 10px; display: flex; flex-direction: column; gap: 7px; }
+.toasts { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); z-index: 80; display: flex; flex-direction: column; gap: 8px; }
+.toast { display: flex; align-items: center; gap: 10px; padding: 10px 10px 10px 14px; border-radius: 12px; background: var(--panel); border: 1px solid var(--line-2); box-shadow: var(--shadow, 0 10px 30px rgba(0,0,0,.35)); font-size: 13px; color: var(--text); }
+.toast .i { color: var(--wait); }
+/* Pane dock at the bottom (Appearance) */
+html[data-dock="bottom"] .work { flex-direction: column; }
+html[data-dock="bottom"] .work > .dock { width: auto !important; height: 40%; flex: none; border-left: 0; border-top: 1px solid var(--line); }
+html[data-dock="bottom"] .work > .dock.dock-strip { height: auto; flex-direction: row; padding: 0 12px; }

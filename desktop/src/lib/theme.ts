@@ -1,4 +1,6 @@
 // Appearance lives on this computer (localStorage), not in the backend.
+import { env } from "./env";
+
 export type ThemeName = "ember" | "aretlyx" | "tide" | "paper";
 export type Density = "comfortable" | "compact";
 export type Appearance = {
@@ -9,12 +11,18 @@ export type Appearance = {
   bubbleSize: number;
   bubbleEdge: "left" | "right";
   motion: "full" | "reduced";
+  dock: "right" | "bottom";
+  monoFont: string;
+  /** The window bubble over other apps. */
+  bubble: boolean;
+  bubbleRing: "progress" | "off";
 };
 
 export const THEMES: ThemeName[] = ["ember", "aretlyx", "tide", "paper"];
 export const DEFAULT_APPEARANCE: Appearance = {
   theme: "ember", density: "comfortable", fontScale: 1, transcriptWidth: 760,
-  bubbleSize: 44, bubbleEdge: "right", motion: "full",
+  bubbleSize: env.BUBBLE_SIZE, bubbleEdge: env.BUBBLE_EDGE, motion: "full",
+  dock: "right", monoFont: "JetBrains Mono", bubble: true, bubbleRing: "progress",
 };
 const STORE = "alpha-code-appearance";
 
@@ -43,6 +51,8 @@ export function applyAppearance(a: Appearance, root: HTMLElement = document.docu
   root.classList.add(`t-${resolveTheme(a.theme)}`);
   root.dataset.density = a.density;
   root.dataset.motion = a.motion;
+  root.dataset.dock = a.dock;
   root.style.setProperty("--font-scale", String(a.fontScale));
   root.style.setProperty("--transcript-w", `${a.transcriptWidth}px`);
+  root.style.setProperty("--mono", `'${a.monoFont}',ui-monospace,monospace`);
 }

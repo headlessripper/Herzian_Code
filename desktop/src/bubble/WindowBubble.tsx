@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { useAppearance, useSettings } from "@/store/settings";
 import { AnimatePresence, motion } from "framer-motion";
-import { env } from "@/lib/env";
 import { Icon, type IconName } from "@/lib/icons";
 import { keepAwake, onAwakeReleased } from "@/native/awake";
 import { isTauri } from "@/native/tauri";
@@ -62,8 +62,8 @@ function useKeepAwake() {
 }
 
 export function WindowBubble() {
-  const [size] = useSetting<number>("appearance.bubbleSize", env.BUBBLE_SIZE);
-  const [edge] = useSetting<string>("appearance.bubbleEdge", env.BUBBLE_EDGE);
+  const size = useAppearance(s => s.a.bubbleSize);
+  const edge = useAppearance(s => s.a.bubbleEdge);
   const [saved, setSaved] = useState<Spot | null>(loadSpot);
   const spot: Spot = saved ?? { side: edge === "left" ? "left" : "right", top: Math.round(window.innerHeight * 0.4) };
   const [drag, setDrag] = useState<{ x: number; y: number } | null>(null);
@@ -135,10 +135,13 @@ export function WindowBubble() {
     : spot.side === "left" ? EDGE : window.innerWidth - SIZE - EDGE;
   const top = drag ? clampTop(drag.y - SIZE / 2) : clampTop(spot.top);
 
+  const ringOff = useAppearance(s => s.a.bubbleRing === "off");
+  const shown = useAppearance(s => s.a.bubble);
+  const noBadge = useSettings(s => s.values["notify.badge"] === false);
   const ring = ringState(list, Object.fromEntries(Object.entries(sessions).map(([id, s]) => [id, s.mission])));
   const running = list.filter(s => !s.archived && s.status === "running").length;
   const waiting = list.filter(s => !s.archived && s.status === "waiting").length;
-  const fill = ring.kind === "working"
+  const fill = ringOff ? "var(--seg-on)" : ring.kind === "working"
     ? `conic-gradient(var(--mind) 0 ${Math.round(ring.progress * 100)}%, var(--seg-on) ${Math.round(ring.progress * 100)}% 100%)`
     : RING_FILL[ring.kind];
 
@@ -164,6 +167,7 @@ export function WindowBubble() {
   const at = (i: number) => { const a = facing - arc / 2 + (arc / Math.max(1, items - 1)) * i; return { x: Math.cos(a) * radius, y: Math.sin(a) * radius }; };
   const panelTop = Math.min(Math.max(top - 40, EDGE), Math.max(EDGE, window.innerHeight - PANEL_H));
 
+  if (!shown) return null;
   return (
     <TopLayer>
       {desktop && !maximized && <div aria-hidden className="window-frame" />}
@@ -199,7 +203,7 @@ export function WindowBubble() {
           onKeyDown={e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setOpen(v => !v); } }}>
           <span className="ring" style={{ background: fill }} data-ring={ring.kind} />
           <span className="logo" style={{ width: SIZE * 0.63, height: SIZE * 0.63 }}>&#945;</span>
-          {ring.kind === "waiting" && <span className="badge" aria-hidden>{ring.count}</span>}
+          {ring.kind === "waiting" && !noBadge && <span className="badge" aria-hidden>{ring.count}</span>}
         </button>
         {released && <span className="bubble-note" role="status">On battery: let the PC sleep</span>}
       </div>

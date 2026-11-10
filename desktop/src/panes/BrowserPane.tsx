@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useSettings } from "@/store/settings";
 import { Icon } from "@/lib/icons";
 import {
   browserAvailable, browserBounds, browserHide, browserHistory, browserNavigate, browserOpen, onBrowserBlocked, onBrowserUrl, type Rect,
@@ -40,14 +41,16 @@ export function BrowserPane({ sessionId }: { sessionId: string }) {
   const opened = useRef(false);
 
   useEffect(() => {
-    void c.call("settings.get", {}).then(s => {
-      setAllowed((s["code.allowedSites"] as string[] | undefined) ?? []);
-      setShared(s["code.keepCookies"] === "shared");
-      setLoaded(true);
-    }).catch(() => setLoaded(true));
-    return c.onEvent(e => {
-      if (e.type === "settings.changed" && e.key === "code.allowedSites") setAllowed(e.value as string[]);
-    });
+    // The settings store guards these: the backend can narrow the allowed sites, never add to them.
+    const sync = () => {
+      const s = useSettings.getState();
+      setAllowed((s.values["code.allowedSites"] as string[] | undefined) ?? []);
+      setShared(s.values["code.keepCookies"] === "shared");
+      if (s.loaded) setLoaded(true);
+    };
+    void useSettings.getState().load(c).finally(() => { sync(); setLoaded(true); });
+    sync();
+    return useSettings.subscribe(sync);
   }, [c]);
 
   const rect = useCallback((): Rect | null => {
@@ -83,7 +86,8 @@ export function BrowserPane({ sessionId }: { sessionId: string }) {
   const allow = async (site: string) => {
     setAsking(null); setAdding(false); setNewSite("");
     const next = allowed.includes(site) ? allowed : [...allowed, site];
-    await c.call("settings.set", { key: "code.allowedSites", value: next });
+    // Nate allowed it in the pane's own ask, so this widening is confirmed.
+    await useSettings.getState().set(c, "code.allowedSites", next, true);
     setAllowed(next);
     if (blocked && hostOf(blocked) === site) go(blocked);
   };

@@ -100,10 +100,38 @@ pub fn fs_reveal(app: AppHandle, path: String) -> Result<(), String> {
   app.opener().reveal_item_in_dir(real).map_err(|e| e.to_string())
 }
 
+/// Writes an export Nate chose to save; only Markdown, and with LF line endings.
+pub fn write_export(path: &Path, text: &str) -> Result<(), String> {
+  if path.extension().and_then(|e| e.to_str()).map(|e| e.eq_ignore_ascii_case("md")) != Some(true) {
+    return Err("Exports are saved as .md files.".into());
+  }
+  std::fs::write(path, text.replace("\r\n", "\n")).map_err(|e| e.to_string())
+}
+
+/// Asks where to save (the OS dialog), then writes the Markdown there. None when Nate cancels.
+#[tauri::command]
+pub async fn fs_export(app: AppHandle, name: String, text: String) -> Result<Option<String>, String> {
+  use tauri_plugin_dialog::DialogExt;
+  let picked = app.dialog().file().add_filter("Markdown", &["md"]).set_file_name(&name).blocking_save_file();
+  let Some(f) = picked else { return Ok(None) };
+  let path = f.into_path().map_err(|e| e.to_string())?;
+  write_export(&path, &text)?;
+  Ok(Some(path.to_string_lossy().into_owned()))
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;
   use crate::folders::tests::scratch;
+
+  #[test]
+  fn export_is_markdown_only_with_lf() {
+    let root = scratch("export");
+    assert!(write_export(&root.join("m.txt"), "x").is_err());
+    let md = root.join("m.md");
+    write_export(&md, "a\r\nb").unwrap();
+    assert_eq!(std::fs::read_to_string(&md).unwrap(), "a\nb");
+  }
 
   #[test]
   fn tree_skips_heavy_dirs_and_caps() {

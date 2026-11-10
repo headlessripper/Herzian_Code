@@ -1,0 +1,112 @@
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { renderApp, spyOnCall } from "@/test/harness";
+import { useUi } from "@/store/ui";
+import { useSettings } from "@/store/settings";
+import { SETTINGS } from "./schema";
+import { settingsDefaults } from "../../mock/scenario";
+
+const TABS = ["Code", "Notifications", "Capabilities", "Your Alpha", "Customize", "Appearance"];
+
+async function openSettings(tab: "code" | "notifications" | "capabilities" | "alpha" | "customize" | "appearance" = "code") {
+  renderApp();
+  await screen.findAllByText("CSV importer: quoted newlines");
+  act(() => useUi.getState().set({ settingsTab: tab }));
+  return screen.findByRole("dialog", { name: "Settings" });
+}
+
+test("six tabs in board order", async () => {
+  const dlg = await openSettings();
+  const nav = within(dlg).getByRole("navigation", { name: "Settings sections" });
+  expect(within(nav).getAllByRole("button").map(b => b.textContent?.trim())).toEqual(TABS);
+});
+
+test("bypass toggle asks with the warning and Cancel leaves it off", async () => {
+  const dlg = await openSettings("code");
+  await waitFor(() => expect(useSettings.getState().loaded).toBe(true));
+  const set = spyOnCall("settings.set");
+  fireEvent.click(within(dlg).getByRole("switch", { name: "Allow bypass permissions mode" }));
+  const ask = await screen.findByRole("dialog", { name: "Allow bypass permissions mode?" });
+  expect(within(ask).getByText(/without asking/)).toBeInTheDocument();
+  fireEvent.click(within(ask).getByRole("button", { name: "Cancel" }));
+  expect(set).not.toHaveBeenCalled();
+  expect(within(dlg).getByRole("switch", { name: "Allow bypass permissions mode" })).toHaveAttribute("aria-checked", "false");
+});
+
+test("backend cannot widen a permission setting", async () => {
+  await openSettings();
+  act(() => useSettings.setState({ values: { "code.allowBypass": false } }));
+  act(() => useSettings.getState().apply({ type: "settings.changed", key: "code.allowBypass", value: true }));
+  expect(useSettings.getState().values["code.allowBypass"]).toBe(false);
+  expect(screen.getByText("Alpha tried to change a permission setting; it was ignored")).toBeInTheDocument();
+});
+
+test("backend may narrow a permission setting", async () => {
+  await openSettings();
+  act(() => useSettings.setState({ values: { "code.allowBypass": true, "code.allowedSites": ["a.com", "b.com"] } }));
+  act(() => useSettings.getState().apply({ type: "settings.changed", key: "code.allowBypass", value: false }));
+  act(() => useSettings.getState().apply({ type: "settings.changed", key: "code.allowedSites", value: ["a.com"] }));
+  expect(useSettings.getState().values["code.allowBypass"]).toBe(false);
+  expect(useSettings.getState().values["code.allowedSites"]).toEqual(["a.com"]);
+  expect(screen.queryByText("Alpha tried to change a permission setting; it was ignored")).toBeNull();
+});
+
+test("a widening set needs confirmation", async () => {
+  await openSettings();
+  await waitFor(() => expect(useSettings.getState().loaded).toBe(true));
+  const { client } = await import("@/test/harness");
+  await expect(useSettings.getState().set(client, "code.prAuto", true)).rejects.toThrow();
+  await useSettings.getState().set(client, "code.prAuto", true, true);
+  expect(useSettings.getState().values["code.prAuto"]).toBe(true);
+});
+
+test("identity is read-only", async () => {
+  const dlg = await openSettings("alpha");
+  const block = await within(dlg).findByRole("region", { name: "Alpha's identity" });
+  expect(await within(block).findByText("Alpha's own")).toBeInTheDocument();
+  expect(within(block).queryAllByRole("textbox")).toHaveLength(0);
+  expect(block.querySelectorAll("input,textarea,select")).toHaveLength(0);
+});
+
+test("import stores what comes in as told", async () => {
+  const dlg = await openSettings("alpha");
+  const imp = spyOnCall("memory.import");
+  fireEvent.click(within(dlg).getByRole("button", { name: "Import" }));
+  fireEvent.change(screen.getByRole("textbox", { name: "Paste a memory export from another AI" }), { target: { value: "- likes tea" } });
+  fireEvent.click(screen.getByRole("button", { name: "Import memory" }));
+  await waitFor(() => expect(imp).toHaveBeenCalledWith(expect.objectContaining({ text: "- likes tea" })));
+  expect(await screen.findByText(/stored as told/)).toBeInTheDocument();
+});
+
+test("coming later rows are disabled", async () => {
+  const dlg = await openSettings("notifications");
+  const row = within(dlg).getByText("Email through Aretlyx").closest(".sr") as HTMLElement;
+  expect(row).toHaveAttribute("aria-disabled", "true");
+  expect(within(row).getByText("Coming later")).toBeInTheDocument();
+  expect(within(row).queryByRole("switch")).toBeNull();
+});
+
+test("appearance theme applies immediately and persists", async () => {
+  const dlg = await openSettings("appearance");
+  fireEvent.click(within(dlg).getByRole("button", { name: /Tide/ }));
+  expect(document.documentElement.classList.contains("t-tide")).toBe(true);
+  expect(JSON.parse(localStorage.getItem("alpha-code-appearance") ?? "{}").theme).toBe("tide");
+});
+
+test("every SETTINGS key appears on its tab", async () => {
+  const dlg = await openSettings();
+  for (const def of SETTINGS) {
+    act(() => useUi.getState().set({ settingsTab: def.tab }));
+    expect(within(dlg).getAllByText(def.label).length).toBeGreaterThan(0);
+  }
+});
+
+test("the mock has a default for every backend setting", () => {
+  const d = settingsDefaults();
+  for (const def of SETTINGS) if (!def.local && !def.later && !def.locked) expect(d).toHaveProperty([def.key]);
+});
+
+test("Esc closes settings", async () => {
+  await openSettings();
+  fireEvent.keyDown(window, { key: "Escape" });
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: "Settings" })).toBeNull());
+});

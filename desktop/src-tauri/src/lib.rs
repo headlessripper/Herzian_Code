@@ -48,7 +48,7 @@ pub fn run() {
     })
     .invoke_handler(tauri::generate_handler![
       folders::folders_list, folders::folders_add, folders::folders_set_access, folders::folders_remove, folders::folders_pin,
-      fs::fs_tree, fs::fs_read, fs::fs_reveal,
+      fs::fs_tree, fs::fs_read, fs::fs_reveal, fs::fs_export,
       pty::pty_open, pty::pty_write, pty::pty_resize, pty::pty_close,
       browser::browser_open, browser::browser_navigate, browser::browser_bounds, browser::browser_history, browser::browser_hide, browser::browser_close,
       hw::bridge_hardware, awake::bridge_keep_awake,

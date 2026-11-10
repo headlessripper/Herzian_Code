@@ -9,10 +9,12 @@ import { Confirm } from "@/overlays/Confirm";
 import { CortexModal } from "@/overlays/CortexModal";
 import { ScreenshotOverlay } from "@/overlays/ScreenshotOverlay";
 import { SessionView } from "@/session/SessionView";
+import { SettingsModal } from "@/settings/SettingsModal";
 import { routeSessionId, useUi } from "@/store/ui";
 import { Banner } from "./Banner";
 import { Rail } from "./Rail";
 import { Sidebar } from "./Sidebar";
+import { Toasts } from "./Toasts";
 import { useLive } from "./useLive";
 
 // sigma needs WebGL at import time; load the memory canvas only when it is opened.
@@ -27,6 +29,7 @@ export function AppFrame() {
   useNotifications();
   const route = useUi(s => s.route);
   const overlay = useUi(s => s.overlay);
+  const settingsTab = useUi(s => s.settingsTab);
   const setUi = useUi(s => s.set);
   const collapsed = useUi(s => s.collapsed);
   const toggle = useUi(s => s.toggle);
@@ -63,6 +66,8 @@ export function AppFrame() {
       {body}
       <Banner />
       <WindowBubble />
+      {settingsTab && <SettingsModal tab={settingsTab} />}
+      <Toasts />
       {overlay === "screenshot" && <ScreenshotOverlay />}
       {overlay === "cortex" && routeSessionId(route) && <CortexModal sessionId={routeSessionId(route)!} />}
       {overlay === "help" && (

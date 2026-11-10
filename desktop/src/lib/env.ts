@@ -12,5 +12,7 @@ export const env = {
   /** Appearance defaults for the bubble until Settings sets them. */
   BUBBLE_SIZE: num(e.VITE_ALPHA_CODE_BUBBLE_SIZE, 60),
   BUBBLE_EDGE: ((e.VITE_ALPHA_CODE_BUBBLE_EDGE as string | undefined) === "left" ? "left" : "right") as "left" | "right",
+  /** How long a toast stays up. */
+  TOAST_MS: num(e.VITE_ALPHA_CODE_TOAST_MS, 6000),
   TERM_SCROLLBACK: num(e.VITE_ALPHA_CODE_TERM_SCROLLBACK, 10000),
 };
