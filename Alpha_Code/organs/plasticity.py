@@ -32,10 +32,33 @@ LESSON_STEP = setting("ALPHA_AC_LESSON_STEP", 0.2, "Confidence a supporting or c
 LESSON_PROMOTE_AFTER = setting("ALPHA_AC_LESSON_PROMOTE_AFTER", 2,
                                "Supporting (or contradicting) outcomes that promote (or demote) a lesson.")
 LESSON_MAX_TOKENS = setting("ALPHA_AC_LESSON_MAX_TOKENS", 300, "Token budget for forming a lesson.")
+LESSON_CUE_SCORE = setting("ALPHA_AC_LESSON_CUE_SCORE", 0.5,
+                           "Match score a lesson gets when the task's code shows the lesson's mechanism.")
+LESSON_EVIDENCE_CHARS = setting("ALPHA_AC_LESSON_EVIDENCE_CHARS", 1500,
+                                "Characters of the failing tests' source shown when a lesson is formed.")
 
 STATUSES = ("provisional", "established", "demoted", "rolled_back", "task-local", "quarantined")
 ACTIVE = ("provisional", "established", "quarantined")
 KEYS = ("situation", "mistake", "rule", "check")
+# what caused a mistake, in a vocabulary shared with the code scan (organs/world.mechanisms)
+MECHANISMS = ("shared-mutable-state", "mutating-helper", "interface-change", "missing-dependency", "other")
+_CUE_WORDS = (
+    ("shared-mutable-state", ("in place", "in-place", "mutat", "shared", "copy", "copies", "alias", "modif")),
+    ("interface-change", ("rename", "signature", "callers", "interface", "argument order", "return type")),
+    ("missing-dependency", ("import", "dependency", "not installed", "module not found")),
+)
+
+
+def classify_mechanism(content: dict) -> str:
+    """The lesson's own mechanism if it is a known one, else one read from its words."""
+    m = str(content.get("mechanism", "")).strip().lower()
+    if m in MECHANISMS:
+        return m
+    text = " ".join(str(content.get(k, "")) for k in ("mistake", "rule", "check")).lower()
+    for mech, words in _CUE_WORDS:
+        if any(w in text for w in words):
+            return mech
+    return "other"
 
 
 @dataclass
@@ -98,9 +121,16 @@ class LessonStore:
     def history(self, lid: str) -> list[Lesson]:
         return [v for v in self.versions if v.id == lid]
 
-    def match(self, text: str, k: int = LESSON_K, user: str = "") -> list[Lesson]:
+    def match(self, text: str, k: int = LESSON_K, user: str = "", cues: set[str] | frozenset = frozenset()) -> list[Lesson]:
+        """Active lessons whose scope is like the task's text, or whose mechanism is among
+        the cues the task's code shows (a cue match counts as LESSON_CUE_SCORE)."""
         pool = [l for l in self.all() if l.status in ACTIVE and (l.status != "quarantined" or l.quarantined_for == user)]
-        return [l for l, _ in ranked(self.embedder, text, pool, lambda l: l.scope_text, LESSON_MATCH_MIN, k)]
+        scores = {l.id: s for l, s in ranked(self.embedder, text, pool, lambda l: l.scope_text, LESSON_MATCH_MIN, len(pool))}
+        for l in pool:
+            if cues and l.content.get("mechanism") in cues:
+                scores[l.id] = max(scores.get(l.id, 0.0), LESSON_CUE_SCORE)
+        order = sorted((l for l in pool if l.id in scores), key=lambda l: -scores[l.id])
+        return order[:k]
 
     def rollback(self, lid: str) -> Lesson:
         return self._bump(self.get(lid), status="rolled_back")
@@ -155,10 +185,15 @@ def discrepancy(baseline: TestRun, seen: list[TestRun]) -> list[str]:
     return sorted(broke)
 
 
-def form_lesson(internal: InternalModel, objective: str, diff: str, broken: list[str]) -> tuple[dict | None, Usage]:
-    """Ask the internal model to turn the mistake into a general lesson."""
+def form_lesson(internal: InternalModel, objective: str, diff: str, broken: list[str],
+                evidence: str = "") -> tuple[dict | None, Usage]:
+    """Ask the internal model to turn the mistake into a general lesson. It sees the
+    failing tests' source (what behaviour broke, not only the test's name) and must
+    name the mechanism from MECHANISMS."""
     prompt = render("alpha_code/form_lesson", objective=objective, diff=diff[:3000] or "(no diff)",
-                    broken=", ".join(broken) or "(none)")
+                    broken=", ".join(broken) or "(none)",
+                    evidence=evidence[:LESSON_EVIDENCE_CHARS] or "(not available)",
+                    mechanisms=", ".join(MECHANISMS))
     try:
         text, usage = internal.complete([{"role": "user", "content": prompt}], LESSON_MAX_TOKENS)
     except CortexError:
@@ -166,7 +201,9 @@ def form_lesson(internal: InternalModel, objective: str, diff: str, broken: list
     d = first_json(text)
     if not isinstance(d, dict) or not all(isinstance(d.get(k), str) and d.get(k).strip() for k in KEYS):
         return None, usage
-    return {k: d[k].strip() for k in KEYS}, usage
+    out = {k: d[k].strip() for k in KEYS}
+    out["mechanism"] = classify_mechanism({**out, "mechanism": d.get("mechanism", "")})
+    return out, usage
 
 
 def native_lesson(objective: str, broken: list[str]) -> dict:
@@ -174,7 +211,8 @@ def native_lesson(objective: str, broken: list[str]) -> dict:
     return {"situation": objective[:300],
             "mistake": "the change broke existing behaviour: " + ", ".join(broken[:5]),
             "rule": "before finishing, run the full test suite and keep every test that passed before passing",
-            "check": "every test that passed before the change still passes: " + ", ".join(broken[:5])}
+            "check": "every test that passed before the change still passes: " + ", ".join(broken[:5]),
+            "mechanism": "other"}
 
 
 class Plasticity:
@@ -186,10 +224,10 @@ class Plasticity:
         self.quarantine_for = quarantine_for
 
     def learn(self, objective: str, scope: str, diff: str, broken: list[str], episode_id: str,
-              instrument: str) -> tuple[Lesson | None, Usage]:
+              instrument: str, evidence: str = "") -> tuple[Lesson | None, Usage]:
         if not broken:
             return None, Usage()
-        content, usage = form_lesson(self.internal, objective, diff, broken)
+        content, usage = form_lesson(self.internal, objective, diff, broken, evidence)
         if content is None:
             content = native_lesson(objective, broken)
         content["broken"] = ", ".join(broken)

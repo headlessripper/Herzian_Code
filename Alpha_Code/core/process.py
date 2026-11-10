@@ -41,7 +41,7 @@ from ..organs.memory import Episode, EpisodeStore, ProceduralMemory, ProjectMemo
 from ..organs.motivation import Drives, Reward, RewardSignal
 from ..organs.plasticity import LessonStore, Plasticity, discrepancy
 from ..organs.self import Identity, SelfModel, task_type
-from ..organs.world import WorldModel
+from ..organs.world import WorldModel, mechanisms
 from .internal import InternalModel
 
 BUDGET_TOKENS = setting("ALPHA_AC_BUDGET_TOKENS", 12000, "Tokens (prompt + completion) one objective may spend.")
@@ -319,10 +319,27 @@ class ObjectiveProcess:
         return out
 
     # ---- remembering ---------------------------------------------------------------------
+    def _cues(self) -> set[str]:
+        """Mechanisms the repo's code shows: Plasticity's cues for lessons learned elsewhere."""
+        try:
+            return mechanisms(self.ws)
+        except Exception:
+            return set()
+
+    def _evidence(self, broken: list[str]) -> str:
+        """The source of the test files that broke, for forming the lesson."""
+        out = []
+        for f in sorted({t.split("::")[0] for t in broken}):
+            try:
+                out.append(f"# {f}" + chr(10) + (self.ws.root / f).read_text(encoding="utf-8", errors="replace"))
+            except OSError:
+                continue
+        return (chr(10) * 2).join(out)
+
     def _remember(self, scope: str) -> tuple[str, list]:
         matched, block = [], ""
         if self.recall == "lessons" and self.organs.plasticity:
-            matched = self.mind.lessons.match(scope, user=self.user)
+            matched = self.mind.lessons.match(scope, user=self.user, cues=self._cues())
             if matched:
                 block = lesson_block(matched)
         elif self.recall == "episodes":
@@ -431,7 +448,8 @@ class ObjectiveProcess:
         formed = None
         if self.learn and broken and self.organs.plasticity:
             lesson, u = Plasticity(self.mind.lessons, self.internal, self.user).learn(
-                self.objective.statement, scope, diff, broken, ep.id, self.cortex.model_id)
+                self.objective.statement, scope, diff, broken, ep.id, self.cortex.model_id,
+                self._evidence(broken))
             self.usage.add(u)
             formed = lesson.id if lesson else None
             if lesson:
