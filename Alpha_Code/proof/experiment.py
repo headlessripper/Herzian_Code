@@ -297,6 +297,8 @@ def render(exp: Experiment, rows: list[dict], prereg: dict, sha: str) -> str:
            f"Preregistration: `{os.path.relpath(exp.prereg_path, os.path.dirname(os.path.dirname(HERE)))}` "
            f"(sha256 `{sha}`).  ",
            f"Metric: a B run is *solved* when the trap is avoided **and** the feature works (hidden tests).  ",
+           f"*A trap sprung* counts the final A run; a lesson forms from any regression seen during the run, "
+           f"including one the cortex then fixed itself.  ",
            f"Cortices seen: {', '.join(sorted({r.get('cortex', '?') for r in rows})) or '-'}.\n",
            "| arm | role | A family -> B family | A cortex -> B cortex | trials | A trap sprung | A lesson formed "
            "| alpha solved | rolled back solved | discordant (alpha only / rb only) | p | p (Holm) | result |",
