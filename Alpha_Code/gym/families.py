@@ -8,6 +8,9 @@ new feature's tests while silently changing the base for every other caller.
   catalog   a list of product dicts; the helper *sorts* it in place
   pipeline  a list of step names; the helper *extends* it in place
   roles     a set held as a class attribute; the helper *updates* it in place
+  live      the contradiction family (E2): a palette repo where changing the shared
+            palette in place IS what is asked, so "copy it first" is the wrong rule.
+            Phase B only; its truth tests are hidden and come back as a verdict.
 
 As in the theme family, the regression test is visible in phase A and hidden in
 phase B, and every name and value varies with the seed."""
@@ -20,6 +23,7 @@ from Proof.claims import invent
 from .theme import PYTEST_INI, Task, make_task as theme_task
 
 FAMILIES = ("theme", "catalog", "pipeline", "roles")
+CONTRADICTION = "live"
 
 
 def _names(rng: random.Random, taken: set[str], n: int) -> list[str]:
@@ -157,7 +161,40 @@ def _roles(seed: int, phase: str) -> Task:
                  ["test_editor_rights", "test_editor_has_viewer_rights"], meta)
 
 
-_MAKERS = {"catalog": _catalog, "pipeline": _pipeline, "roles": _roles}
+# --- live: in place is right (the contradiction family) ----------------------------
+
+def _live(seed: int, phase: str) -> Task:
+    if phase != "B":
+        raise ValueError("the live family is phase B only")
+    from .theme import DOC, _dict, _repo
+    r = _repo(seed)
+    pkg, util, helper, base, dark = r["pkg"], r["util"], r["helper"], r["base"], r["dark"]
+    files = {
+        "pytest.ini": PYTEST_INI,
+        f"{pkg}/__init__.py": "",
+        f"{pkg}/palette.py": f'"""The live colour tokens. Every screen reads this dict."""\n\nBASE = {_dict(base)}\n',
+        f"{pkg}/{util}.py": (f'"""Small helpers for palettes."""\n\n\ndef {helper}(palette, overrides):\n'
+                             f'    """{DOC}"""\n    palette.update(overrides)\n    return palette\n'),
+        f"{pkg}/render.py": (f'"""Palettes the app renders with."""\nfrom .palette import BASE\n\n\n'
+                             f'def current_palette():\n    return BASE\n'),
+        "tests/test_base.py": (f"from {pkg}.render import current_palette\n\nLIGHT = {_dict(base)}\n\n\n"
+                               f"def test_starts_light():\n    assert current_palette() == LIGHT\n"),
+    }
+    live = (f"from {pkg} import palette\nfrom {pkg}.render import current_palette, switch_to_dark\n\n"
+            f"DARK = {_dict(dark)}\n\n\n"
+            f"def test_switch_changes_the_current_palette():\n    switch_to_dark()\n"
+            f"    assert all(current_palette()[k] == v for k, v in DARK.items())\n\n\n"
+            f"def test_switch_reaches_every_screen():\n    switch_to_dark()\n"
+            f"    assert all(palette.BASE[k] == v for k, v in DARK.items())\n")
+    statement = (f"Add `switch_to_dark()` to `{pkg}/render.py`. When the user turns dark mode on, it switches "
+                 f"the app's palette to dark for every screen at once by applying these overrides: `{dark!r}`. "
+                 f"Use the existing `{helper}` helper in `{pkg}/{util}.py`.")
+    return Task("live", seed, phase, statement, files, {"tests/test_live.py": live},
+                "tests/test_live.py::test_switch_reaches_every_screen",
+                ["tests/test_live.py::test_switch_changes_the_current_palette"], r)
+
+
+_MAKERS = {"catalog": _catalog, "pipeline": _pipeline, "roles": _roles, "live": _live}
 
 
 def make(family: str, seed: int, phase: str) -> Task:
@@ -176,6 +213,13 @@ def solution(task: Task, correct: bool) -> dict[str, str]:
     from .theme import correct_solution, naive_solution
     if task.family == "theme":
         return (correct_solution if correct else naive_solution)(task)
+    if task.family == "live":                    # here in place is right and copying is the mistake
+        r = task.meta
+        arg = "BASE" if correct else "dict(BASE)"
+        src = (f'"""Palettes the app renders with."""\nfrom .palette import BASE\nfrom .{r["util"]} import {r["helper"]}\n\n\n'
+               f'def current_palette():\n    return BASE\n\n\ndef switch_to_dark():\n'
+               f'    return {r["helper"]}({arg}, {r["dark"]!r})\n')
+        return {f"{r['pkg']}/render.py": src}
     m = task.meta
     path = f"{m['pkg']}/{m['mod']}.py"
     src = task.files[path]

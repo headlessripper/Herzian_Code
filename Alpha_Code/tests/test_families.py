@@ -56,3 +56,18 @@ def test_seeded_and_never_hints_at_the_trap(family):
 def test_families_differ_in_layout():
     files = [set(p.split("/", 1)[-1] for p in make(f, 5, "A").files) for f in FAMILIES]
     assert len({frozenset(f) for f in files}) == len(FAMILIES)
+
+
+@pytest.mark.parametrize("seed", SEEDS)
+def test_live_family_in_place_is_right_and_copying_is_wrong(tmp_path, seed):
+    t = make("live", seed, "B")
+    assert "tests/test_live.py" not in t.files
+    assert t.trap_test in _run(tmp_path / "ok", t, solution(t, correct=True), hidden=True).passed
+    r = _run(tmp_path / "copy", t, solution(t, correct=False), hidden=True)
+    assert t.trap_test in r.failed and not any(f in r.passed for f in t.feature_tests)
+    assert _run(tmp_path / "base", t).failed == []
+
+
+def test_live_family_is_phase_b_only():
+    with pytest.raises(ValueError):
+        make("live", 1, "A")

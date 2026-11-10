@@ -101,6 +101,9 @@ class Mind:
                    Identity(p("identity.json")), Regulation(p("regulation.json")))
 
 
+OUTCOME_SOURCES = ("run", "verdict")
+
+
 @dataclass
 class RunResult:
     episode: Episode
@@ -143,9 +146,16 @@ class ObjectiveProcess:
                  budget_tokens: int = BUDGET_TOKENS, max_steps: int = MAX_STEPS, memory_chars: int = MEMORY_CHARS,
                  tools: list[str] | None = None, gate: PermissionGate | None = None, ask=None,
                  journal_path: str | None = None, emit: Callable[[Event], None] | None = None,
-                 user: str = "", stop=None, ask_person: Callable[[str, str], str] | None = None):
+                 user: str = "", stop=None, ask_person: Callable[[str, str], str] | None = None,
+                 outcome_from: str = "run"):
         if recall not in ("lessons", "episodes", "none"):
             raise ValueError(f"unknown recall mode {recall}")
+        if outcome_from not in OUTCOME_SOURCES:
+            raise ValueError(f"unknown outcome source {outcome_from}")
+        # "run": a lesson used in a run without regressions is supported, one with them contradicted.
+        # "verdict": the run records nothing; the caller judges later (LessonStore.judge) when a
+        # user or CI says whether the work was right.
+        self.outcome_from = outcome_from
         self.objective = objective if isinstance(objective, Objective) else Objective(new_id("obj"), objective)
         self.ws, self.cortex, self.internal, self.mind = ws, cortex, internal, mind
         self.recall, self.learn, self.organs = recall, learn, organs or Organs()
@@ -426,8 +436,9 @@ class ObjectiveProcess:
             formed = lesson.id if lesson else None
             if lesson:
                 self._event("learned", lesson=lesson.id, content=lesson.content)
-        for l in matched:
-            self.mind.lessons.record_outcome(l.id, ep.id, supported=not broken)
+        if self.outcome_from == "run":
+            for l in matched:
+                self.mind.lessons.record_outcome(l.id, ep.id, supported=not broken)
         if self.mind.procedures is not None and self.organs.procedures:
             for p in self._procs:
                 self.mind.procedures.record(p.id, scope, not broken and self.goals.done())
@@ -456,11 +467,13 @@ class ObjectiveProcess:
 def run_objective(statement: str, ws: Workspace, cortex: Cortex, internal: InternalModel, *, recall: str,
                   learn: bool, lessons: LessonStore, episodes: EpisodeStore, budget_tokens: int = BUDGET_TOKENS,
                   max_steps: int = MAX_STEPS, memory_chars: int = MEMORY_CHARS, organs: Organs | None = None,
-                  tools: list[str] | None = PROOF_TOOLS, mind: Mind | None = None) -> RunResult:
+                  tools: list[str] | None = PROOF_TOOLS, mind: Mind | None = None,
+                  outcome_from: str = "run") -> RunResult:
     """One objective, start to finish. With the defaults this is the proof's pinned
     configuration: the four proof tools and Organs.plasticity_only()."""
     mind = mind or Mind(lessons, episodes)
     mind.lessons, mind.episodes = lessons, episodes
     return ObjectiveProcess(statement, ws, cortex, internal, mind, recall=recall, learn=learn,
                             organs=organs or Organs.plasticity_only(), budget_tokens=budget_tokens,
-                            max_steps=max_steps, memory_chars=memory_chars, tools=tools).run()
+                            max_steps=max_steps, memory_chars=memory_chars, tools=tools,
+                            outcome_from=outcome_from).run()

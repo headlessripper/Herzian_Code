@@ -122,6 +122,11 @@ class LessonStore:
             status = "demoted" if (conf <= 0 or len(ev["contradicting"]) >= LESSON_PROMOTE_AFTER) else l.status
         return self._bump(l, evidence=ev, confidence=round(conf, 4), status=status)
 
+    def judge(self, lesson_ids: list[str], episode_id: str, ok: bool) -> list[Lesson]:
+        """A verdict on one episode (from a user or CI): every lesson used in it is
+        supported if the work was right, contradicted if it was not."""
+        return [self.record_outcome(lid, episode_id, supported=ok) for lid in lesson_ids]
+
     def contradictions(self) -> list[tuple[str, str]]:
         """Pairs of active lessons about the same situation whose rules disagree."""
         act = [l for l in self.all() if l.status in ACTIVE]
