@@ -19,7 +19,7 @@ Unit tests show the mechanism works as written. They never move an entry above *
 
 | organ | level | demonstrated | still untested |
 |---|---|---|---|
-| Plasticity | **Partially validated** | learning from an observed failure; the behaviour change it causes; cross-session retention; a benefit beyond episode retrieval (E1) | generalisation across task families; learning with one cortex and acting with another; long-term learning without regressions; governance (promotion, contradiction, demotion, versioning, rollback) under real use; quality of the lessons it forms |
+| Plasticity | **Partially validated** | learning from an observed failure; the behaviour change it causes; cross-session retention; a benefit beyond episode retrieval (E1, theme family only) | replication on other families (E3: leaned towards alpha in all three, 2/0 each, not significant); cross-family transfer (E3: lessons never retrieved); learning with one cortex and acting with another (E4); governance under real use (E2: mechanics 10/10, benefit 4/0, not significant); quality of the lessons it forms (E3: vague lessons never helped, 0/8) |
 | Episodic memory | Unproven | — | E1 used it only as the retrieval *baseline*, which did not help (0/10). That is not a test of the organ. |
 | Procedural memory | Unproven | — | all |
 | Project memory / Working memory | Unproven | — | all |
@@ -46,14 +46,26 @@ No organ is fully validated.
 - organs other than memory recall and Plasticity switched off
 - in 9 of 10 runs the lesson worked through the review check, not the first plan
 - the lesson-forming step was wrong once in 10
+- **did not replicate on three new families (E3)** under a stricter metric (trap avoided and feature working)
 
 See [the E1 investigation](Alpha_Code/proof/investigations/E1-failed-trials.md).
+
+## Mechanisms shown working (not capabilities)
+
+These passed in every real-model case but were not the preregistered primary test, so they do not
+move any entry above *partially validated*:
+
+- **Lesson versioning, rollback and restore** on lessons formed in real runs: 10/10 each (E2).
+- **Promotion and demotion from verdicts**: a lesson supported twice was promoted every time; one
+  contradicted twice was demoted every time (E2).
 
 ## Experiments
 
 | id | question | prereg | evidence | report | status |
 |---|---|---|---|---|---|
 | E1 | Does Alpha learn from a mistake? (Plasticity, theme family) | `Alpha_Code/proof/prereg.json` (sha256 `95736a00…`) | `Alpha_Code/proof/evidence/run-20261110T164142Z.jsonl` (sha256 `7e46f073…`) | [E1](Alpha_Code/proof/reports/E1-plasticity-theme.md) | **PROVEN** (narrow claim C1) |
+| E2 | Does learning governance work under real use? | `Alpha_Code/proof/prereg/E2.json` (sha256 `2755836b…`) | `Alpha_Code/proof/evidence/E2.jsonl` | [E2](Alpha_Code/proof/reports/E2-governance.md), [investigation](Alpha_Code/proof/investigations/E2-per-life.md) | **NOT PROVEN** (9/10 vs 5/10, discordant 4/0, p = 0.0625) |
+| E3 | Does Plasticity replicate on substantially different families? | `Alpha_Code/proof/prereg/E3.json` (sha256 `fc44c6d1…`) | `Alpha_Code/proof/evidence/E3.jsonl` | [E3](Alpha_Code/proof/reports/E3-families.md), [investigation](Alpha_Code/proof/investigations/E3-why-not-proven.md) | **NOT PROVEN** (2/0 discordant in each of three families) |
 
 E1's preregistration, evidence and report are preserved exactly as run. Later experiments get their own
 files and never modify these.
