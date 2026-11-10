@@ -6,7 +6,7 @@ The Tauri 2 + React app for Alpha Code: sessions with a mission, the pane dock (
 - Spec: `docs/superpowers/specs/2026-11-05-alpha-code-desktop-ui-design.md`
 - The 21 approved boards are in `design/boards/`. `src/styles/ac.css` is their stylesheet, and `src/parity.test.tsx` checks the app against each one.
 
-## Setup (each laptop)
+## Setup
 
 Run these in `desktop/`:
 

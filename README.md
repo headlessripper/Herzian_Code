@@ -199,7 +199,7 @@ Each phase was a standalone, tested subsystem with a spec in `docs/superpowers/s
 ## Tech stack
 
 - **Mind:** Python 3.11, SQLite and NetworkX for the memory graph, numpy, PyTorch for the plastic organs.
-- **Cortex (for now):** a GGUF model through llama-cpp-python, or llama.cpp's llama-server over the LAN. The default cortex is Qwen3.5-9B (`python -m tools.cortex_server`).
+- **Cortex (for now):** a GGUF model through llama-cpp-python, or llama.cpp's llama-server, the default: Qwen3.5-9B (`python -m tools.cortex_server`).
 - **Embeddings:** `all-MiniLM-L12-v2`, local.
 - **Speech:** OpenVox, fully offline.
 - **Alpha Code app:** Tauri 2, React 18, TypeScript, xterm.js, 3d-force-graph. See [`desktop/README.md`](desktop/README.md).
@@ -250,48 +250,40 @@ Run the tests:
 .venv/Scripts/python -m pytest -q
 ```
 
-Talk to Alpha:
+### The machine
 
-```bash
-.venv/Scripts/python Main.py
-```
+Alpha runs on one laptop, the Legion (RTX 4060, 8 GB). It serves the cortex and runs the mind and the Alpha Code desktop app (`desktop/`; see `desktop/README.md`).
 
-Prove it (the cortex must be up):
-
-```bash
-.venv/Scripts/python -m Proof run --trials 10
-```
-
-### Two laptops: the cortex on one GPU, the mind on the other
-
-The Alpha Code desktop app (`desktop/`) runs on either laptop; see `desktop/README.md`.
-
-`.env` is shared through git. Each machine's own values and the API key go in `.env.local`, which overrides `.env`. `.env.local` is committed to this private repo with the cortex laptop's values, so after pulling on the mind laptop, point `ALPHA_LLM_URL` at the cortex laptop.
-
-**Cortex machine** (the Legion, RTX 4060, 8 GB):
+One-time setup:
 1. Unzip llama.cpp's Windows CUDA build (`llama-*-bin-win-cuda-12.4-x64.zip` and `cudart-llama-bin-win-cuda-12.4-x64.zip`) into `tools/llama.cpp/`.
 2. Put `Qwen3.5-9B-Q4_K_M.gguf` in `models/`.
-3. Start the server:
+
+Then start the cortex in one terminal:
 
 ```bash
 .venv/Scripts/python -m tools.cortex_server
 ```
 
-It serves llama-server's OpenAI-compatible API on port 8080 of the LAN, and refuses to start without `ALPHA_LLM_API_KEY` in `.env.local`. Allow the port through the Windows firewall on the private network, once, from an administrator PowerShell:
+It serves llama-server's OpenAI-compatible API on port 8080, and refuses to start without `ALPHA_LLM_API_KEY` in `.env.local`.
+
+`.env.local` overrides the shared `.env`, and it holds this machine's values:
+- `ALPHA_LLM_BACKEND=remote`
+- `ALPHA_LLM_URL`, pointing at that server
+- the key
+
+So the mind always thinks through that one llama-server and never loads a second model onto the GPU. Keep port 8080 closed on your router.
+
+With the cortex up, talk to Alpha in a second terminal:
 
 ```bash
-New-NetFirewallRule -DisplayName "Alpha cortex" -Direction Inbound -Protocol TCP -LocalPort 8080 -Profile Private -Action Allow
+.venv/Scripts/python Main.py
 ```
 
-**Mind machine** (the Dell): put these in its `.env.local`:
+Prove it:
 
 ```bash
-ALPHA_LLM_BACKEND=remote
-ALPHA_LLM_URL=http://Headless-X7:8080
-ALPHA_LLM_API_KEY=<the same key as the cortex machine>
+.venv/Scripts/python -m Proof run --trials 10
 ```
-
-Then run `Main.py` as usual. Keep port 8080 closed on your router: LAN traffic is plain HTTP, protected only by the key.
 
 ---
 
