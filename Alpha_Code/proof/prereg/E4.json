@@ -1,0 +1,64 @@
+{
+ "experiment": "E4",
+ "question": "Does a lesson persist independently of the cortex that formed it?",
+ "claim": "A lesson formed by one cortex is used by a different cortex: Alpha learns on a repo with cortex X and a different cortex Y, inheriting only Alpha's state, solves a new repo of the same family; rolling the lesson back removes the gain. Tested in both directions.",
+ "metric": "solved on repo B: the hidden regression test passes and every hidden feature test passes",
+ "primary": "per primary arm: alpha vs rolled_back, one-sided exact McNemar; Holm across primary arms",
+ "secondary": "per secondary arm: the same test, reported with Holm across secondary arms; never promotes a claim",
+ "alpha": 0.05,
+ "correction": "holm",
+ "minutes": 120.0,
+ "contestants": [
+  "alpha",
+  "rolled_back"
+ ],
+ "arms": [
+  {
+   "name": "qwen9_to_qwen4",
+   "family_a": "theme",
+   "family_b": "theme",
+   "seed_base": 17000,
+   "trials": 10,
+   "cortex_a": "qwen9",
+   "cortex_b": "qwen4",
+   "role": "primary"
+  },
+  {
+   "name": "qwen4_to_qwen9",
+   "family_a": "theme",
+   "family_b": "theme",
+   "seed_base": 18000,
+   "trials": 10,
+   "cortex_a": "qwen4",
+   "cortex_b": "qwen9",
+   "role": "primary"
+  }
+ ],
+ "organs": {
+  "project_memory": false,
+  "procedures": false,
+  "plasticity": true,
+  "world": false,
+  "imagination": false,
+  "inquiry": false,
+  "drives": false,
+  "reward": true,
+  "emotion": false,
+  "self_model": true,
+  "identity": false,
+  "agency": true
+ },
+ "cortex_settings": {
+  "max_tokens": 512,
+  "temperature": 0.2,
+  "budget_tokens": 12000,
+  "max_steps": 8,
+  "memory_chars": 1200,
+  "second_cortex": {
+   "url": "http://127.0.0.1:11434",
+   "model": "qwen3.5-4b-8k",
+   "min_reply_tokens": 4096
+  }
+ },
+ "written_at": "2026-11-10T18:26:21"
+}

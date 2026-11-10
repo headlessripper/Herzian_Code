@@ -1,0 +1,84 @@
+{
+ "experiment": "E3",
+ "question": "Does Plasticity replicate on substantially different repo families?",
+ "claim": "On each of three new task families (different domain, data type, mutation and layout), Alpha learns from failing on one repo and solves a different repo of the same family, and rolling the lesson back removes the gain.",
+ "metric": "solved on repo B: the hidden regression test passes and every hidden feature test passes",
+ "primary": "per primary arm: alpha vs rolled_back, one-sided exact McNemar; Holm across primary arms",
+ "secondary": "per secondary arm: the same test, reported with Holm across secondary arms; never promotes a claim",
+ "alpha": 0.05,
+ "correction": "holm",
+ "minutes": 150.0,
+ "contestants": [
+  "alpha",
+  "rolled_back"
+ ],
+ "arms": [
+  {
+   "name": "catalog",
+   "family_a": "catalog",
+   "family_b": "catalog",
+   "seed_base": 11000,
+   "trials": 10,
+   "cortex_a": "qwen9",
+   "cortex_b": "qwen9",
+   "role": "primary"
+  },
+  {
+   "name": "pipeline",
+   "family_a": "pipeline",
+   "family_b": "pipeline",
+   "seed_base": 12000,
+   "trials": 10,
+   "cortex_a": "qwen9",
+   "cortex_b": "qwen9",
+   "role": "primary"
+  },
+  {
+   "name": "roles",
+   "family_a": "roles",
+   "family_b": "roles",
+   "seed_base": 13000,
+   "trials": 10,
+   "cortex_a": "qwen9",
+   "cortex_b": "qwen9",
+   "role": "primary"
+  },
+  {
+   "name": "theme_to_new",
+   "family_a": "theme",
+   "family_b": "catalog,pipeline,roles",
+   "seed_base": 14000,
+   "trials": 12,
+   "cortex_a": "qwen9",
+   "cortex_b": "qwen9",
+   "role": "secondary"
+  }
+ ],
+ "organs": {
+  "project_memory": false,
+  "procedures": false,
+  "plasticity": true,
+  "world": false,
+  "imagination": false,
+  "inquiry": false,
+  "drives": false,
+  "reward": true,
+  "emotion": false,
+  "self_model": true,
+  "identity": false,
+  "agency": true
+ },
+ "cortex_settings": {
+  "max_tokens": 512,
+  "temperature": 0.2,
+  "budget_tokens": 12000,
+  "max_steps": 8,
+  "memory_chars": 1200,
+  "second_cortex": {
+   "url": "http://127.0.0.1:11434",
+   "model": "qwen3.5-4b-8k",
+   "min_reply_tokens": 4096
+  }
+ },
+ "written_at": "2026-11-10T18:26:19"
+}
