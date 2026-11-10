@@ -75,7 +75,7 @@ export function Dock({ sessionId }: { sessionId: string }) {
   }
 
   return (
-    <aside className="dock" aria-label="Panes" style={{ width: 460, flex: "none" }}>
+    <aside className="dock" aria-label="Panes" style={{ width: "clamp(300px, 36%, 560px)", flex: "none" }}>
       <EdgeGrip panel="dock" edge="left" />
       <div className="dock-tabs row" style={{ gap: 6 }}>
         <nav className="seg" aria-label="Panes">

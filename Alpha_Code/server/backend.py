@@ -22,6 +22,7 @@ from ..instruments import keys
 from ..instruments.agents import PRESET_AGENTS, SUBAGENTS_MAX, empty_agents
 from ..instruments.cortex import PRESETS, CortexError, OpenAICortex, make_cortex
 from ..instruments.mcp import MCPClient, MCPServerConfig
+from ..instruments.permissions import MODES
 from ..instruments.tools import CATALOG
 from ..organs.self import PRINCIPLES
 from ..organs.store import load_json, save_json
@@ -186,6 +187,8 @@ class Backend:
     def m_session_create(self, objective, project, cortexId, mode, constraints=None):
         if not os.path.isdir(project):
             raise RpcError(-32602, f"{project} is not a folder")
+        if mode not in MODES:
+            raise RpcError(-32602, f"unknown permission mode {mode!r}; one of {', '.join(MODES)}")
         known = self.m_project_constraints(project)
         s = Session(self, objective, os.path.abspath(project), cortexId, mode, known + list(constraints or []))
         for c in constraints or []:

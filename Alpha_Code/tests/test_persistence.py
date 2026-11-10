@@ -87,3 +87,13 @@ def test_a_damaged_session_file_is_skipped_not_fatal(tmp_path):
     b2 = _backend(tmp_path / "home")
     assert sid in b2.sessions and "broken" not in b2.sessions and "partial" not in b2.sessions
     assert sorted(os.listdir(d)) == sorted(["broken.json", "partial.json", f"{sid}.json"])
+
+
+def test_an_unknown_permission_mode_is_refused_at_create(tmp_path):
+    import pytest
+    from Alpha_Code.server.backend import RpcError
+    (tmp_path / "proj").mkdir()
+    b = _backend(tmp_path / "home")
+    with pytest.raises(RpcError):
+        b.m_session_create("x", str(tmp_path / "proj"), "llama-server", "ask")
+    assert b.sessions == {}

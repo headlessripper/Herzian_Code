@@ -112,3 +112,12 @@ def test_constraints_carry_to_the_next_session(server):
                                     "mode": "default", "constraints": ["Never edit vendor/"]})])
     out, _ = _rpc(port, [("project.constraints", {"project": str(tmp_path / "p2")})])
     assert out[0]["result"] == ["Never edit vendor/"]
+
+
+def test_port_probes_do_not_flood_the_log():
+    import logging
+    from Alpha_Code.server.app import ProbeFilter
+    f = ProbeFilter()
+    probe = logging.LogRecord("websockets.server", logging.ERROR, "", 0, "opening handshake failed", None, None)
+    real = logging.LogRecord("alpha.code.server", logging.ERROR, "", 0, "method %s failed", ("x",), None)
+    assert f.filter(probe) is False and f.filter(real) is True

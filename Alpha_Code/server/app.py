@@ -19,6 +19,16 @@ HOST = setting("ALPHA_AC_HOST", "127.0.0.1", "Address the Alpha Code sidecar lis
 PORT = setting("ALPHA_AC_PORT", 7841, "Port the Alpha Code sidecar listens on.")
 
 log = logging.getLogger("alpha.code.server")
+
+
+class ProbeFilter(logging.Filter):
+    """A bare TCP connect or HEAD request (the desktop app checking the port) is not an error."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        return record.getMessage() != "opening handshake failed"
+
+
+logging.getLogger("websockets.server").addFilter(ProbeFilter())
 APP_WIDE = ("session.summary", "task", "download", "settings.changed", "notify")
 
 
@@ -69,6 +79,7 @@ async def _handle(ws, backend: Backend, hub: Hub) -> None:
                 result = await asyncio.to_thread(backend.call, method, params)
                 reply = {"jsonrpc": "2.0", "id": rid, "result": result}
             except RpcError as e:
+                log.warning("method %s refused: %s", method, e)
                 reply = {"jsonrpc": "2.0", "id": rid, "error": {"code": e.code, "message": str(e)}}
             except Exception as e:                      # a bug in one method never kills the sidecar
                 log.exception("method %s failed", method)

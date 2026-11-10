@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { ForgeStage, ToolNode } from "@/contract/types";
 import { Icon, type IconName } from "@/lib/icons";
 import { Confirm } from "@/overlays/Confirm";
@@ -8,6 +8,7 @@ import { CanvasFrame } from "./CanvasFrame";
 import { gridAt } from "./layout";
 
 const TABS = ["Toolbox", "Forge", "Usage"] as const;
+const GAP = 30;
 type Tab = (typeof TABS)[number];
 
 export const LIFECYCLE: [ForgeStage, string][] = [
@@ -17,7 +18,7 @@ const BUILTIN_ICON: Record<string, IconName> = { edit: "file", shell: "terminal"
 const PLUGIN_ICON: Record<string, IconName> = { github: "github", aretlyx: "plug", postgres: "db" };
 const pct = (x: number | null) => (x == null ? "no track yet" : `${Math.round(x * 100)}% as predicted`);
 
-function ToolCard({ t, x, y, selected, onSelect }: { t: ToolNode; x: number; y: number; selected: boolean; onSelect: () => void }) {
+function ToolCard({ t, x, y, w = 290, selected, onSelect }: { t: ToolNode; x: number; y: number; w?: number; selected: boolean; onSelect: () => void }) {
   const cls = t.kind === "builtin" ? "" : t.stage === "retired" ? "rest" : t.kind;
   const icon: IconName = t.kind === "builtin" ? BUILTIN_ICON[t.id] ?? "blocks" : t.kind === "plugin" ? PLUGIN_ICON[t.id] ?? "plug" : "hammer";
   const color = t.stage === "retired" ? "var(--text-3)" : t.kind === "builtin" ? "var(--text-2)" : t.kind === "plugin" ? "var(--mind)" : t.kind === "trial" ? "var(--wait)" : "var(--acc)";
@@ -27,7 +28,7 @@ function ToolCard({ t, x, y, selected, onSelect }: { t: ToolNode; x: number; y: 
     : [t.tests ? `${t.tests[0]}/${t.tests[1]} tests` : "", t.kind === "trial" ? t.perms : `used ${t.uses} times`];
   return (
     <div className={`node ${cls}`} role="button" tabIndex={0} aria-label={`Select ${t.name}`} aria-pressed={selected} data-tool={t.id}
-      style={{ left: x, top: y, width: 290, cursor: "pointer", borderColor: selected ? "var(--acc-line)" : undefined }}
+      style={{ left: x, top: y, width: w, cursor: "pointer", borderColor: selected ? "var(--acc-line)" : undefined }}
       onClick={onSelect} onKeyDown={e => { if (e.key === "Enter") onSelect(); }}>
       <div className="nh"><span className="ic" style={{ color }}><Icon name={icon} size={16} /></span><span className="nn">{t.name}</span><span className="cx">{cx}</span></div>
       {t.kind !== "builtin" && t.kind !== "plugin" && t.note && <div className="nd">{t.note}</div>}
@@ -79,6 +80,15 @@ export function ToolsCanvas({ sessionId }: { sessionId: string }) {
   const setUi = useUi(s => s.set);
   const [tools, setTools] = useState<ToolNode[]>([]);
   const [tab, setTab] = useState<Tab>("Toolbox");
+  const board = useRef<HTMLDivElement>(null);
+  const [boardW, setBoardW] = useState(1000);
+  useEffect(() => {
+    const el = board.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(() => setBoardW(el.clientWidth));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
   const [sel, setSel] = useState<string | null>(null);
   const [approving, setApproving] = useState<ToolNode | null>(null);
   const load = useCallback(() => void c.call("tools.list", {}).then(setTools).catch(() => {}), [c]);
@@ -125,24 +135,27 @@ export function ToolsCanvas({ sessionId }: { sessionId: string }) {
   ) : <div className="placeholder">Pick a tool.</div>;
 
   const forgedCount = tools.filter(t => t.kind === "forged").length;
+  // Three columns that fit the board: cards shrink with the window instead of running off it.
+  const colW = Math.max(200, Math.min(290, Math.floor((boardW - 2 * 32 - 2 * GAP) / 3)));
+  const X = [32, 32 + colW + GAP, 32 + 2 * (colW + GAP)];
   return (
     <CanvasFrame title="Tools" sessionId={sessionId} tabs={TABS} tab={tab} onTab={setTab} inspector={inspector} selection={sel}
       live={<span className="pill" style={{ fontSize: 12.5 }}><span className="dot run" />{tools.length} tools &middot; {forgedCount} forged</span>}
       legend={[[{ background: "var(--text-2)" }, "built in"], [{ background: "var(--acc)" }, "forged"], [{ background: "var(--mind)" }, "plugin"], [{ border: "1.5px dashed var(--wait)" }, "on trial"]]}>
-      <div className="board" style={{ overflow: "auto" }}>
+      <div className="board" ref={board} style={{ overflow: "auto" }}>
         {tab === "Toolbox" && (
           <>
             <div className="label" style={{ position: "absolute", left: 32, top: 24 }}>Built in</div>
-            <div className="label" style={{ position: "absolute", left: 352, top: 24 }}>Forged by Alpha</div>
-            <div className="label" style={{ position: "absolute", left: 672, top: 24 }}>Plugins and connectors</div>
-            {used.map((t, i) => <ToolCard key={t.id} t={t} {...gridAt(i, 1, 32, 50, 0, 90)} selected={t === selected} onSelect={() => setSel(t.id)} />)}
+            <div className="label" style={{ position: "absolute", left: X[1], top: 24 }}>Forged by Alpha</div>
+            <div className="label" style={{ position: "absolute", left: X[2], top: 24 }}>Plugins and connectors</div>
+            {used.map((t, i) => <ToolCard key={t.id} t={t} {...gridAt(i, 1, X[0], 50, 0, 90)} w={colW} selected={t === selected} onSelect={() => setSel(t.id)} />)}
             {quiet.length > 0 && <div className="muted" style={{ position: "absolute", left: 36, top: 50 + used.length * 90 + 4, fontSize: 12 }}>+ {quiet.length} more: {quiet.map(t => t.name).join(", ")}</div>}
-            {forged.map((t, i) => <ToolCard key={t.id} t={t} {...gridAt(i, 1, 352, 50, 0, 130)} selected={t === selected} onSelect={() => setSel(t.id)} />)}
-            {plugins.map((t, i) => <ToolCard key={t.id} t={t} {...gridAt(i, 1, 672, 50, 0, 90)} selected={t === selected} onSelect={() => setSel(t.id)} />)}
-            <button type="button" className="chip dash" style={{ position: "absolute", left: 672, top: 50 + plugins.length * 90 + 2, width: 290, justifyContent: "center" }}
+            {forged.map((t, i) => <ToolCard key={t.id} t={t} {...gridAt(i, 1, X[1], 50, 0, 130)} w={colW} selected={t === selected} onSelect={() => setSel(t.id)} />)}
+            {plugins.map((t, i) => <ToolCard key={t.id} t={t} {...gridAt(i, 1, X[2], 50, 0, 90)} w={colW} selected={t === selected} onSelect={() => setSel(t.id)} />)}
+            <button type="button" className="chip dash" style={{ position: "absolute", left: X[2], top: 50 + plugins.length * 90 + 2, width: colW, justifyContent: "center" }}
               onClick={() => setUi({ settingsTab: "customize" })}><Icon name="plus" size={14} /> Add a connector or plugin</button>
             {trial && (
-              <div className="zone" style={{ left: 32, top: Math.max(590, 50 + forged.length * 130 + 20), width: 930, borderStyle: "solid", background: "var(--panel)" }}>
+              <div className="zone" style={{ left: X[0], top: Math.max(590, 50 + forged.length * 130 + 20), width: 3 * colW + 2 * GAP, borderStyle: "solid", background: "var(--panel)" }}>
                 <div className="row"><span className="label">The forge &middot; {trial.name}</span>
                   <span className="muted" style={{ fontSize: 12.5, marginLeft: "auto" }}>A forged tool stays in the sandbox until its tests pass and you approve it.</span></div>
                 <div style={{ marginTop: 22 }}>{tab === "Toolbox" && <ForgeSummary t={trial} />}</div>
