@@ -8,6 +8,7 @@ import { ChangesPane } from "./ChangesPane";
 import { FilesPane } from "./FilesPane";
 import { SideChatPane } from "./SideChatPane";
 import { TasksPane } from "./TasksPane";
+import { TerminalPane } from "./TerminalPane";
 
 export const PANE_META: Record<PaneId, [string, IconName]> = {
   terminal: ["Terminal", "terminal"], changes: ["Changes", "diff"], browser: ["Browser", "globe"],
@@ -21,6 +22,7 @@ export function Pane({ pane, sessionId }: { pane: PaneId; sessionId: string }) {
     : pane === "tasks" ? <TasksPane sessionId={sessionId} />
     : pane === "sidechat" ? <SideChatPane sessionId={sessionId} />
     : pane === "files" ? <FilesPane sessionId={sessionId} />
+    : pane === "terminal" ? <TerminalPane sessionId={sessionId} />
     : <div className="placeholder">{label}</div>;
   return <section className="col pane" aria-label={`${label} pane`} style={{ flex: 1, minHeight: 0 }}>{body}</section>;
 }

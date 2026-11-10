@@ -3,6 +3,7 @@
 
 pub mod folders;
 pub mod fs;
+pub mod pty;
 
 pub fn run() {
   let mut builder = tauri::Builder::default();
@@ -20,6 +21,13 @@ pub fn run() {
     .plugin(tauri_plugin_opener::init())
     .plugin(tauri_plugin_dialog::init())
     .manage(folders::Folders::default())
+    .manage(pty::Ptys::default())
+    .on_window_event(|w, e| {
+      if let tauri::WindowEvent::Destroyed = e {
+        use tauri::Manager;
+        pty::close_for_window(w.app_handle(), w.label());
+      }
+    })
     .setup(|app| {
       folders::restore(app.handle());
       if cfg!(debug_assertions) {
@@ -30,6 +38,7 @@ pub fn run() {
     .invoke_handler(tauri::generate_handler![
       folders::folders_list, folders::folders_add, folders::folders_set_access, folders::folders_remove, folders::folders_pin,
       fs::fs_tree, fs::fs_read, fs::fs_reveal,
+      pty::pty_open, pty::pty_write, pty::pty_resize, pty::pty_close,
     ])
     .run(tauri::generate_context!())
     .expect("error while running Alpha Code");

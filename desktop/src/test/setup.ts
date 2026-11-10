@@ -7,3 +7,21 @@ console.error = (...args: unknown[]) => {
   if (typeof args[0] === "string" && args[0].includes("not wrapped in act(")) return;
   error(...args);
 };
+
+// xterm.js draws on a canvas jsdom does not have. Tests get a stand-in that records what was written.
+export const xtermWrites: string[] = [];
+(globalThis as { __xtermWrites?: string[] }).__xtermWrites = xtermWrites;
+vi.mock("@xterm/xterm", () => ({
+  Terminal: class {
+    cols = 80;
+    rows = 24;
+    open() {}
+    loadAddon() {}
+    write(s: string) { ((globalThis as { __xtermWrites?: string[] }).__xtermWrites ??= []).push(s); }
+    onData() { return { dispose() {} }; }
+    focus() {}
+    dispose() {}
+  },
+}));
+vi.mock("@xterm/addon-fit", () => ({ FitAddon: class { fit() {} } }));
+vi.mock("@xterm/xterm/css/xterm.css", () => ({}));
