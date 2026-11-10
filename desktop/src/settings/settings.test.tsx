@@ -50,6 +50,26 @@ test("backend may narrow a permission setting", async () => {
   expect(screen.queryByText("Alpha tried to change a permission setting; it was ignored")).toBeNull();
 });
 
+test("the backend cannot widen through an unknown value, an inverse setting, or a locked row", async () => {
+  await openSettings();
+  const start = { "code.permissionMode": "default", "code.worktree": true, "code.alwaysAsk": ["git push", "rm"],
+    "capabilities.systemSettings": false, "capabilities.webLearning": false, "capabilities.forge": false };
+  act(() => useSettings.setState({ values: { ...start } }));
+  const tries: [string, unknown][] = [["code.permissionMode", "bypass"], ["code.worktree", false], ["code.alwaysAsk", ["git push"]],
+    ["capabilities.systemSettings", true], ["capabilities.webLearning", true], ["capabilities.forge", true]];
+  for (const [key, value] of tries) act(() => useSettings.getState().apply({ type: "settings.changed", key, value: value as never }));
+  expect(useSettings.getState().values).toEqual(start);
+});
+
+test("the backend may still narrow those", async () => {
+  await openSettings();
+  act(() => useSettings.setState({ values: { "code.worktree": false, "code.alwaysAsk": ["git push"], "capabilities.webLearning": true } }));
+  act(() => useSettings.getState().apply({ type: "settings.changed", key: "code.worktree", value: true }));
+  act(() => useSettings.getState().apply({ type: "settings.changed", key: "code.alwaysAsk", value: ["git push", "rm"] }));
+  act(() => useSettings.getState().apply({ type: "settings.changed", key: "capabilities.webLearning", value: false }));
+  expect(useSettings.getState().values).toEqual({ "code.worktree": true, "code.alwaysAsk": ["git push", "rm"], "capabilities.webLearning": false });
+});
+
 test("a widening set needs confirmation", async () => {
   await openSettings();
   await waitFor(() => expect(useSettings.getState().loaded).toBe(true));

@@ -20,6 +20,11 @@ export const env = {
   MEM3D_NODE_SIZE: num(e.VITE_ALPHA_CODE_MEM3D_NODE_SIZE, 3),
   MEM3D_COOLDOWN: num(e.VITE_ALPHA_CODE_MEM3D_COOLDOWN, 200),
   MEM3D_COOLDOWN_LARGE: num(e.VITE_ALPHA_CODE_MEM3D_COOLDOWN_LARGE, 80),
+  /** Above this many memories the 3D graph draws lighter: coarse spheres, no particles, a short layout. */
+  MEM3D_LARGE: num(e.VITE_ALPHA_CODE_MEM3D_LARGE, 1500),
+  /** Sphere detail (segments) for a normal and a large memory. */
+  MEM3D_RESOLUTION: num(e.VITE_ALPHA_CODE_MEM3D_RESOLUTION, 16),
+  MEM3D_RESOLUTION_LARGE: num(e.VITE_ALPHA_CODE_MEM3D_RESOLUTION_LARGE, 6),
   MEM3D_FOCUS_DISTANCE: num(e.VITE_ALPHA_CODE_MEM3D_FOCUS_DISTANCE, 180),
   MEM3D_FLY_MS: num(e.VITE_ALPHA_CODE_MEM3D_FLY_MS, 900),
   /** How many memories carry a label from the start (the strongest), and how long a label may run. */

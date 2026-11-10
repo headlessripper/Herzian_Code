@@ -20,6 +20,8 @@ export interface SettingDef {
   later?: boolean;
   /** Turning it up lets Alpha do more without asking: Nate confirms it, and the backend can never do it. */
   widens?: boolean;
+  /** For a `widens` row: turning it off, or taking items out of the list, is what lets Alpha do more. */
+  inverse?: boolean;
   /** Shown, never changeable. */
   locked?: boolean;
   /** Stored on this computer, not in the backend. */
@@ -36,12 +38,12 @@ export const SETTINGS: SettingDef[] = [
   { key: "code.routeSpecialists", tab: "code", section: "Cortex", label: "Route specialists by track record", hint: "Each specialty goes to the cortex that has done it best", type: "switch" },
   { key: "code.frontier", tab: "code", section: "Cortex", label: "Frontier cortex", hint: "Claude, for pre-production testing once deployed on Aretlyx", type: "switch", later: true },
   { key: "code.permissionMode", tab: "code", section: "Sessions", label: "Default permission mode", hint: "Accept edits still asks for installs, pushes and anything outside the worktree", type: "seg", options: ["Plan", "Ask first", "Accept edits"], values: ["plan", "default", "accept-edits"], widens: true },
-  { key: "code.worktree", tab: "code", section: "Sessions", label: "A worktree for every session", hint: "Each job gets its own branch; your checkout stays untouched", type: "switch" },
+  { key: "code.worktree", tab: "code", section: "Sessions", label: "A worktree for every session", hint: "Each job gets its own branch; your checkout stays untouched", type: "switch", widens: true, inverse: true },
   { key: "code.branchPrefix", tab: "code", section: "Sessions", label: "Branch prefix", type: "text" },
   { key: "code.budgets", tab: "code", section: "Sessions", label: "Budgets per job", hint: "Alpha stops and asks when one runs out", type: "list" },
   { key: "code.autoArchive", tab: "code", section: "Sessions", label: "Auto-archive", hint: "A day after its changes are on the ground or merged", type: "switch" },
   { key: "code.allowedCommands", tab: "code", section: "Commands", label: "Allowed without asking", type: "list", widens: true },
-  { key: "code.alwaysAsk", tab: "code", section: "Commands", label: "Always ask", type: "list" },
+  { key: "code.alwaysAsk", tab: "code", section: "Commands", label: "Always ask", type: "list", widens: true, inverse: true },
   { key: "code.shell", tab: "code", section: "Commands", label: "Terminal shell", hint: "For the Terminal pane and the shell tool", type: "select", options: ["PowerShell 7", "Windows PowerShell", "Command Prompt"] },
   { key: "code.allowedSites", tab: "code", section: "Tools", label: "Allowed sites", hint: "The browser pane opens these without asking", type: "list", widens: true },
   { key: "code.keepCookies", tab: "code", section: "Tools", label: "Keep cookies", hint: "Per session, or shared by every session's browser", type: "seg", options: ["Per session", "Shared"], values: ["session", "shared"] },
@@ -77,8 +79,8 @@ export const SETTINGS: SettingDef[] = [
   { key: "capabilities.internetInFiles", tab: "capabilities", section: "Files and computer use", label: "Use the internet while making files", type: "switch", widens: true },
   { key: "capabilities.downloadSites", tab: "capabilities", section: "Files and computer use", label: "Allowed download sites", type: "list", widens: true },
   { key: "capabilities.specialists", tab: "capabilities", section: "Mind", label: "Specialists", hint: "At most this many at once", type: "switch" },
-  { key: "capabilities.forge", tab: "capabilities", section: "Mind", label: "Forge tools", hint: "New tools stay in the sandbox until you approve them", type: "switch" },
-  { key: "capabilities.webLearning", tab: "capabilities", section: "Mind", label: "Learn from the web", hint: "Reads docs it needs and keeps where it read them", type: "switch" },
+  { key: "capabilities.forge", tab: "capabilities", section: "Mind", label: "Forge tools", hint: "New tools stay in the sandbox until you approve them", type: "switch", widens: true },
+  { key: "capabilities.webLearning", tab: "capabilities", section: "Mind", label: "Learn from the web", hint: "Reads docs it needs and keeps where it read them", type: "switch", widens: true },
   { key: "capabilities.sleep", tab: "capabilities", section: "Mind", label: "Sleep", hint: "Consolidates memory overnight", type: "switch" },
 
   // Your Alpha
@@ -109,15 +111,19 @@ export const SETTING = Object.fromEntries(SETTINGS.map(d => [d.key, d])) as Reco
 /** The stored value of option `i`. */
 export const optionValue = (d: SettingDef, i: number) => d.values?.[i] ?? d.options?.[i] ?? "";
 
-/** True when going from `from` to `to` lets Alpha do more without asking. */
+/** True when going from `from` to `to` lets Alpha do more without asking. A locked row never changes, and a value
+ * the row does not know counts as widening, so the backend cannot slip past the guard with one. */
 export function widens(key: string, from: SettingValue | undefined, to: SettingValue): boolean {
   const d = SETTING[key];
-  if (!d?.widens) return false;
-  if (typeof to === "boolean") return to && from !== true;
+  if (!d) return false;
+  if (d.locked) return JSON.stringify(from) !== JSON.stringify(to);
+  if (!d.widens) return false;
+  if (typeof to === "boolean") return d.inverse ? !to && from !== false : to && from !== true;
   if (Array.isArray(to)) {
     const before = Array.isArray(from) ? from : [];
-    return to.some(x => !before.includes(x));
+    return d.inverse ? before.some(x => !to.includes(x)) : to.some(x => !before.includes(x));
   }
   const order = d.values ?? d.options ?? [];
-  return order.indexOf(String(to)) > order.indexOf(String(from ?? ""));
+  const i = order.indexOf(String(to));
+  return i < 0 || i > order.indexOf(String(from ?? ""));
 }

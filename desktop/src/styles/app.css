@@ -21,7 +21,7 @@ button.proj { width: 100%; text-align: left; color: var(--text); font-family: va
 
 .menu { position: fixed; z-index: 60; min-width: 170px; padding: 6px; background: var(--panel); border: 1px solid var(--frame);
   border-radius: 12px; box-shadow: var(--lift); display: flex; flex-direction: column; }
-.menu button { border: 0; background: none; text-align: left; padding: 8px 10px; border-radius: 8px; color: var(--text-2); font: 13px var(--sans); cursor: pointer; }
+.menu button { display: flex; align-items: center; gap: 8px; border: 0; background: none; text-align: left; padding: 8px 10px; border-radius: 8px; color: var(--text-2); font: 13px var(--sans); cursor: pointer; }
 .menu button:hover { background: var(--hover); color: var(--text); }
 .menu .danger { color: var(--bad); }
 
@@ -209,3 +209,9 @@ html[data-dock="bottom"] .work > .dock > .edge-grip { display: none; }
   background: color-mix(in srgb, var(--panel) 88%, transparent); border: 1px solid var(--line-2); }
 .mem-label.hid { visibility: hidden; opacity: 0; }
 html[data-motion="reduced"] .mem-label { transition: none; }
+
+/* Window controls for a frameless window with no bubble (bubble off, or a pane in its own window). */
+.winctl { position: fixed; top: 8px; right: 10px; z-index: 60; display: flex; gap: 2px; padding: 3px; border-radius: 10px;
+  background: color-mix(in srgb, var(--panel) 92%, transparent); border: 1px solid var(--line-2); }
+.winctl [data-tauri-drag-region] { cursor: grab; }
+.winctl .danger:hover { color: var(--bad); }

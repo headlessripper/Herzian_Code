@@ -107,7 +107,9 @@ export function Dock({ sessionId }: { sessionId: string }) {
       {menu && (
         <div className="menu" role="menu" style={{ left: menu.x, top: menu.y }} onClick={e => e.stopPropagation()}>
           <button type="button" role="menuitem" disabled={menu.pane === activePane} onClick={() => { set({ split: menu.pane }); setMenu(null); }}>Split</button>
-          <button type="button" role="menuitem" onClick={() => { void openPaneWindow(menu.pane, sessionId); setMenu(null); }}>Open in its own window</button>
+          {/* The browser's page is a child of the main window; it cannot follow the pane into another one. */}
+          <button type="button" role="menuitem" disabled={menu.pane === "browser"} title={menu.pane === "browser" ? "The browser stays in the main window" : undefined}
+            onClick={() => { void openPaneWindow(menu.pane, sessionId); setMenu(null); }}>Open in its own window</button>
         </div>
       )}
     </aside>

@@ -78,6 +78,20 @@ test("reconnect re-sends events.subscribe", async () => {
   expect(t.last()).toMatchObject({ method: "events.subscribe", params: { sessionId: "csv" } });
 });
 
+test("reconnect re-sends every subscription, not just the last", async () => {
+  const t = new FakeTransport(); const c = new RpcClient(t);
+  t.setState("open");
+  for (const params of [{}, { sessionId: "csv" }]) {
+    const p = c.call("events.subscribe", params);
+    t.push(JSON.stringify({ jsonrpc: "2.0", id: t.last().id, result: {} }));
+    await p;
+  }
+  const before = t.sent.length;
+  t.setState("closed"); t.setState("open");
+  const replayed = t.sent.slice(before).map(s => JSON.parse(s)).filter(m => m.method === "events.subscribe").map(m => m.params);
+  expect(replayed).toEqual(expect.arrayContaining([{}, { sessionId: "csv" }]));
+});
+
 test("garbage frame is ignored", () => {
   const t = new FakeTransport(); new RpcClient(t);
   expect(() => t.push("not json")).not.toThrow();

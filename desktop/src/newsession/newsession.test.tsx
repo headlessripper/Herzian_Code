@@ -2,7 +2,12 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import { useUi } from "@/store/ui";
-import { renderApp, spyOnCall } from "@/test/harness";
+import { useSettings } from "@/store/settings";
+import { renderApp, spyOnCall, transport } from "@/test/harness";
+
+vi.mock("@/native/folders", () => ({
+  foldersList: vi.fn(async () => [{ path: "C:\\code\\newproj", access: "run", pinned: false }]),
+}));
 
 async function openNew() {
   renderApp();
@@ -35,6 +40,37 @@ describe("new session", () => {
     fireEvent.change(screen.getByLabelText("Objective"), { target: { value: "Tidy the config" } });
     fireEvent.click(screen.getByRole("button", { name: "Start" }));
     await waitFor(() => expect(create).toHaveBeenCalledWith(expect.objectContaining({ project: "Alpha_Project", constraints: ["LF line endings"] })));
+  });
+
+  it("a folder added in This PC is a project you can start in, with no sessions yet", async () => {
+    await openNew();
+    const create = spyOnCall("session.create");
+    fireEvent.click(await screen.findByRole("button", { name: /^Choose project/ }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "newproj" }));
+    fireEvent.change(screen.getByLabelText("Objective"), { target: { value: "First job" } });
+    fireEvent.click(screen.getByRole("button", { name: "Start" }));
+    await waitFor(() => expect(create).toHaveBeenCalledWith(expect.objectContaining({ project: "newproj" })));
+  });
+
+  it("starts with the default permission mode and cortex from Settings", async () => {
+    await openNew();
+    await waitFor(() => expect(useSettings.getState().loaded).toBe(true));
+    act(() => useSettings.setState(s => ({ values: { ...s.values, "code.permissionMode": "plan", "code.defaultCortex": "qwen3:8b" } })));
+    const create = spyOnCall("session.create");
+    expect(await screen.findByRole("button", { name: "Permission mode: Plan" })).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Objective"), { target: { value: "Plan it" } });
+    fireEvent.click(screen.getByRole("button", { name: "Start" }));
+    await waitFor(() => expect(create).toHaveBeenCalledWith(expect.objectContaining({ mode: "plan", cortexId: "qwen3:8b" })));
+  });
+
+  it("if Start fails the objective stays and says why", async () => {
+    await openNew();
+    fireEvent.change(screen.getByLabelText("Objective"), { target: { value: "Keep me" } });
+    await screen.findByRole("button", { name: "Switch cortex" });
+    act(() => transport.setState("closed"));
+    fireEvent.click(screen.getByRole("button", { name: "Start" }));
+    expect(await screen.findByRole("alert")).toBeInTheDocument();
+    expect(screen.getByLabelText("Objective")).toHaveValue("Keep me");
   });
 
   it("empty objective keeps Start disabled", async () => {

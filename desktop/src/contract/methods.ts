@@ -58,6 +58,7 @@ export interface Methods {
   "identity.get": [Empty, Identity];
   "connectors.list": [Empty, Connector[]];
   "connectors.toggle": [{ id: string; enabled: boolean }, Empty];
+  /** Adds a subscription: `{}` for app-wide events, `{ sessionId }` for one session's. Subscriptions add up; none replaces another. */
   "events.subscribe": [{ sessionId?: string }, Empty];
 }
 

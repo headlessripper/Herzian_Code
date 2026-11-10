@@ -53,10 +53,12 @@ class RO { observe() {} disconnect() {} unobserve() {} }
 beforeEach(() => { vi.stubGlobal("ResizeObserver", RO); fg.acc = {}; fg.nodes = []; });
 
 // What a person reads: the text, plus the placeholders of empty fields.
+/** Canvases load lazily; under a full parallel run that can take a few seconds. */
+const SLOW = 5000;
 const text = () => [document.body.textContent ?? "", ...[...document.querySelectorAll<HTMLInputElement>("input[placeholder],textarea[placeholder]")].map(i => i.placeholder)]
   .join(" ").replace(/\s+/g, " ");
 async function expectStrings(...want: string[]) {
-  await waitFor(() => { for (const w of want) expect(text()).toContain(w); });
+  await waitFor(() => { for (const w of want) expect(text()).toContain(w); }, { timeout: SLOW });
 }
 
 interface Board { theme?: Theme; stage?: "mid" | "done"; route?: "new" | "session" | "agents" | "memory" | "tools"; pane?: PaneId;
@@ -84,7 +86,7 @@ const BOARDS: [string, Board, [string, string, string]][] = [
   ["EmptyTide", { route: "new", theme: "tide" }, ["Done when: tests pass", "or clone from GitHub", "Themes"]],
   ["Agents", { route: "agents" }, ["The team", "Resting ground", "Holds the mission. Sent out two questions and reads what comes back."]],
   ["Memory", { route: "memory", then: async () => {
-    await waitFor(() => expect(fg.nodes.length).toBeGreaterThan(0));
+    await waitFor(() => expect(fg.nodes.length).toBeGreaterThan(0), { timeout: SLOW });
     act(() => (fg.acc.onNodeClick as (n: MemNode) => void)(fg.nodes.find(n => n.id === "m-lf")!));
   } }, ["Why Alpha believes this", "Changed over time", "Every node keeps where it came from."]],
   ["Tools", { route: "tools" }, ["Forged by Alpha", "Plugins and connectors", "Hostile CSV: quoted newlines, BOMs, mixed endings"]],

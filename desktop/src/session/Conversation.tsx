@@ -35,10 +35,16 @@ export function Conversation({ session, footer }: { session: Session; footer?: R
     go({ view: "session", id: r.id });
   };
 
-  // Esc denies the open ask (a dialog on top takes Esc for itself first).
+  // Esc denies the open ask, but only a bare Esc: one that closes a dialog, overlay or bubble panel, or leaves a field,
+  // belongs to that, and a deny cannot be taken back.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape" || document.querySelector(".confirm")) return;
+      if (e.key !== "Escape" || e.defaultPrevented) return;
+      if (document.querySelector(".confirm, [role=dialog], [role=menu], [role=toolbar][aria-label=Screenshot]")) return;
+      const ui = useUi.getState();
+      if (ui.settingsTab || ui.overlay || ui.panel) return;
+      const t = e.target as HTMLElement | null;
+      if (t && t !== document.body && (t.matches?.("input, textarea, select, [contenteditable=true]") ?? false)) return;
       const ask = [...session.turns].reverse().find(t => t.kind === "ask" && !t.answered);
       if (ask && ask.kind === "ask") void answerAsk(c, id, ask.askId, "deny").catch(() => {});
     };

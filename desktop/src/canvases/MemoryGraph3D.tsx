@@ -52,7 +52,7 @@ export function MemoryGraph3D({ nodes, edges, sel, recalled, highlight, onSelect
     const el = box.current;
     if (!el) return;
     const g = new ForceGraph3D(el, { controlType: "orbit" });
-    g.showNavInfo(false).enableNodeDrag(false).nodeRelSize(env.MEM3D_NODE_SIZE).nodeOpacity(0.95).nodeResolution(16).linkOpacity(env.MEM3D_LINK_OPACITY)
+    g.showNavInfo(false).enableNodeDrag(false).nodeRelSize(env.MEM3D_NODE_SIZE).nodeOpacity(0.95).linkOpacity(env.MEM3D_LINK_OPACITY)
       .nodeLabel(n => tooltip(n as MemNode))
       .onNodeClick(n => pick.current((n as N).id))
       .onBackgroundClick(() => pick.current(null))
@@ -106,7 +106,9 @@ export function MemoryGraph3D({ nodes, edges, sel, recalled, highlight, onSelect
     });
     objs.current = keep;
     const links: L[] = edges.filter(e => e.a !== e.b && keep.has(e.a) && keep.has(e.b)).map(e => ({ source: e.a, target: e.b }));
-    g.cooldownTicks(ns.length > 2000 ? env.MEM3D_COOLDOWN_LARGE : env.MEM3D_COOLDOWN);
+    // A large memory draws lighter, so it still turns smoothly on a small GPU: coarse spheres and a short layout.
+    const large = ns.length > env.MEM3D_LARGE;
+    g.cooldownTicks(large ? env.MEM3D_COOLDOWN_LARGE : env.MEM3D_COOLDOWN).nodeResolution(large ? env.MEM3D_RESOLUTION_LARGE : env.MEM3D_RESOLUTION);
     g.graphData({ nodes: ns, links });
   }, [nodes, edges]);
 
@@ -133,7 +135,8 @@ export function MemoryGraph3D({ nodes, edges, sel, recalled, highlight, onSelect
       // With a memory selected, the threads that do not touch it step back.
       .linkColor(l => (sel && !touches(l as L) ? fade(thread, 0.18) : thread))
       .linkDirectionalParticleColor(() => acc)
-      .linkDirectionalParticles(l => (touches(l as L) || (recalled.has(idOf((l as L).source)) && recalled.has(idOf((l as L).target))) ? 3 : 0))
+      // Moving particles cost a draw each frame; a large memory goes without them.
+      .linkDirectionalParticles(l => (nodes.length <= env.MEM3D_LARGE && (touches(l as L) || (recalled.has(idOf((l as L).source)) && recalled.has(idOf((l as L).target)))) ? 3 : 0))
       .linkDirectionalParticleWidth(1.8);
 
     // Labels from the start: the strongest memories, plus the selected one, its neighbours and what is recalled now.

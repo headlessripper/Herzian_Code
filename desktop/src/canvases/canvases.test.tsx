@@ -3,6 +3,8 @@ import type { MemNode } from "@/contract/types";
 import { useAppearance } from "@/store/settings";
 import { useUi } from "@/store/ui";
 import { renderApp, spyOnCall } from "@/test/harness";
+import { render } from "@testing-library/react";
+import { MemoryGraph3D } from "./MemoryGraph3D";
 
 // The 3D memory graph draws with WebGL, which jsdom lacks. The stand-in keeps what the canvas hands it.
 type Fg = { data: { nodes: MemNode[]; links: { source: string; target: string }[] }; acc: Record<string, unknown>; camera: unknown[] };
@@ -209,5 +211,15 @@ describe("memory canvas", () => {
     const touches = (l: { source: MemNode | string; target: MemNode | string }) => [l.source, l.target].some(e => (typeof e === "string" ? e : e.id) === "m-lf");
     const near = lastFg().data.links.find(touches)!, far = lastFg().data.links.find(l => !touches(l))!;
     expect(color(near)).not.toBe(color(far));
+  });
+
+  it("a graph of thousands of memories draws lighter: coarse spheres, no particles", async () => {
+    const many: MemNode[] = Array.from({ length: 5000 }, (_, i) => ({ id: `n${i}`, label: `memory ${i}`, kind: "fact", source: "told", strength: (i % 100) / 100, stale: false, born: "2026-10-01" }));
+    const edges = many.slice(1).map((n, i) => ({ a: many[i].id, b: n.id }));
+    render(<MemoryGraph3D nodes={many} edges={edges} sel="n1" recalled={new Set(["n1", "n2"])} highlight="recalled" onSelect={() => {}} />);
+    await waitFor(() => expect(shownNodes()).toHaveLength(5000));
+    expect(lastFg().acc.nodeResolution as number).toBeLessThanOrEqual(8);
+    const particles = lastFg().acc.linkDirectionalParticles as (l: { source: string; target: string }) => number;
+    expect(particles({ source: "n1", target: "n2" })).toBe(0);
   });
 });

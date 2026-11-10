@@ -6,6 +6,7 @@ import { keepAwake, onAwakeReleased } from "@/native/awake";
 import { isTauri } from "@/native/tauri";
 import { useSessions } from "@/store/sessions";
 import { useUi, type BubblePanel } from "@/store/ui";
+import { WindowControls } from "@/shell/WindowControls";
 import { BridgePanel } from "./BridgePanel";
 import { DownloadsPanel } from "./DownloadsPanel";
 import { ringState, type Ring } from "./ring";
@@ -167,7 +168,8 @@ export function WindowBubble() {
   const at = (i: number) => { const a = facing - arc / 2 + (arc / Math.max(1, items - 1)) * i; return { x: Math.cos(a) * radius, y: Math.sin(a) * radius }; };
   const panelTop = Math.min(Math.max(top - 40, EDGE), Math.max(EDGE, window.innerHeight - PANEL_H));
 
-  if (!shown) return null;
+  // With the bubble off, the window keeps its controls in a small strip instead.
+  if (!shown) return <TopLayer><WindowControls /></TopLayer>;
   return (
     <TopLayer>
       {desktop && !maximized && <div aria-hidden className="window-frame" />}

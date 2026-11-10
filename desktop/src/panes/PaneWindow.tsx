@@ -5,6 +5,7 @@ import { useSessions } from "@/store/sessions";
 import type { PaneId } from "@/store/ui";
 import { PANES } from "@/store/ui";
 import { Banner } from "@/shell/Banner";
+import { WindowControls } from "@/shell/WindowControls";
 import { Pane } from "./Dock";
 
 /** A pane in its own window (?pane=<id>&session=<id>): just that pane, kept live. */
@@ -21,6 +22,7 @@ export function PaneWindow({ pane, sessionId }: { pane: PaneId; sessionId: strin
         <aside className="dock" style={{ flex: 1, borderLeft: 0 }}><Pane pane={pane} sessionId={sessionId} /></aside>
       </div>
       <Banner />
+      <WindowControls />
     </>
   );
 }

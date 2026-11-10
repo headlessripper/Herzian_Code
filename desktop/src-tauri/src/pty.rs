@@ -10,7 +10,8 @@ use std::sync::Mutex;
 
 use portable_pty::{native_pty_system, ChildKiller, CommandBuilder, MasterPty, PtySize};
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, Manager, State, Window};
+use tauri::ipc::Channel;
+use tauri::{AppHandle, Manager, State, Window};
 
 use crate::folders::{check_in, Access, Folder, Folders};
 
@@ -42,13 +43,12 @@ impl PtyEntry {
 #[derive(Default)]
 pub struct Ptys(pub Mutex<HashMap<String, PtyEntry>>);
 
+/// What a terminal sends the window: output, then its exit code.
 #[derive(Clone, Serialize)]
-struct Data {
-  data: String,
-}
-#[derive(Clone, Serialize)]
-struct Exit {
-  code: i32,
+#[serde(tag = "kind", rename_all = "lowercase")]
+pub enum PtyEvent {
+  Data { data: String },
+  Exit { code: i32 },
 }
 
 fn command(shell: &str, cwd: &Path) -> Result<CommandBuilder, String> {
@@ -141,16 +141,17 @@ pub fn spawn(
 static NEXT: AtomicU64 = AtomicU64::new(1);
 
 #[tauri::command]
-pub fn pty_open(app: AppHandle, window: Window, state: State<'_, Ptys>, cwd: String, shell: String, cols: u16, rows: u16) -> Result<String, String> {
+pub fn pty_open(app: AppHandle, window: Window, state: State<'_, Ptys>, cwd: String, shell: String, cols: u16, rows: u16,
+  on_event: Channel<PtyEvent>) -> Result<String, String> {
   let folders = app.state::<Folders>().0.lock().map_err(|e| e.to_string())?.clone();
   let id = format!("t{}", NEXT.fetch_add(1, Ordering::SeqCst));
-  let (a, b) = (app.clone(), app.clone());
-  let (data_ev, exit_ev) = (format!("pty://{id}"), format!("pty-exit://{id}"));
+  // Output goes over a channel the window made before calling: an event emitted before its listener
+  // attached would be dropped, and ConPTY waits on the reply to its first cursor query.
+  let (a, b) = (on_event.clone(), on_event);
   let target = window.label().to_string();
-  let (t1, t2) = (target.clone(), target.clone());
   let entry = spawn(&folders, &cwd, &shell, cols, rows, &target,
-    move |data| { let _ = a.emit_to(t1.as_str(), &data_ev, Data { data }); },
-    move |code| { let _ = b.emit_to(t2.as_str(), &exit_ev, Exit { code }); })?;
+    move |data| { let _ = a.send(PtyEvent::Data { data }); },
+    move |code| { let _ = b.send(PtyEvent::Exit { code }); })?;
   state.0.lock().map_err(|e| e.to_string())?.insert(id.clone(), entry);
   Ok(id)
 }
@@ -257,5 +258,11 @@ mod tests {
     assert_eq!(decode(&mut p, &bytes[..2]), "a");
     assert_eq!(decode(&mut p, &bytes[2..]), "\u{25b8}b");
     assert!(p.is_empty());
+  }
+
+  #[test]
+  fn events_are_tagged_for_the_window() {
+    assert_eq!(serde_json::to_string(&PtyEvent::Data { data: "hi".into() }).unwrap(), r#"{"kind":"data","data":"hi"}"#);
+    assert_eq!(serde_json::to_string(&PtyEvent::Exit { code: 3 }).unwrap(), r#"{"kind":"exit","code":3}"#);
   }
 }

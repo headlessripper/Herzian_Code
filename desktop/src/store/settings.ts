@@ -18,6 +18,8 @@ interface SettingsState {
   set(c: RpcClient, key: string, value: SettingValue, confirmed?: boolean): Promise<void>;
   /** A backend event. The backend may narrow a permission setting, never widen one. */
   apply(e: AppEvent): void;
+  /** After a reconnect: the backend's current values, each through `apply`, so it can narrow but never widen. */
+  refresh(c: RpcClient): Promise<void>;
   toast(text: string): void;
   dismiss(id: number): void;
 }
@@ -51,6 +53,12 @@ export const useSettings = create<SettingsState>((set, get) => ({
     if (e.type !== "settings.changed") return;
     if (widens(e.key, get().values[e.key], e.value)) { get().toast(IGNORED_WIDENING); return; }
     set({ values: { ...get().values, [e.key]: e.value } });
+  },
+  refresh: async c => {
+    const v = await c.call("settings.get", {});
+    for (const [key, value] of Object.entries(v)) {
+      if (JSON.stringify(get().values[key]) !== JSON.stringify(value)) get().apply({ type: "settings.changed", key, value });
+    }
   },
   toast: text => set({ toasts: [...get().toasts, { id: nextToast++, text }] }),
   dismiss: id => set({ toasts: get().toasts.filter(t => t.id !== id) }),

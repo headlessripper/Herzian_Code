@@ -84,6 +84,40 @@ test("Esc denies the open ask", async () => {
   expect(spy).toHaveBeenCalledWith({ sessionId: "csv", askId: "ask-41", choice: "deny" });
 });
 
+test("Esc that closes a dialog or leaves a field does not deny the ask", async () => {
+  await openSession("csv");
+  const spy = spyOnCall("permission.answer");
+  act(() => useUi.getState().set({ settingsTab: "code" }));
+  await screen.findByRole("dialog", { name: "Settings" });
+  fireEvent.keyDown(window, { key: "Escape" });
+  fireEvent.keyDown(screen.getByRole("textbox", { name: "Message Alpha" }), { key: "Escape" });
+  expect(spy).not.toHaveBeenCalled();
+  expect(screen.getByRole("button", { name: "Allow once" })).toBeInTheDocument();
+});
+
+test("a message that cannot be sent stays in the box and says why", async () => {
+  await openSession("csv");
+  const box = screen.getByRole("textbox", { name: "Message Alpha" });
+  fireEvent.change(box, { target: { value: "please keep this" } });
+  act(() => transport.setState("closed"));
+  fireEvent.click(screen.getByRole("button", { name: "Send" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent(/not sent/i);
+  expect(box).toHaveValue("please keep this");
+});
+
+test("after a reconnect, a session opened earlier is fetched again when you return to it", async () => {
+  await openSession("csv");
+  act(() => useUi.getState().go({ view: "session", id: "httpx" }));
+  await waitFor(() => expect(useSessions.getState().open.httpx).toBeDefined());
+  act(() => useUi.getState().go({ view: "session", id: "csv" }));
+  const spy = spyOnCall("session.get");
+  act(() => transport.setState("closed"));
+  act(() => transport.setState("open"));
+  await waitFor(() => expect(spy).toHaveBeenCalledWith({ id: "csv" }));
+  act(() => useUi.getState().go({ view: "session", id: "httpx" }));
+  await waitFor(() => expect(spy).toHaveBeenCalledWith({ id: "httpx" }));
+});
+
 test("the ask survives a reconnect", async () => {
   await openSession("csv");
   const spy = spyOnCall("session.get");

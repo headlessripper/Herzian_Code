@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import type { Download } from "@/contract/types";
 import { downloadCancel, downloadOpen, downloadReveal, downloadStart } from "@/native/downloads";
 import { useBackend } from "@/rpc/BackendProvider";
+import { useLocalDownloads } from "@/store/downloads";
 import { PanelFrame } from "./PanelFrame";
 
 export function bytes(n: number): string {
@@ -11,14 +12,12 @@ export function bytes(n: number): string {
   return `${n} B`;
 }
 
-/** What this app itself is saving into Downloads, by download id. */
-type Local = { received: number; total: number | null; path?: string; error?: string };
-
 /** Bubble.dc.html "Downloads": Alpha asks for each. A file comes down only after Allow. */
 export function DownloadsPanel({ side, top, onClose }: { side: "left" | "right"; top: number; onClose: () => void }) {
   const c = useBackend();
   const [list, setList] = useState<Download[]>([]);
-  const [local, setLocal] = useState<Record<string, Local>>({});
+  const local = useLocalDownloads(s => s.byId);
+  const patch = useLocalDownloads(s => s.patch);
 
   useEffect(() => {
     void c.call("downloads.list", {}).then(setList).catch(() => {});
@@ -27,7 +26,6 @@ export function DownloadsPanel({ side, top, onClose }: { side: "left" | "right";
     });
   }, [c]);
 
-  const patch = (id: string, p: Partial<Local>) => setLocal(cur => ({ ...cur, [id]: { ...{ received: 0, total: null }, ...cur[id], ...p } }));
   const allow = async (d: Download) => {
     await c.call("downloads.answer", { id: d.id, allow: true });
     if (!d.url) return; // the backend fetches it (an Ollama pull, a pip install)

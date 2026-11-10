@@ -28,7 +28,8 @@ export class RpcClient {
   private pending = new Map<number, Pending>();
   private events = new Set<(e: AppEvent) => void>();
   private states = new Set<(s: ConnState) => void>();
-  private subscription: Params<"events.subscribe"> | null = null;
+  /** Every subscription made, so a reconnect can make them all again (subscriptions add up; see methods.ts). */
+  private subscriptions = new Map<string, Params<"events.subscribe">>();
 
   constructor(private t: Transport, private timeoutMs = env.RPC_TIMEOUT_MS) {
     t.onMessage(text => this.receive(text));
@@ -37,7 +38,7 @@ export class RpcClient {
 
   call<M extends MethodName>(method: M, params: Params<M>): Promise<Result<M>> {
     if (this.state === "closed") return Promise.reject(new RpcError("disconnected", "Alpha Code isn't running"));
-    if (method === "events.subscribe") this.subscription = params as Params<"events.subscribe">;
+    if (method === "events.subscribe") this.subscriptions.set(JSON.stringify(params), params as Params<"events.subscribe">);
     const id = this.nextId++;
     return new Promise<Result<M>>((resolve, reject) => {
       const timer = setTimeout(() => {
@@ -69,9 +70,9 @@ export class RpcClient {
         p.reject(new RpcError("disconnected", "Alpha Code isn't running"));
         this.pending.delete(id);
       }
-    } else if (this.subscription) {
+    } else {
       // Fire and forget: the answer is {} and a failure shows as the banner anyway.
-      this.call("events.subscribe", this.subscription).catch(() => {});
+      for (const p of [...this.subscriptions.values()]) this.call("events.subscribe", p).catch(() => {});
     }
     for (const cb of this.states) cb(s);
   }

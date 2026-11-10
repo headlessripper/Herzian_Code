@@ -63,6 +63,22 @@ describe("panels", () => {
     expect(nat.downloadStart.mock.calls[0].slice(0, 3)).toEqual(["d-bench", "https://files.pythonhosted.org/packages/pytest_benchmark-5.1.0-py3-none-any.whl", "pytest-benchmark 5.1.0"]);
   });
 
+  it("a finished download keeps Open and Show after the panel closes and opens again", async () => {
+    nat.downloadStart.mockImplementationOnce((async (_id: string, _url: string, _name: string, on: (e: object) => void) => {
+      on({ event: "started", total: 10 }); on({ event: "finished", received: 10, path: "C:/Users/nate/Downloads/x.whl" });
+      return "C:/Users/nate/Downloads/x.whl";
+    }) as never);
+    const dlg = await openPanel("downloads", "Downloads");
+    const row = (await within(dlg).findByText("pytest-benchmark 5.1.0")).closest("[data-download]") as HTMLElement;
+    fireEvent.click(within(row).getByRole("button", { name: "Allow" }));
+    await within(dlg).findByRole("button", { name: "Open" });
+    act(() => useUi.getState().set({ panel: null }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Downloads" })).toBeNull());
+    act(() => useUi.getState().set({ panel: "downloads" }));
+    const again = await screen.findByRole("dialog", { name: "Downloads" });
+    expect(await within(again).findByRole("button", { name: "Open" })).toBeInTheDocument();
+  });
+
   it("Run access asks first", async () => {
     const dlg = await openPanel("pc", "This PC");
     const select = await within(dlg).findByRole("combobox", { name: "Access for csvio" });

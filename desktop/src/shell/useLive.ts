@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import { useBackend } from "@/rpc/BackendProvider";
 import { applyEvent } from "@/store/events";
 import { useSessions } from "@/store/sessions";
+import { useSettings } from "@/store/settings";
 import { routeSessionId, useUi } from "@/store/ui";
 
 /** Keeps the stores in step with the backend: first load, events, the open session, and reconnects. */
@@ -26,8 +27,13 @@ export function useLive() {
     const offState = c.onState(s => {
       if (s !== "open") return;
       boot().catch(() => {});
+      // Anything may have happened while the socket was down: forget the other cached sessions so each is fetched
+      // again when opened, refetch the one on screen, and catch up on settings (through the widening guard).
       const id = routeSessionId(useUi.getState().route);
+      const open = useSessions.getState().open;
+      useSessions.setState({ open: id && open[id] ? { [id]: open[id] } : {} });
       if (id) useSessions.getState().openSession(c, id).catch(() => {});
+      if (useSettings.getState().loaded) useSettings.getState().refresh(c).catch(() => {});
     });
     return () => { offEvents(); offState(); };
   }, [c]);

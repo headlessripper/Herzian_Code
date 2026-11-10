@@ -1,4 +1,5 @@
 import { resetAnswers } from "@/session/answer";
+import { useLocalDownloads } from "./downloads";
 import { initialSessions, useSessions } from "./sessions";
 import { resetSettings } from "./settings";
 import { initialTasks, useTasks } from "./tasks";
@@ -11,4 +12,5 @@ export function resetStores() {
   useTasks.setState({ ...initialTasks });
   resetSettings();
   resetAnswers();
+  useLocalDownloads.setState({ byId: {} });
 }

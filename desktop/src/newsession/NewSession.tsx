@@ -2,7 +2,9 @@ import { useEffect, useState } from "react";
 import type { CortexRef, PermissionMode, SessionStatus, SessionSummary } from "@/contract/types";
 import { env } from "@/lib/env";
 import { Icon } from "@/lib/icons";
+import { foldersList } from "@/native/folders";
 import { useBackend } from "@/rpc/BackendProvider";
+import { useSettings } from "@/store/settings";
 import { MODES } from "@/session/Composer";
 import { Composer } from "@/session/Composer";
 import { useSessions } from "@/store/sessions";
@@ -22,11 +24,14 @@ function progress(detail?: string) {
   return m ? Math.round((Number(m[1]) / Number(m[2])) * 100) : null;
 }
 
-/** Projects known from the sessions the backend lists, most used first. */
-function projectsOf(list: SessionSummary[]) {
+/** Projects: those with sessions, most used first, then the This PC folders that have none yet. */
+export function projectsOf(list: SessionSummary[], folders: string[] = []) {
   const n = new Map<string, number>();
   for (const s of list) if (!s.archived) n.set(s.project, (n.get(s.project) ?? 0) + 1);
-  return [...n.entries()].sort((a, b) => b[1] - a[1]).map(([name, count]) => ({ name, count }));
+  const used = [...n.entries()].sort((a, b) => b[1] - a[1]).map(([name, count]) => ({ name, count }));
+  const known = new Set(used.map(p => p.name.toLowerCase()));
+  const fresh = folders.map(f => f.split(/[\\/]/).filter(Boolean).pop() ?? f).filter(name => !known.has(name.toLowerCase()) && (known.add(name.toLowerCase()), true));
+  return [...used, ...fresh.map(name => ({ name, count: 0 }))];
 }
 
 /** The new-session screen (Empty.dc.html): hero with the objective composer, projects on this PC, recent sessions. */
@@ -37,13 +42,24 @@ export function NewSession() {
   const go = useUi(s => s.go);
   const setUi = useUi(s => s.set);
   const [cortexes, setCortexes] = useState<CortexRef[]>([]);
-  const projects = projectsOf(list);
+  const [folders, setFolders] = useState<string[]>([]);
+  const projects = projectsOf(list, folders);
   const [project, setProject] = useState<string | null>(null);
-  const [mode, setMode] = useState<PermissionMode>("default");
-  const [modeMenu, setModeMenu] = useState(false);
+  // The defaults Nate set in Settings, until he picks something else here.
+  const defaults = useSettings(s => s.values);
+  const [picked, setMode] = useState<PermissionMode | null>(null);
+  const mode = picked ?? (MODES.some(([m]) => m === defaults["code.permissionMode"]) ? defaults["code.permissionMode"] as PermissionMode : "default");
+  // Menus open at the chip, fixed to the window: the hero card clips anything positioned inside it.
+  type At = { left: number; top: number } | null;
+  const [modeMenu, setModeMenuAt] = useState<At>(null);
+  const [projectMenu, setProjectMenuAt] = useState<At>(null);
+  const below = (el: HTMLElement) => { const r = el.getBoundingClientRect(); return { left: r.left, top: r.bottom + 6 }; };
+  const setModeMenu = (v: boolean) => setModeMenuAt(v ? modeMenu : null);
+  const setProjectMenu = (v: boolean) => setProjectMenuAt(v ? projectMenu : null);
   const [filter, setFilter] = useState<Filter>("all");
   const chosen = project ?? projects[0]?.name ?? "";
-  const cortex = cortexes.find(x => x.available !== false);
+  const usable = cortexes.filter(x => x.available !== false);
+  const cortex = usable.find(x => x.id === defaults["code.defaultCortex"]) ?? usable[0];
   // What Alpha remembers for the chosen project; Nate can drop one before starting.
   const [remembered, setRemembered] = useState<{ project: string; list: string[] } | null>(null);
   // Only the chosen project's own constraints count, never a slower answer for the project picked before.
@@ -51,6 +67,8 @@ export function NewSession() {
   const setConstraints = (f: (cs: string[]) => string[]) => setRemembered(r => (r ? { ...r, list: f(r.list) } : r));
 
   useEffect(() => { void c.call("cortex.list", {}).then(setCortexes).catch(() => setCortexes([])); }, [c]);
+  useEffect(() => { void useSettings.getState().load(c); }, [c]);
+  useEffect(() => { foldersList().then(f => setFolders(f.map(x => x.path))).catch(() => setFolders([])); }, []);
   useEffect(() => {
     if (!chosen) return;
     let live = true;
@@ -58,8 +76,10 @@ export function NewSession() {
     return () => { live = false; };
   }, [c, chosen]);
 
+  // Why Start cannot run yet, if it cannot.
+  const blocked = !chosen ? "Add a folder in This PC to start a session in it" : !cortex ? "No cortex is reachable; check Switch cortex" : null;
   const start = async (objective: string) => {
-    if (!chosen || !cortex) return;
+    if (blocked) throw new Error(blocked);
     const { id } = await c.call("session.create", { objective, project: chosen, cortexId: cortex.id, mode, ...(constraints.length ? { constraints } : {}) });
     go({ view: "session", id });
   };
@@ -72,13 +92,25 @@ export function NewSession() {
   const modeLabel = MODES.find(([m]) => m === mode)?.[1] ?? "Ask first";
   const chips = (
     <>
-      <span className="chip on"><Icon name="folder" size={14} /> {chosen || "No project"}</span>
       <span style={{ position: "relative" }}>
-        <button type="button" className="chip" aria-label={`Permission mode: ${modeLabel}`} aria-expanded={modeMenu} onClick={() => setModeMenu(o => !o)}>
+        <button type="button" className="chip on" aria-label={`Choose project: ${chosen || "none"}`} aria-expanded={!!projectMenu} onClick={e => setProjectMenuAt(projectMenu ? null : below(e.currentTarget))}>
+          <Icon name="folder" size={14} /> {chosen || "No project"} <Icon name="down" size={12} />
+        </button>
+        {projectMenu && (
+          <div className="menu" role="menu" style={projectMenu}>
+            {projects.map(p => (
+              <button key={p.name} type="button" role="menuitem" onClick={() => { setProject(p.name); setProjectMenu(false); }}><Icon name="folder" size={14} /> {p.name}</button>
+            ))}
+            <button type="button" role="menuitem" onClick={() => { setProjectMenu(false); setUi({ panel: "pc" }); }}><Icon name="plus" size={14} /> Add a folder in This PC</button>
+          </div>
+        )}
+      </span>
+      <span style={{ position: "relative" }}>
+        <button type="button" className="chip" aria-label={`Permission mode: ${modeLabel}`} aria-expanded={!!modeMenu} onClick={e => setModeMenuAt(modeMenu ? null : below(e.currentTarget))}>
           <Icon name="shield" size={14} /> {modeLabel} <Icon name="down" size={12} />
         </button>
         {modeMenu && (
-          <div className="menu" role="menu" style={{ position: "absolute", top: "calc(100% + 6px)", left: 0 }}>
+          <div className="menu" role="menu" style={modeMenu}>
             {MODES.map(([m, label, icon]) => (
               <button key={m} type="button" role="menuitem" onClick={() => { setMode(m); setModeMenu(false); }}><Icon name={icon} size={14} /> {label}</button>
             ))}
@@ -113,7 +145,7 @@ export function NewSession() {
               <span className="muted" style={{ fontSize: 14 }}>{greeting(new Date().getHours())}, {env.USER_NAME}</span>
               <h1>What should I work on?</h1>
             </div>
-            <Composer variant="new" mode={mode} chips={chips} onSubmit={t => void start(t)}
+            <Composer variant="new" mode={mode} chips={chips} onSubmit={t => start(t)} blocked={blocked}
               placeholder="Describe the outcome. I'll keep it as the mission and check every step against it." />
             {constraints.length > 0 && (
               <div className="row wrap" aria-label="Constraints">

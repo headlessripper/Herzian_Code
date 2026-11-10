@@ -14,6 +14,14 @@ describe("pane dock", () => {
     expect(tabs.map(t => t.getAttribute("aria-label"))).toEqual(["Terminal", "Changes", "Browser", "Files", "Tasks", "Side chat"]);
   });
 
+  it("the Browser pane cannot go into its own window (its page lives in the main window)", async () => {
+    await openSession("csv");
+    fireEvent.contextMenu(tab("Browser"));
+    expect(screen.getByRole("menuitem", { name: "Open in its own window" })).toBeDisabled();
+    fireEvent.contextMenu(tab("Tasks"));
+    expect(screen.getByRole("menuitem", { name: "Open in its own window" })).toBeEnabled();
+  });
+
   it("split shows two panes", async () => {
     await openSession("csv");
     fireEvent.contextMenu(tab("Tasks"));
