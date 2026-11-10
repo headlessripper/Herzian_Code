@@ -2,6 +2,7 @@
 desktop contract's shapes (SessionSummary, Mission, Turn, RecordEntry)."""
 from __future__ import annotations
 
+import os
 import threading
 import time
 import traceback
@@ -63,6 +64,49 @@ class Session:
         self.criteria: list[dict] = []
         self.detail = ""
 
+    # ---- persistence ----------------------------------------------------------------------
+    SAVED = ("id", "project", "cortex_id", "title", "objective_text", "constraints", "pinned", "archived",
+             "status", "started", "updated", "ended", "turns", "record", "side", "step", "mode", "criteria",
+             "detail", "queue")
+
+    def to_dict(self) -> dict:
+        return {k: getattr(self, k) for k in self.SAVED}
+
+    @classmethod
+    def from_dict(cls, backend, d: dict) -> "Session":
+        missing = [k for k in cls.SAVED if k not in d]
+        if missing:
+            raise ValueError(f"session file lacks {', '.join(missing)}")
+        s = cls(backend, d["objective_text"], d["project"], d["cortex_id"], d["mode"], d["constraints"], d["id"])
+        for k in cls.SAVED:
+            setattr(s, k, d[k])
+        if s.status in ("running", "waiting"):
+            s._interrupted()
+        return s
+
+    def _interrupted(self) -> None:
+        """Alpha Code stopped while this session ran: say so, expire open asks, and list
+        what the journal shows as started but never finished."""
+        from ..journal import Journal
+        for i, t in enumerate(self.turns):
+            if t.get("askId") and "answered" not in t:
+                self.turns[i] = {**t, "answered": "expired"}
+        jp = self.b.journal_path(self.id)
+        open_ = Journal(jp).unfinished() if os.path.exists(jp) else []
+        what = "".join(f"\n- {e.kind} {e.detail.get('path') or e.detail.get('command') or ''}".rstrip()
+                       for e in open_)
+        text = ("Alpha Code stopped while this session was running, so the run ended early." +
+                (f" These actions started and were never confirmed:{what}\nI will check the files before "
+                 f"repeating any of them." if open_ else " No action was left half done.") +
+                " Send a message to continue.")
+        self.turns.append({"kind": "alpha", "id": new_id("t"), "step": self.step, "text": text})
+        self.status, self.detail = "failed", "interrupted: Alpha Code stopped during the run"
+        self.ended = self.ended or self.updated
+        self.queue = []
+
+    def save(self) -> None:
+        self.b.save_session(self)
+
     # ---- contract shapes -----------------------------------------------------------------
     def summary(self) -> dict:
         return {"id": self.id, "title": self.title, "project": self.project, "status": self.status,
@@ -91,6 +135,7 @@ class Session:
     # ---- events -------------------------------------------------------------------------
     def _touch(self) -> None:
         self.updated = time.time()
+        self.save()
         self.b.emit({"type": "session.summary", "summary": self.summary()})
 
     def _turn(self, turn: dict) -> None:
@@ -100,11 +145,13 @@ class Session:
                 break
         else:
             self.turns.append(turn)
+        self.save()
         self.b.emit({"type": "turn", "sessionId": self.id, "turn": turn}, self.id)
 
     def add_record(self, kind: str, text: str, by: str = "alpha", status: str = "unverified") -> dict:
         e = {"id": new_id("rec"), "kind": kind, "text": text, "by": by, "step": self.step, "status": status}
         self.record.append(e)
+        self.save()
         self.b.emit({"type": "record", "sessionId": self.id, "entry": e}, self.id)
         return e
 

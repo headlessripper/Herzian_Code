@@ -60,6 +60,7 @@ class Backend:
         self._mcp: dict[str, MCPClient] = {}
         self._internal = None
         self._lock = threading.RLock()
+        self._load_sessions()
 
     # ---- plumbing -----------------------------------------------------------------------
     def _p(self, name: str) -> str:
@@ -67,6 +68,38 @@ class Backend:
 
     def emit(self, event: dict, session_id: str | None = None) -> None:
         self._emit(event, session_id)
+
+    def _sessions_dir(self) -> str:
+        return self._p("sessions")
+
+    def save_session(self, s: Session) -> None:
+        """Write the session's file whole (temp file, then rename), so a crash leaves
+        either the old version or the new one, never half of one."""
+        if s.id not in self.sessions:
+            return                                   # deleted, or not registered yet
+        d = self._sessions_dir()
+        os.makedirs(d, exist_ok=True)
+        with self._lock:
+            data = json.dumps(s.to_dict())
+            tmp = os.path.join(d, f".{s.id}.{threading.get_ident()}.tmp")
+            with open(tmp, "w", encoding="utf-8", newline="\n") as f:
+                f.write(data)
+            os.replace(tmp, os.path.join(d, f"{s.id}.json"))
+
+    def _load_sessions(self) -> None:
+        d = self._sessions_dir()
+        if not os.path.isdir(d):
+            return
+        for name in sorted(os.listdir(d)):
+            if not name.endswith(".json") or name.startswith("."):
+                continue
+            try:
+                with open(os.path.join(d, name), encoding="utf-8") as f:
+                    s = Session.from_dict(self, json.load(f))
+            except (OSError, ValueError, TypeError, KeyError):
+                continue                             # a damaged file is skipped, never fatal
+            self.sessions[s.id] = s
+            s.save()
 
     def journal_path(self, sid: str) -> str:
         return os.path.join(self.home, "journals", f"{sid}.jsonl")
@@ -160,6 +193,7 @@ class Backend:
         for c in s.constraints:
             s.add_record("constraint", c, "user", "reliable")
         self.sessions[s.id] = s
+        s.save()
         if objective.strip():
             s._turn({"kind": "user", "id": new_id("t"), "text": objective})
             s.start()
@@ -178,6 +212,7 @@ class Backend:
         s.turns = [dict(t) for t in src.turns[:cut + 1]]
         s.record = [dict(r) for r in src.record]
         self.sessions[s.id] = s
+        s.save()
         self.emit({"type": "session.summary", "summary": s.summary()})
         return {"id": s.id}
 
@@ -196,6 +231,10 @@ class Backend:
         s = self._session(id)
         s.stop()
         del self.sessions[id]
+        try:
+            os.remove(os.path.join(self._sessions_dir(), f"{id}.json"))
+        except FileNotFoundError:
+            pass
         return {}
 
     def m_session_send(self, id, text, attachments=None):
