@@ -11,3 +11,5 @@ export const bridgeHardware = (rescan = false) => invoke<Hardware>("bridge_hardw
 
 /** Same rule as hw.rs `fits`: the model leaves 20% of the card free for its context. */
 export const fits = (vramMb: number, modelGb: number) => modelGb * 1024 * 1.2 <= vramMb;
+/** The name Task 14 uses for the same rule. */
+export const fitsLocal = fits;

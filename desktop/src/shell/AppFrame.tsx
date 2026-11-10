@@ -6,9 +6,10 @@ import { Icon } from "@/lib/icons";
 import { NewSession } from "@/newsession/NewSession";
 import { useNotifications } from "@/native/notify";
 import { Confirm } from "@/overlays/Confirm";
+import { CortexModal } from "@/overlays/CortexModal";
 import { ScreenshotOverlay } from "@/overlays/ScreenshotOverlay";
 import { SessionView } from "@/session/SessionView";
-import { useUi } from "@/store/ui";
+import { routeSessionId, useUi } from "@/store/ui";
 import { Banner } from "./Banner";
 import { Rail } from "./Rail";
 import { Sidebar } from "./Sidebar";
@@ -63,6 +64,7 @@ export function AppFrame() {
       <Banner />
       <WindowBubble />
       {overlay === "screenshot" && <ScreenshotOverlay />}
+      {overlay === "cortex" && routeSessionId(route) && <CortexModal sessionId={routeSessionId(route)!} />}
       {overlay === "help" && (
         <Confirm title="Keyboard" confirmLabel="Done" onConfirm={() => setUi({ overlay: null })} onCancel={() => setUi({ overlay: null })}
           body={<div className="col" style={{ gap: 6 }}>{SHORTCUTS.map(([k, v]) => <div key={k} className="row"><span className="kbd" style={{ marginLeft: 0 }}>{k}</span>{v}</div>)}</div>} />
