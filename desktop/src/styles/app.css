@@ -75,3 +75,19 @@ button.proj { width: 100%; text-align: left; color: var(--text); font-family: va
 /* The canvas legend gives way before the live pill does. */
 .top .legend { min-width: 0; overflow: hidden; flex-shrink: 1; }
 .top .pill { flex: none; }
+
+/* The window bubble (Bubble.dc.html), floating over the app in the top layer. */
+.bubble-root { position: fixed; z-index: 130; transition: left .28s cubic-bezier(.16,1,.3,1), top .28s cubic-bezier(.16,1,.3,1); }
+.bubble-root .bubble { position: relative; padding: 0; cursor: grab; touch-action: none; user-select: none; opacity: .85; transition: opacity .15s, transform .15s; }
+.bubble-root .bubble:hover, .bubble-root .bubble.open { opacity: 1; }
+.bubble-root .bubble.dragging { cursor: grabbing; transform: scale(1.08); }
+.bubble-root .bubble .badge { position: absolute; top: -4px; right: -4px; width: 18px; height: 18px; border-radius: 50%; background: var(--wait); color: var(--on-acc); font: 600 11px/18px var(--sans); text-align: center; }
+.bubble-root .fan { background: none; border: 0; padding: 0; font: inherit; cursor: pointer; white-space: nowrap; }
+.bubble-root .fan:hover .b { color: var(--text); border-color: var(--line-3); }
+.bubble-root .fan.ctl .b { width: 36px; height: 36px; margin: 2px; }
+.bubble-root .fan.ctl.danger:hover .b { background: var(--bad); color: #fff; border-color: var(--bad); }
+.bubble-root .bubble-note { position: absolute; top: calc(100% + 8px); right: 0; font-size: 11.5px; color: var(--text-2); background: var(--panel); border: 1px solid var(--line-2); border-radius: 8px; padding: 3px 8px; white-space: nowrap; }
+.bubble-panel { z-index: 131; width: min(370px, calc(100vw - 120px)); max-height: min(560px, calc(100vh - 24px)); display: flex; flex-direction: column; }
+.bubble-panel .fp-b { overflow: auto; }
+.bubble-panel .si { width: 100%; text-align: left; }
+.window-frame { position: fixed; inset: 0; z-index: 120; pointer-events: none; border: 1px solid rgba(255,255,255,.07); }

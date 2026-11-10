@@ -9,5 +9,8 @@ export const env = {
   FILE_VIEW_MAX_BYTES: num(e.VITE_ALPHA_CODE_FILE_VIEW_MAX_BYTES, 1048576),
   USER_NAME: (e.VITE_ALPHA_CODE_USER_NAME as string | undefined) || "Nate",
   FILE_TREE_DEPTH: num(e.VITE_ALPHA_CODE_FILE_TREE_DEPTH, 8),
+  /** Appearance defaults for the bubble until Settings sets them. */
+  BUBBLE_SIZE: num(e.VITE_ALPHA_CODE_BUBBLE_SIZE, 60),
+  BUBBLE_EDGE: ((e.VITE_ALPHA_CODE_BUBBLE_EDGE as string | undefined) === "left" ? "left" : "right") as "left" | "right",
   TERM_SCROLLBACK: num(e.VITE_ALPHA_CODE_TERM_SCROLLBACK, 10000),
 };

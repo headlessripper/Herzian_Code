@@ -1,9 +1,12 @@
 // Alpha Code's side on this computer. Each module owns one kind of access;
 // the commands are registered in `run`.
 
+pub mod awake;
 pub mod browser;
+pub mod downloads;
 pub mod folders;
 pub mod fs;
+pub mod hw;
 pub mod pty;
 
 pub fn run() {
@@ -24,6 +27,9 @@ pub fn run() {
     .manage(folders::Folders::default())
     .manage(pty::Ptys::default())
     .manage(browser::Browsers::default())
+    .manage(hw::Scan::default())
+    .manage(awake::KeepAwake::default())
+    .manage(downloads::Downloads::default())
     .on_window_event(|w, e| {
       if let tauri::WindowEvent::Destroyed = e {
         use tauri::Manager;
@@ -42,6 +48,8 @@ pub fn run() {
       fs::fs_tree, fs::fs_read, fs::fs_reveal,
       pty::pty_open, pty::pty_write, pty::pty_resize, pty::pty_close,
       browser::browser_open, browser::browser_navigate, browser::browser_bounds, browser::browser_history, browser::browser_hide, browser::browser_close,
+      hw::bridge_hardware, awake::bridge_keep_awake,
+      downloads::download_start, downloads::download_cancel, downloads::download_reveal, downloads::download_open,
     ])
     .run(tauri::generate_context!())
     .expect("error while running Alpha Code");

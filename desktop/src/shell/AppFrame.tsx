@@ -1,3 +1,4 @@
+import { WindowBubble } from "@/bubble/WindowBubble";
 import { AgentsCanvas } from "@/canvases/AgentsCanvas";
 import { ToolsCanvas } from "@/canvases/ToolsCanvas";
 import { lazy, Suspense } from "react";
@@ -44,6 +45,7 @@ export function AppFrame() {
     <>
       {body}
       <Banner />
+      <WindowBubble />
       {overlay === "help" && (
         <Confirm title="Keyboard" confirmLabel="Done" onConfirm={() => setUi({ overlay: null })} onCancel={() => setUi({ overlay: null })}
           body={<div className="col" style={{ gap: 6 }}>{SHORTCUTS.map(([k, v]) => <div key={k} className="row"><span className="kbd" style={{ marginLeft: 0 }}>{k}</span>{v}</div>)}</div>} />

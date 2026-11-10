@@ -241,5 +241,8 @@ export function settingsDefaults(): Settings {
     "code.allowedSites": ["localhost", "docs.python.org", "github.com"],
     "code.keepCookies": "session",
     "code.prAuto": false,
+    "bridge.keepAwake": true,
+    "bridge.awakeOnBattery": false,
+    "bridge.screenshots": true,
   };
 }
