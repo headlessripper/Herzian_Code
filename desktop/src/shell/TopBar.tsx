@@ -19,7 +19,7 @@ export function TopBar({ session, onLand }: { session: Session; onLand?: () => v
         <span className="mono"><Icon name="branch" size={13} style={{ display: "inline", verticalAlign: -2 }} /> {session.branch}</span>
       </div>
       <div className="grow" />
-      <span className="pill" aria-label="Permission mode"><Icon name="shield" size={15} style={{ color: "var(--acc)" }} /> {MODE_LABEL[session.mode]}</span>
+      <span className="pill" aria-label="Permission mode"><Icon name="shield" size={15} style={{ color: "var(--acc)" }} /> {MODE_LABEL[session.mode]} <Icon name="down" size={14} style={{ color: "var(--text-3)" }} /></span>
       <button type="button" className="pill" aria-label="Switch cortex" onClick={() => setUi({ overlay: "cortex" })}>
         <span className="c"><Icon name="zap" size={15} /></span>{m.cortex.label}<span className="dim">{m.cortex.where}</span>
         <Icon name="down" size={14} style={{ color: "var(--text-3)" }} />

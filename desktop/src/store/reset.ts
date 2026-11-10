@@ -1,3 +1,4 @@
+import { resetAnswers } from "@/session/answer";
 import { initialSessions, useSessions } from "./sessions";
 import { initialUi, useUi } from "./ui";
 
@@ -5,4 +6,5 @@ import { initialUi, useUi } from "./ui";
 export function resetStores() {
   useSessions.setState({ ...initialSessions });
   useUi.setState({ ...initialUi });
+  resetAnswers();
 }

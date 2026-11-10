@@ -36,3 +36,20 @@ button.proj { width: 100%; text-align: left; color: var(--text); font-family: va
 .toast { position: fixed; z-index: 90; bottom: 18px; left: 50%; transform: translateX(-50%); padding: 10px 16px; border-radius: 12px;
   background: var(--panel); border: 1px solid var(--frame); color: var(--text); font: 13px var(--sans); box-shadow: var(--lift); }
 .placeholder { flex: 1; display: grid; place-items: center; color: var(--text-3); font-size: 14px; }
+
+/* Session view */
+.mission-open { all: unset; display: flex; flex-direction: column; gap: inherit; cursor: pointer; }
+.mission-open:focus-visible { outline: 2px solid var(--acc); outline-offset: 4px; border-radius: 8px; }
+.crit-open { width: 13px; height: 13px; border-radius: 50%; border: 1.5px solid currentColor; display: inline-block; }
+.linkish { all: unset; color: var(--acc-3); cursor: pointer; }
+.turn { position: relative; }
+.turn-fork { position: absolute; top: 0; right: 0; opacity: 0; transition: opacity .15s; }
+.turn:hover > .turn-fork, .turn-fork:focus-visible { opacity: 1; }
+.turn-user { display: flex; justify-content: flex-end; }
+.turn-user .turn-fork { right: auto; left: 0; }
+.decision.overruled { opacity: .55; text-decoration: line-through; }
+.overrule { margin-top: 2px; }
+.record-drawer { position: absolute; top: 12px; right: 12px; bottom: 12px; width: 380px; z-index: 20; overflow-y: auto; display: flex; flex-direction: column; gap: 14px;
+  background: var(--panel); border: 1px solid var(--frame); border-radius: 16px; padding: 18px; box-shadow: var(--lift); }
+.rec { background: var(--card); border: 1px solid var(--line-2); border-radius: 10px; padding: 10px 12px; font-size: 13px; display: flex; flex-direction: column; gap: 6px; }
+.chip-x { all: unset; cursor: pointer; display: inline-grid; place-items: center; color: var(--text-3); }

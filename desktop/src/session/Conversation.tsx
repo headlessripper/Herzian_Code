@@ -1,0 +1,87 @@
+import { useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
+import type { Session, Turn } from "@/contract/types";
+import { useBackend } from "@/rpc/BackendProvider";
+import { useSessions } from "@/store/sessions";
+import { useUi } from "@/store/ui";
+import { answerAsk } from "./answer";
+import { Rich, TurnAsk, TurnDecision, TurnLearned, TurnShell, TurnTool } from "./Turns";
+
+type Block = { kind: "user"; turn: Extract<Turn, { kind: "user" }> } | { kind: "alpha"; step: number; turns: Turn[] };
+
+/** Alpha's turns group into one block per step: its words, then its tool cards and decisions. */
+export function blocks(turns: Turn[]): Block[] {
+  const out: Block[] = [];
+  for (const t of turns) {
+    if (t.kind === "user") { out.push({ kind: "user", turn: t }); continue; }
+    const last = out[out.length - 1];
+    const startsBlock = t.kind === "alpha" || t.kind === "ask";
+    if (!startsBlock && last && last.kind === "alpha") last.turns.push(t);
+    else out.push({ kind: "alpha", step: "step" in t ? t.step : 0, turns: [t] });
+  }
+  return out;
+}
+
+export function Conversation({ session, footer }: { session: Session; footer?: ReactNode }) {
+  const c = useBackend();
+  const go = useUi(s => s.go);
+  const ref = useRef<HTMLElement>(null);
+  const stuck = useRef(true);
+  const id = session.summary.id;
+  const record = new Map(session.record.map(r => [r.id, r]));
+
+  const fork = async (turnId: string) => {
+    const r = await c.call("session.fork", { id, fromTurnId: turnId });
+    await useSessions.getState().load(c);
+    go({ view: "session", id: r.id });
+  };
+
+  // Esc denies the open ask (a dialog on top takes Esc for itself first).
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || document.querySelector(".confirm")) return;
+      const ask = [...session.turns].reverse().find(t => t.kind === "ask" && !t.answered);
+      if (ask && ask.kind === "ask") void answerAsk(c, id, ask.askId, "deny").catch(() => {});
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [c, id, session.turns]);
+
+  // Follow new turns unless the person scrolled up to read.
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (el && stuck.current) el.scrollTop = el.scrollHeight;
+  }, [session.turns.length]);
+
+  const render = (t: Turn): ReactNode => {
+    switch (t.kind) {
+      case "alpha": return <div key={t.id}><Rich text={t.text} /></div>;
+      case "tool": return <TurnTool key={t.id} t={t} />;
+      case "decision": return <TurnDecision key={t.id} sessionId={id} entry={record.get(t.entry.id) ?? t.entry} />;
+      case "ask": return <TurnAsk key={t.id} sessionId={id} t={t} />;
+      case "learned": return <TurnLearned key={t.id} t={t} />;
+      default: return null;
+    }
+  };
+
+  return (
+    <section className="convo" aria-label="Conversation" ref={ref}
+      onScroll={e => { const el = e.currentTarget; stuck.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40; }}>
+      {blocks(session.turns).map((b, i) => b.kind === "user" ? (
+        <TurnShell key={b.turn.id} className="turn-user" onFork={() => void fork(b.turn.id)}>
+          <div className="mu">{b.turn.text}</div>
+        </TurnShell>
+      ) : (
+        <TurnShell key={b.turns[0].id} className="turn-alpha" onFork={() => void fork(b.turns[b.turns.length - 1].id)}>
+          <div className="ma">
+            <span className="av">&#945;</span>
+            <div className="mb">
+              <div className="who"><b>Alpha</b>step {b.step}</div>
+              {b.turns.map(render)}
+              {i === blocks(session.turns).length - 1 && footer}
+            </div>
+          </div>
+        </TurnShell>
+      ))}
+    </section>
+  );
+}

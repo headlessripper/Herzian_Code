@@ -1,5 +1,5 @@
 // Test helpers: the real App over the in-process mock backend.
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import type { MockInstance } from "vitest";
 import App from "@/App";
 import type { MethodName } from "@/contract/methods";
@@ -43,7 +43,7 @@ export async function openSession(id: string, opts?: MockOptions) {
   renderApp(opts);
   const { useUi } = await import("@/store/ui");
   await screen.findAllByText("CSV importer: quoted newlines");
-  useUi.getState().go({ view: "session", id });
+  act(() => useUi.getState().go({ view: "session", id }));
   await waitFor(() => expect(document.querySelector(".mission")).not.toBeNull());
 }
 

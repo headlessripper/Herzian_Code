@@ -1,13 +1,54 @@
+import { useState } from "react";
+import { Icon } from "@/lib/icons";
+import { Confirm } from "@/overlays/Confirm";
+import { useBackend } from "@/rpc/BackendProvider";
 import { TopBar } from "@/shell/TopBar";
 import { useSessions } from "@/store/sessions";
+import { useUi } from "@/store/ui";
+import { Composer } from "./Composer";
+import { Conversation } from "./Conversation";
+import { JobRecord } from "./JobRecord";
+import { MissionBar } from "./MissionBar";
 
 export function SessionView({ id }: { id: string }) {
+  const c = useBackend();
   const s = useSessions(st => st.open[id]);
+  const setUi = useUi(st => st.set);
+  const [record, setRecord] = useState(false);
+  const [landing, setLanding] = useState(false);
   if (!s) return <div className="placeholder">Opening the session&hellip;</div>;
+  const done = s.summary.status === "review" || s.summary.status === "done";
+
+  const land = async () => {
+    setLanding(false);
+    await c.call("changes.land", { sessionId: id });
+  };
+
+  const doneActions = done ? (
+    <div className="row wrap">
+      <button type="button" className="btn pri" onClick={() => setLanding(true)}><Icon name="check" /> Put on the ground</button>
+      <button type="button" className="btn" onClick={() => setUi({ activePane: "changes" })}><Icon name="pr" size={15} /> Open PR</button>
+      <button type="button" className="btn ghost" onClick={() => (document.querySelector("textarea[aria-label='Message Alpha']") as HTMLTextAreaElement | null)?.focus()}>Keep working</button>
+    </div>
+  ) : undefined;
+
   return (
     <>
-      <TopBar session={s} />
-      <main className="col" style={{ flex: 1, minHeight: 0 }} />
+      <TopBar session={s} onLand={() => setLanding(true)} />
+      <div className="row" style={{ flex: 1, minHeight: 0, alignItems: "stretch", gap: 0 }}>
+        <main className="col session-main" style={{ flex: 1, minHeight: 0, position: "relative" }}>
+          <MissionBar sessionId={id} m={s.mission} done={done} onOpen={() => setRecord(r => !r)} />
+          <Conversation session={s} footer={doneActions} />
+          <Composer sessionId={id} mode={s.mode} />
+          {record && <JobRecord record={s.record} onClose={() => setRecord(false)} />}
+        </main>
+        <aside className="dock" aria-label="Panes" style={{ width: 460, flex: "none" }} />
+      </div>
+      {landing && (
+        <Confirm title="Put these changes on the ground?" confirmLabel="Put on the ground"
+          body={<>Applies the worktree&rsquo;s changes on <span className="mono">{s.branch}</span> to your checkout. Nothing is pushed.</>}
+          onCancel={() => setLanding(false)} onConfirm={() => void land()} />
+      )}
     </>
   );
 }
