@@ -390,10 +390,10 @@ def test_system_prompt_is_identical_every_step(job):  # cache-friendly: all reco
 
 **Interfaces:**
 - Consumes: `Agent`, `JobRecord`, `Permissions`, `ToolContext.cortex`/`.registry`.
-- Produces: `SPAWN_SUBAGENT` tool `spawn_subagent(objective, max_steps=SUBAGENT_STEPS)`, `kind="meta"`. It creates a child `JobRecord` under `<parent dir>/subagents` (worktree = parent's, `mode="plan"`, no done-criteria), runs `Agent` with `ctx.cortex`, a registry subset `read, glob, grep, web_fetch, note` and `Budget(max_steps=max_steps)`, adds the child's spend to the parent (`record.add_spend`), and returns the child's `final_text` (error if the child failed). The child's system prompt is `render("alpha_code/subagent", objective=...)`: `Agent` gains an optional `system: str | None = None` argument that replaces `msg("alpha_code/system")` in `orient`'s output.
+- Produces: `SPAWN_SUBAGENT` tool `spawn_subagent(objective, max_steps=SUBAGENT_STEPS)`, `kind="meta"`. It creates a child `JobRecord` under `<parent dir>/subagents` (worktree = parent's, `mode="plan"`, no done-criteria), runs `Agent` with `ctx.cortex`, a registry subset `read, glob, grep, web_fetch, note` and `Budget(max_steps=max_steps)`; every `investigation`, `failure` and `note` entry the child records is also written to the **parent's** record with `data["by"] = "<child id>"` and `data["verified"] = False` (shared state, not messages; spec §4 Specialists), and the parent's orientation shows them labelled with the specialist; adds the child's spend to the parent (`record.add_spend`), and returns the child's `final_text` (error if the child failed). The child's system prompt is `render("alpha_code/subagent", objective=...)`: `Agent` gains an optional `system: str | None = None` argument that replaces `msg("alpha_code/system")` in `orient`'s output.
 - Settings: `ALPHA_CODE_SUBAGENT_STEPS=30`.
 
-- [ ] **Step 1: Write the failing tests**: the child cannot edit (an `edit` call in its script comes back `denied`); its final text is the tool result; parent spend includes the child's; the parent's job record gains no plan or decisions from the child except notes it chose to make in its own record.
+- [ ] **Step 1: Write the failing tests**: the child's findings appear in the parent record tagged `by` and `verified=False`, and in the parent's next orientation; the child cannot edit (an `edit` call in its script comes back `denied`); its final text is the tool result; parent spend includes the child's; the parent's job record gains no plan or decisions from the child except notes it chose to make in its own record.
 - [ ] **Step 2: Run to verify they fail**
 - [ ] **Step 3: Implement**
 - [ ] **Step 4: Run** `pytest Alpha_Code Core/tests/test_system_msg.py -q`; PASS; `Core.config sync`
@@ -432,10 +432,9 @@ def test_output_never_contains_api_key(...):       # ALPHA_CODE_ANTHROPIC_API_KE
 
 ### Task 10: Live runs (milestone 1 done-check)
 
-Needs Nate on the Legion for two things only he can do: installing Ollama (a download) and putting `ALPHA_CODE_ANTHROPIC_API_KEY` in `.env.local`.
+Needs Nate on the Legion to install Ollama (a download). No API key and no Haiku run here: Haiku is tested only at production deployment on Aretlyx; `AnthropicCortex` is built and unit-tested with a fake client only.
 
 - [ ] **Step 1: Nate installs Ollama and pulls candidates** (`ollama pull qwen2.5-coder:7b`, `ollama pull qwen3:8b`). Stop the llama-server cortex first if both don't fit in 8 GB.
 - [ ] **Step 2: Smoke each candidate**: `.venv/Scripts/python -m Alpha_Code smoke --cortex local --model <name>` three times each. Pick the one with most PASS (tie: fewer steps). Set `ALPHA_CODE_LOCAL_MODEL` in `.env` to it.
 - [ ] **Step 3: One real local job end to end** on a scratch copy of a small repo (e.g. a fresh clone of this repo): objective "Add a `--version` flag to `python -m Alpha_Code` that prints the package version", done `python -m Alpha_Code --version`. Then interrupt it once (Ctrl+C after a few steps) and `resume` it; it must finish with the same plan and decisions.
-- [ ] **Step 4: Once with Haiku** (`--cortex anthropic --max-usd 0.15`) on the smoke task. Record steps and real cost.
-- [ ] **Step 5: Write results** into `docs/superpowers/plans/2026-11-05-alpha-code-v1-runtime.md` under a `## Results` heading (model picked, smoke PASS rates, local job steps, Haiku cost); commit (`docs(code): live results for the runtime`).
+- [ ] **Step 4: Write results** into `docs/superpowers/plans/2026-11-05-alpha-code-v1-runtime.md` under a `## Results` heading (model picked, smoke PASS rates, local job steps); commit (`docs(code): live results for the runtime`).

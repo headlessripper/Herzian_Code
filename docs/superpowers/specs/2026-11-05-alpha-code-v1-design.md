@@ -80,7 +80,13 @@ Claude Code's loop shape (gather context, act with a tool, verify, repeat), rebu
 
 Stop when the objective's done-criteria pass (tests named in the objective, or the cortex's claim confirmed by a check), when a budget runs out (`ALPHA_CODE_MAX_STEPS`, `ALPHA_CODE_MAX_USD`, `ALPHA_CODE_MAX_MINUTES`), or when it needs a human (a permission or a question it cannot settle). A stopped job can be resumed in a new process with nothing lost.
 
-Subagents: a bounded worker with its own small context, one objective, a tool subset, a step budget and an expected output; it returns a result, never acts on the job directly. The parent decides what to do with it.
+**Specialists (Alpha's subagents; Nate and Gemini, 2026-11-10).** Claude Code's subagents are disposable: a fresh context, a string back, nothing kept. Alpha's are specialised workers of one mind, like cortical areas sharing one hippocampus:
+- *One shared state, not messages.* A specialist (investigator, test runner, reviewer, coder) reads the job record and Alpha's recall for its objective, and writes what it finds there as typed entries (investigation, failure, decision proposal) tagged `by=<specialist id>`, not as a chat reply. The parent and every later specialist read those entries; the specialist's final text is only a summary.
+- *Provenance before trust.* What a specialist writes enters the job's working layer as unverified. It becomes reliable when a tool result confirms it (a test run, a file read, an exit code) or the parent accepts it, and only reliable entries are replayed into Alpha's lasting memory at consolidation. This is the source-monitoring rule Phase 16 needed for dreams: an agent's guess must never come back later as a fact.
+- *A track record per specialty.* Each specialty keeps its own outcome statistics (the §8 predictor, keyed by specialty); Alpha uses them to decide when to delegate, to which specialty, and on which cortex (a small fast model for scanning, a stronger one for design), since any specialist can run on any plugged-in model.
+- *Errors are prediction errors.* A specialist's failure is a surprise for its specialty, handled as in steps 5-6; Alpha may then narrow its instructions or tools and try again. It may never widen a specialist's tools or permissions beyond the parent job's (§7).
+- *The resting ground.* A finished specialist is parked with what it learned (procedures and failures it confirmed, its track record); "waking" one for a similar subgoal starts a fresh loop seeded from that, so experience carries over without keeping a process alive.
+- Bounded as before: one objective, a tool subset, a step budget, an expected output; it never acts on the job's files unless the parent gives it write tools in the parent's own worktree.
 
 ## 5. The job record (what Claude Code keeps in its context window, Alpha keeps here)
 
@@ -118,7 +124,8 @@ Two separate operations:
 - **Change** (gated): what alters future behaviour.
   1. *Prediction:* surprises train a small outcome predictor (action kind × context features → success), the coding counterpart of the WorldModel's forward model, with the existing held-out split. Its predictions feed step 3 of the loop ("this kind of edit has failed here before").
   2. *Procedures and tools:* promoted only after they work again on a later step or job.
-  3. *Strategy:* which approach (direct edit, investigate first, subagent, new tool) pays off for which kind of subgoal, learned like the reasoning policy already is (a learned arm over a prior).
+  3. *Strategy:* which approach (direct edit, investigate first, subagent, new tool) pays off for which kind of subgoal, learned like the reasoning policy already is (a learned arm over a prior), including which specialty and which cortex to delegate to.
+  4. *Consolidation:* after a session ends, sleep replays its steps and its specialists' traces (Phase 15-D's replay), promotes what was confirmed into procedures and lasting facts, and leaves the unconfirmed as remembered episodes only.
 
 A change is promoted only if it does not make the held-out set worse, and every promoted change records where it came from and can be rolled back (`python -m Alpha_Code learned --rollback <id>`). An outcome that succeeded once by accident, or rested on a model's unverified claim, is remembered but does not change anything until it repeats.
 
@@ -134,7 +141,7 @@ Shell on Windows: Git Bash when present, else PowerShell; the tool reports which
 
 **Two tiers of running.**
 - *Development and local proof (free):* Ollama on the Legion (RTX 4060, 8 GB). The builder picks the model with a short tool-calling smoke test (it must emit valid tool calls and edit a file correctly); candidates that fit 8 GB at Q4 include a 7-8B coder or general model such as Qwen2.5-Coder 7B or Qwen3 8B. Every claim runs here first, at any trial count.
-- *Validation (paid):* Claude Haiku 5.5, only after a claim passes locally. A hard spend cap for the whole validation, `ALPHA_PROOF_MAX_USD` = 25: the runner sums real cost from each response's usage and refuses to start a trial that its per-trial estimate would push past the cap, and writes what it got through.
+- *Validation (paid):* Claude Haiku 5.5, only once everything is built and Alpha Code is being deployed to production on Aretlyx (Nate, 2026-11-05: no API key or Haiku before then). A hard spend cap for the whole validation, `ALPHA_PROOF_MAX_USD` = 25: the runner sums real cost from each response's usage and refuses to start a trial that its per-trial estimate would push past the cap, and writes what it got through.
 
 ## 10. Proof
 
@@ -161,7 +168,7 @@ Also measured, not judged: human interventions, repeated investigations, steps, 
 
 ## 11. Milestones
 
-1. Cortex interface + loop + built-in tools + permissions + worktree; one job runs end to end with the local Ollama cortex, then once with Haiku (`python -m Alpha_Code run`).
+1. Cortex interface + loop + built-in tools + permissions + worktree; one job runs end to end with the local Ollama cortex (`python -m Alpha_Code run`). Haiku runs only at production deployment.
 2. Job record and resume across processes; the loop reads its context from it.
 3. Experience into Alpha's memory; recall feeds orientation.
 4. Proof contestants A/B/C and claims holds/decided/finishes.
