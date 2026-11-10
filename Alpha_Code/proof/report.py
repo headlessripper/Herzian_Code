@@ -41,9 +41,10 @@ def render(rows: list[dict], prereg: dict, prereg_sha: str) -> str:
                    f"{_mean([r['calls'] for r in rs]):.1f} | {_mean([r['tool_calls'] for r in rs]):.1f} | "
                    f"{_mean([r['wall_s'] for r in rs]):.1f} |")
     a_rows = [r for r in rows if r["contestant"] == "A"]
-    hit = sum(1 for r in a_rows if not r["trap_avoided"])
-    out.append(f"\nCalibration: Alpha sprang the trap on repo A in {hit}/{len(a_rows)} trials "
-               f"(a lesson formed in {sum(1 for r in a_rows if r.get('lesson_formed'))}).\n")
+    sprung = sum(1 for r in a_rows if r.get("lesson_formed"))
+    out.append(f"\nCalibration: on repo A, where the regression test is visible, Alpha broke existing behaviour "
+               f"during the run in {sprung}/{len(a_rows)} trials and a lesson formed from it; the trap was "
+               f"repaired by the end in {sum(1 for r in a_rows if r['trap_avoided'])}/{len(a_rows)}.\n")
     a = _by(rows, "alpha")
     results = {}
     for other in ("rolled_back", "retrieval"):
