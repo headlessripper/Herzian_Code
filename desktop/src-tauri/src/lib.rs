@@ -10,6 +10,7 @@ pub mod hw;
 pub mod notify;
 pub mod pty;
 pub mod shot;
+pub mod sidecar;
 
 pub fn run() {
   let mut builder = tauri::Builder::default();
@@ -33,6 +34,7 @@ pub fn run() {
     .manage(hw::Scan::default())
     .manage(awake::KeepAwake::default())
     .manage(downloads::Downloads::default())
+    .manage(sidecar::Sidecar::default())
     .on_window_event(|w, e| {
       if let tauri::WindowEvent::Destroyed = e {
         use tauri::Manager;
@@ -41,6 +43,13 @@ pub fn run() {
     })
     .setup(|app| {
       folders::restore(app.handle());
+      {
+        use tauri::Manager;
+        let logs = app.path().app_log_dir().unwrap_or_else(|_| std::env::temp_dir());
+        sidecar::start(&app.state::<sidecar::Sidecar>(), logs);
+        let h = app.handle().clone();
+        std::thread::spawn(move || sidecar::wait_ready(&h.state::<sidecar::Sidecar>()));
+      }
       if cfg!(debug_assertions) {
         app.handle().plugin(tauri_plugin_log::Builder::default().level(log::LevelFilter::Info).build())?;
       }
@@ -54,7 +63,14 @@ pub fn run() {
       hw::bridge_hardware, awake::bridge_keep_awake,
       downloads::download_start, downloads::download_cancel, downloads::download_reveal, downloads::download_open,
       shot::shot_targets, shot::shot_capture, shot::shot_save, notify::notify_send,
+      sidecar::sidecar_status,
     ])
-    .run(tauri::generate_context!())
-    .expect("error while running Alpha Code");
+    .build(tauri::generate_context!())
+    .expect("error while building Alpha Code")
+    .run(|app, event| {
+      if let tauri::RunEvent::Exit = event {
+        use tauri::Manager;
+        sidecar::stop(&app.state::<sidecar::Sidecar>());
+      }
+    });
 }
