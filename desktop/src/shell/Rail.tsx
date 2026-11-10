@@ -1,0 +1,57 @@
+import { Icon, type IconName } from "@/lib/icons";
+import { useSessions } from "@/store/sessions";
+import { routeSessionId, useUi, type BubblePanel, type Route } from "@/store/ui";
+
+type Item = { key: string; label: string; icon: IconName };
+const TOP: Item[] = [
+  { key: "code", label: "Code", icon: "terminal" },
+  { key: "agents", label: "Agents", icon: "workflow" },
+  { key: "memory", label: "Memory", icon: "brain" },
+  { key: "tools", label: "Tools", icon: "wrench" },
+];
+const PC: { key: BubblePanel; label: string; icon: IconName }[] = [
+  { key: "pc", label: "This PC", icon: "monitor" },
+  { key: "bridge", label: "Bridge", icon: "cpu" },
+];
+
+export function Rail() {
+  const route = useUi(s => s.route);
+  const ui = useUi();
+  const list = useSessions(s => s.list);
+  const open = useSessions(s => s.open);
+  const sid = routeSessionId(route) ?? list.find(s => s.status === "running")?.id ?? list[0]?.id ?? null;
+  const specialists = sid ? open[sid]?.mission.counts.specialists ?? 0 : 0;
+  const active = route.view === "session" || route.view === "new" ? "code" : route.view;
+
+  const goTo = (key: string) => {
+    if (key === "code") {
+      ui.go(sid ? { view: "session", id: sid } : { view: "new" });
+    } else if (sid) {
+      ui.go({ view: key, sessionId: sid } as Route);
+    }
+  };
+
+  return (
+    <nav className="rail" aria-label="Alpha Code">
+      <button type="button" className="logo" aria-label="New session" onClick={() => ui.go({ view: "new" })}>&#945;</button>
+      {TOP.map(it => (
+        <button key={it.key} type="button" className={active === it.key ? "rt on" : "rt"} aria-current={active === it.key ? "page" : undefined}
+          aria-label={it.label} onClick={() => goTo(it.key)}>
+          {it.key === "agents" && specialists > 0 && <span className="pip" />}
+          <Icon name={it.icon} size={20} />{it.label}
+        </button>
+      ))}
+      <div className="rdiv" />
+      {PC.map(it => (
+        <button key={it.key} type="button" className={ui.panel === it.key ? "rt on" : "rt"} aria-label={it.label}
+          onClick={() => ui.set({ panel: ui.panel === it.key ? null : it.key })}>
+          <Icon name={it.icon} size={20} />{it.label}
+        </button>
+      ))}
+      <div className="grow" />
+      <button type="button" className="rbtn" aria-label="Help" onClick={() => ui.set({ overlay: "help" })}><Icon name="help" size={20} /></button>
+      <button type="button" className={ui.settingsTab ? "rbtn on" : "rbtn"} aria-label="Settings" onClick={() => ui.set({ settingsTab: "code" })}><Icon name="settings" size={20} /></button>
+      <button type="button" className="me" aria-label="Your Alpha" onClick={() => ui.set({ settingsTab: "alpha" })}>N</button>
+    </nav>
+  );
+}

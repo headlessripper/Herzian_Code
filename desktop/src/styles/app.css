@@ -1,0 +1,38 @@
+/* Glue for the live app: what the static boards never needed (real buttons, inputs, menus, dialogs).
+   Colours and sizes come from ac.css variables only. */
+:where(.app, .confirm, .menu) button { font: inherit; color: inherit; cursor: pointer; }
+:where(.app) button:disabled { cursor: default; opacity: .5; }
+.rt, .rbtn, .si, .logo, .me { border: 0; }
+.rt, .rbtn, .si { background: none; }
+.rbtn.on { color: var(--text); background: var(--rail-on); }
+button.si { width: 100%; text-align: left; }
+button.proj { width: 100%; text-align: left; color: var(--text); font-family: var(--sans); cursor: pointer; }
+.app :focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; }
+
+.side { overflow: hidden; }
+.side-list { flex: 1; min-height: 0; overflow-y: auto; margin: 0 -4px; padding: 0 4px; }
+.side-search { width: auto; height: 34px; font-size: 13px; margin-bottom: 4px; }
+.search input { flex: 1; min-width: 0; border: 0; outline: none; background: none; color: var(--text); font: inherit; }
+.search input::placeholder { color: var(--text-3); }
+.search input::-webkit-search-cancel-button { display: none; }
+.si-rename { width: 100%; margin: 2px 0; }
+.si .si-acts { display: none; gap: 4px; }
+.si.idea:hover .si-acts, .si.idea:focus-within .si-acts { display: inline-flex; }
+
+.menu { position: fixed; z-index: 60; min-width: 170px; padding: 6px; background: var(--panel); border: 1px solid var(--frame);
+  border-radius: 12px; box-shadow: var(--lift); display: flex; flex-direction: column; }
+.menu button { border: 0; background: none; text-align: left; padding: 8px 10px; border-radius: 8px; color: var(--text-2); font: 13px var(--sans); cursor: pointer; }
+.menu button:hover { background: var(--hover); color: var(--text); }
+.menu .danger { color: var(--bad); }
+
+.confirm-scrim { position: fixed; z-index: 80; }
+.confirm { position: fixed; z-index: 81; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(460px, calc(100vw - 48px));
+  background: var(--panel); border: 1px solid var(--frame); border-radius: 18px; padding: 22px 24px; box-shadow: var(--lift); color: var(--text); }
+.confirm h3 { margin: 0 0 8px; font: 600 17px var(--sans); }
+.confirm-body { color: var(--text-2); font-size: 13.5px; line-height: 1.55; }
+
+.banner { position: fixed; z-index: 90; top: 10px; left: 50%; transform: translateX(-50%); padding: 8px 16px; border-radius: 999px;
+  background: var(--bad-bg); color: var(--bad); border: 1px solid var(--bad-line); font: 500 13px var(--sans); }
+.toast { position: fixed; z-index: 90; bottom: 18px; left: 50%; transform: translateX(-50%); padding: 10px 16px; border-radius: 12px;
+  background: var(--panel); border: 1px solid var(--frame); color: var(--text); font: 13px var(--sans); box-shadow: var(--lift); }
+.placeholder { flex: 1; display: grid; place-items: center; color: var(--text-3); font-size: 14px; }
