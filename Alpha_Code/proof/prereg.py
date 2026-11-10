@@ -11,7 +11,7 @@ from ..instruments.cortex import MAX_TOKENS, TEMPERATURE
 from .stats import ALPHA
 from .trial import SEED_BASE
 
-PATH = os.path.join(os.path.dirname(__file__), "prereg.json")
+PATH = os.path.join(os.path.dirname(__file__), "prereg.json")      # E1 only; later experiments have their own
 
 
 def write_prereg(path: str, trials: int, minutes: float) -> str:

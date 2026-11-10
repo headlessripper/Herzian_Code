@@ -18,7 +18,7 @@ from .report import render
 from .trial import MINUTES, SEED_BASE, TRIALS, _play, read_rows, run
 
 EVIDENCE = os.path.join(os.path.dirname(__file__), "evidence")
-REPORT = os.path.join(ROOT, "PROOF_CODE.md")
+REPORT = os.path.join(os.path.dirname(__file__), "reports", "E1-plasticity-theme.md")   # E1 only
 
 
 def _latest() -> str | None:
