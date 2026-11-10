@@ -71,3 +71,7 @@ button.proj { width: 100%; text-align: left; color: var(--text); font-family: va
 .code-view .hljs-comment, .code-view .hljs-quote, .code-view .hljs-meta { color: var(--text-3); font-style: italic; }
 .code-view .hljs-title, .code-view .hljs-section, .code-view .hljs-name, .code-view .hljs-attr { color: var(--text); }
 .code-view .hljs-deletion { color: var(--bad); }
+
+/* The canvas legend gives way before the live pill does. */
+.top .legend { min-width: 0; overflow: hidden; flex-shrink: 1; }
+.top .pill { flex: none; }

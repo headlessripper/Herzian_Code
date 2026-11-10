@@ -1,3 +1,6 @@
+import { AgentsCanvas } from "@/canvases/AgentsCanvas";
+import { ToolsCanvas } from "@/canvases/ToolsCanvas";
+import { lazy, Suspense } from "react";
 import { NewSession } from "@/newsession/NewSession";
 import { Confirm } from "@/overlays/Confirm";
 import { SessionView } from "@/session/SessionView";
@@ -6,6 +9,9 @@ import { Banner } from "./Banner";
 import { Rail } from "./Rail";
 import { Sidebar } from "./Sidebar";
 import { useLive } from "./useLive";
+
+// sigma needs WebGL at import time; load the memory canvas only when it is opened.
+const MemoryCanvas = lazy(() => import("@/canvases/MemoryCanvas").then(m => ({ default: m.MemoryCanvas })));
 
 const SHORTCUTS: [string, string][] = [
   ["Ctrl K", "Find a session"], ["Enter", "Send"], ["Shift Enter", "New line"], ["Esc", "Deny the open ask; close a dialog"],
@@ -26,9 +32,11 @@ export function AppFrame() {
       </div>
     </div>
   ) : (
-    <div className="app g-rail">
+    <div className="app g-canvas">
       <Rail />
-      <div className="placeholder">{route.view}</div>
+      {route.view === "agents" ? <AgentsCanvas key={route.sessionId} sessionId={route.sessionId} />
+        : route.view === "tools" ? <ToolsCanvas key={route.sessionId} sessionId={route.sessionId} />
+        : <Suspense fallback={null}><MemoryCanvas key={route.sessionId} sessionId={route.sessionId} /></Suspense>}
     </div>
   );
 

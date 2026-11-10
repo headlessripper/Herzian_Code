@@ -25,3 +25,10 @@ vi.mock("@xterm/xterm", () => ({
 }));
 vi.mock("@xterm/addon-fit", () => ({ FitAddon: class { fit() {} } }));
 vi.mock("@xterm/xterm/css/xterm.css", () => ({}));
+
+// xyflow measures nodes with ResizeObserver and reads transforms through DOMMatrixReadOnly; jsdom has neither.
+class RO { observe() {} unobserve() {} disconnect() {} }
+if (!("ResizeObserver" in globalThis)) (globalThis as Record<string, unknown>).ResizeObserver = RO;
+if (!("DOMMatrixReadOnly" in globalThis)) {
+  (globalThis as Record<string, unknown>).DOMMatrixReadOnly = class { m22 = 1; constructor(t?: string) { const s = /scale\(([\d.]+)\)/.exec(t ?? ""); this.m22 = s ? Number(s[1]) : 1; } };
+}

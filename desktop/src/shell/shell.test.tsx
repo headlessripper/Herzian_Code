@@ -94,3 +94,9 @@ test("accepting a proposal starts a session", async () => {
   await waitFor(() => expect(screen.queryByRole("region", { name: "Alpha suggests" })).toBeNull());
   expect(useUi.getState().route.view).toBe("session");
 });
+
+test("tools rail shows a pip while a trial tool awaits review", async () => {
+  renderApp();
+  const tools = await screen.findByRole("button", { name: "Tools" });
+  await waitFor(() => expect(tools.querySelector(".pip")).not.toBeNull());
+});

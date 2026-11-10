@@ -1,4 +1,6 @@
+import { useEffect, useState } from "react";
 import { Icon, type IconName } from "@/lib/icons";
+import { useBackend } from "@/rpc/BackendProvider";
 import { useSessions } from "@/store/sessions";
 import { routeSessionId, useUi, type BubblePanel, type Route } from "@/store/ui";
 
@@ -21,6 +23,12 @@ export function Rail() {
   const open = useSessions(s => s.open);
   const sid = routeSessionId(route) ?? list.find(s => s.status === "running")?.id ?? list[0]?.id ?? null;
   const specialists = sid ? open[sid]?.mission.counts.specialists ?? 0 : 0;
+  const c = useBackend();
+  const [review, setReview] = useState(false);
+  // The Tools pip: a trial tool is waiting for Nate's review (reloaded on every route change, so a review clears it).
+  useEffect(() => {
+    void c.call("tools.list", {}).then(ts => setReview(ts.some(t => t.kind === "trial" && ["proposed", "tested", "judged"].includes(t.stage)))).catch(() => {});
+  }, [c, route.view]);
   const active = route.view === "session" || route.view === "new" ? "code" : route.view;
 
   const goTo = (key: string) => {
@@ -37,7 +45,7 @@ export function Rail() {
       {TOP.map(it => (
         <button key={it.key} type="button" className={active === it.key ? "rt on" : "rt"} aria-current={active === it.key ? "page" : undefined}
           aria-label={it.label} onClick={() => goTo(it.key)}>
-          {it.key === "agents" && specialists > 0 && <span className="pip" />}
+          {((it.key === "agents" && specialists > 0) || (it.key === "tools" && review)) && <span className="pip" />}
           <Icon name={it.icon} size={20} />{it.label}
         </button>
       ))}
