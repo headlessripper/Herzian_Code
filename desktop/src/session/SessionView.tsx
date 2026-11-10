@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Icon } from "@/lib/icons";
+import { Dock } from "@/panes/Dock";
 import { Confirm } from "@/overlays/Confirm";
 import { useBackend } from "@/rpc/BackendProvider";
 import { TopBar } from "@/shell/TopBar";
@@ -42,7 +43,7 @@ export function SessionView({ id }: { id: string }) {
           <Composer sessionId={id} mode={s.mode} />
           {record && <JobRecord record={s.record} onClose={() => setRecord(false)} />}
         </main>
-        <aside className="dock" aria-label="Panes" style={{ width: 460, flex: "none" }} />
+        <Dock sessionId={id} />
       </div>
       {landing && (
         <Confirm title="Put these changes on the ground?" confirmLabel="Put on the ground"

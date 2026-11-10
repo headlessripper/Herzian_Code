@@ -3,7 +3,7 @@
 import type { AppEvent } from "../src/contract/events";
 import type { ConnState, Transport } from "../src/rpc/client";
 import type {
-  BgTask, Download, MemGraph, PermissionChoice, RecordEntry, Session, SessionSummary, Settings, SideMessage, ToolNode, Turn,
+  BgTask, Download, MemGraph, PermissionChoice, PrState, RecordEntry, Session, SessionSummary, Settings, SideMessage, ToolNode, Turn,
 } from "../src/contract/types";
 import { buildMemoryGraph, WHY } from "./memory-graph";
 import * as S from "./scenario";
@@ -31,6 +31,7 @@ export function createMockBackend(opts: MockOptions = {}): MockBackend {
   let proposals = clone(S.PROPOSALS);
   const open = new Map<string, Session>();
   const changes = clone(S.CHANGES);
+  let pr: PrState = null;
   const tasks: BgTask[] = clone(S.TASKS);
   const downloads: Download[] = clone(S.DOWNLOADS);
   const tools: ToolNode[] = clone(S.TOOLS);
@@ -167,7 +168,7 @@ export function createMockBackend(opts: MockOptions = {}): MockBackend {
       emit({ type: "mission", sessionId: p.sessionId, mission: s.mission });
       return {};
     },
-    "changes.list": () => ({ files: changes, pr: null, repo: "nategreat/csvio", base: "main" }),
+    "changes.list": () => ({ files: changes, pr, repo: "nategreat/csvio", base: "main" }),
     "changes.hunk": p => {
       const h = changes.find(f => f.path === p.path)?.hunks.find(x => x.id === p.hunkId) ?? fault(-32602, `no hunk ${p.hunkId}`);
       h.state = p.action === "accept" ? "accepted" : "reverted";
@@ -176,7 +177,11 @@ export function createMockBackend(opts: MockOptions = {}): MockBackend {
     },
     "changes.commit": () => ({ sha: "4f2a9c1" }),
     "changes.push": () => ({}),
-    "changes.pr": () => ({ url: "https://github.com/nategreat/csvio/pull/12" }),
+    "changes.pr": p => {
+      pr = { url: "https://github.com/nategreat/csvio/pull/12", ci: "pending", draft: Boolean(p.draft) };
+      emit({ type: "changes", sessionId: p.sessionId });
+      return { url: pr.url! };
+    },
     "changes.land": () => ({}),
     "tasks.list": p => tasks.filter(t => !p?.sessionId || t.sessionId === p.sessionId || t.sessionId === ""),
     "tasks.stop": p => {
@@ -193,8 +198,14 @@ export function createMockBackend(opts: MockOptions = {}): MockBackend {
     },
     "sidechat.history": () => side,
     "sidechat.send": p => {
-      side.push({ role: "user", text: p.text });
-      setTimeout(() => side.push({ role: "alpha", text: "Noted. That doesn't change the job unless you send it." }), 800 / speed);
+      const said: SideMessage = { role: "user", text: p.text };
+      side.push(said);
+      emit({ type: "sidechat", sessionId: p.sessionId, message: said });
+      setTimeout(() => {
+        const reply: SideMessage = { role: "alpha", text: "Noted. That doesn't change the job unless you add it to the mission." };
+        side.push(reply);
+        emit({ type: "sidechat", sessionId: p.sessionId, message: reply });
+      }, 800 / speed);
       return {};
     },
     "sidechat.toSession": p => { addRecord(p.sessionId, { id: `r-con-${nextId++}`, kind: "constraint", text: p.text, by: "Nate", step: session(p.sessionId).mission.step, status: "reliable" }); return {}; },

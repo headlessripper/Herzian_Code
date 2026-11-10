@@ -27,15 +27,18 @@ export function renderApp(opts?: MockOptions) {
   return render(<App client={client} />);
 }
 
-/** A spy called with the params of every RpcClient.call of one method (the call still goes through). */
+/** A spy called with the params of every RpcClient.call of one method (the call still goes through). Several may be live at once. */
+const spies = new Map<MethodName, ReturnType<typeof vi.fn>>();
 export function spyOnCall(method: MethodName) {
   const spy = vi.fn();
-  const original = client.call.bind(client);
-  callSpy?.mockRestore();
-  callSpy = vi.spyOn(client, "call").mockImplementation(((m: MethodName, p: never) => {
-    if (m === method) spy(p);
-    return original(m, p);
-  }) as never);
+  spies.set(method, spy);
+  if (!callSpy) {
+    const original = client.call.bind(client);
+    callSpy = vi.spyOn(client, "call").mockImplementation(((m: MethodName, p: never) => {
+      spies.get(m)?.(p);
+      return original(m, p);
+    }) as never);
+  }
   return spy;
 }
 
@@ -47,4 +50,4 @@ export async function openSession(id: string, opts?: MockOptions) {
   await waitFor(() => expect(document.querySelector(".mission")).not.toBeNull());
 }
 
-afterEach(() => { callSpy?.mockRestore(); callSpy = null; });
+afterEach(() => { callSpy?.mockRestore(); callSpy = null; spies.clear(); });

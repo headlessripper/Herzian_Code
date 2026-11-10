@@ -1,0 +1,87 @@
+import { useEffect, useState } from "react";
+import { Icon, type IconName } from "@/lib/icons";
+import { openPaneWindow } from "@/native/windows";
+import { useBackend } from "@/rpc/BackendProvider";
+import { tasksFor, useTasks } from "@/store/tasks";
+import { PANES, type PaneId, useUi } from "@/store/ui";
+import { ChangesPane } from "./ChangesPane";
+import { SideChatPane } from "./SideChatPane";
+import { TasksPane } from "./TasksPane";
+
+export const PANE_META: Record<PaneId, [string, IconName]> = {
+  terminal: ["Terminal", "terminal"], changes: ["Changes", "diff"], browser: ["Browser", "globe"],
+  files: ["Files", "folder"], tasks: ["Tasks", "tasks"], sidechat: ["Side chat", "chat"],
+};
+
+/** One pane's body, wrapped as a labelled region. */
+export function Pane({ pane, sessionId }: { pane: PaneId; sessionId: string }) {
+  const [label] = PANE_META[pane];
+  const body = pane === "changes" ? <ChangesPane sessionId={sessionId} />
+    : pane === "tasks" ? <TasksPane sessionId={sessionId} />
+    : pane === "sidechat" ? <SideChatPane sessionId={sessionId} />
+    : <div className="placeholder">{label}</div>;
+  return <section className="col pane" aria-label={`${label} pane`} style={{ flex: 1, minHeight: 0 }}>{body}</section>;
+}
+
+/** The dock beside the conversation: tabs in the board's order, one pane (or two, split). */
+export function Dock({ sessionId }: { sessionId: string }) {
+  const c = useBackend();
+  const { dock, activePane, split, set } = useUi();
+  const running = useTasks(s => tasksFor(s.byId, sessionId).filter(t => t.status === "running").length);
+  const [changed, setChanged] = useState(0);
+  const [menu, setMenu] = useState<{ pane: PaneId; x: number; y: number } | null>(null);
+
+  useEffect(() => {
+    const load = () => void c.call("changes.list", { sessionId }).then(r => setChanged(r.files.length)).catch(() => {});
+    load();
+    void useTasks.getState().load(c, sessionId).catch(() => {});
+    return c.onEvent(e => { if (e.type === "changes" && e.sessionId === sessionId) load(); });
+  }, [c, sessionId]);
+
+  useEffect(() => {
+    if (!menu) return;
+    const close = () => setMenu(null);
+    window.addEventListener("click", close);
+    return () => window.removeEventListener("click", close);
+  }, [menu]);
+
+  const badge: Partial<Record<PaneId, number>> = { changes: changed, tasks: running };
+  const tabs = PANES.filter(p => dock.includes(p));
+
+  return (
+    <aside className="dock" aria-label="Panes" style={{ width: 460, flex: "none" }}>
+      <div className="dock-tabs">
+        <nav className="seg" aria-label="Panes">
+          {tabs.map(p => {
+            const [label, icon] = PANE_META[p];
+            const on = p === activePane;
+            return (
+              <button key={p} type="button" className={on ? "on" : ""} aria-label={label} aria-current={on ? "page" : undefined} title={label}
+                onClick={() => set({ activePane: p, split: split === p ? null : split })}
+                onContextMenu={e => { e.preventDefault(); setMenu({ pane: p, x: e.clientX, y: e.clientY }); }}>
+                <Icon name={icon} size={14} />{(on || p === "terminal" || p === "changes") && label}
+                {badge[p] ? <span className="n">{badge[p]}</span> : null}
+              </button>
+            );
+          })}
+        </nav>
+      </div>
+      <Pane pane={activePane} sessionId={sessionId} />
+      {split && split !== activePane && (
+        <>
+          <div className="dock-sub" style={{ borderTop: "1px solid var(--line)" }}>
+            {PANE_META[split][0]}<span className="grow" />
+            <button type="button" className="ib sm" aria-label="Close split" onClick={() => set({ split: null })}><Icon name="x" size={13} /></button>
+          </div>
+          <Pane pane={split} sessionId={sessionId} />
+        </>
+      )}
+      {menu && (
+        <div className="menu" role="menu" style={{ left: menu.x, top: menu.y }} onClick={e => e.stopPropagation()}>
+          <button type="button" role="menuitem" disabled={menu.pane === activePane} onClick={() => { set({ split: menu.pane }); setMenu(null); }}>Split</button>
+          <button type="button" role="menuitem" onClick={() => { void openPaneWindow(menu.pane, sessionId); setMenu(null); }}>Open in its own window</button>
+        </div>
+      )}
+    </aside>
+  );
+}

@@ -1,4 +1,4 @@
-import type { AgentGraph, BgTask, Download, Mission, RecordEntry, SessionSummary, SettingValue, Turn } from "./types";
+import type { AgentGraph, BgTask, Download, Mission, RecordEntry, SessionSummary, SettingValue, SideMessage, Turn } from "./types";
 
 /** Server -> client notifications: {"jsonrpc":"2.0","method":"event","params":AppEvent}. */
 export type AppEvent =
@@ -8,7 +8,8 @@ export type AppEvent =
   | { type: "record"; sessionId: string; entry: RecordEntry }
   | { type: "agents"; sessionId: string; graph: AgentGraph }
   | { type: "memory.recalled"; sessionId: string; nodeIds: string[] }
-  | { type: "task"; task: BgTask }
+  | { type: "task"; task: BgTask } // replaces the task with the same id; `tail` is its latest output
+  | { type: "sidechat"; sessionId: string; message: SideMessage } // appends to the side thread
   | { type: "download"; download: Download }
   | { type: "terminal.command"; sessionId: string; command: string; cwd: string }
   | { type: "changes"; sessionId: string }
