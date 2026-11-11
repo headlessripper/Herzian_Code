@@ -777,7 +777,7 @@ class ToolBox:
                 target = str(self.ctx.ws.path(str(call.arguments[tool.target])))
             elif tool.perm in ("edit", "run", "read") and tool.group not in ("alpha", "web"):
                 target = str(self.ctx.ws.root)
-            command = str(call.arguments.get("command", "")) or call.name
+            command = str(call.arguments.get("command", "") or call.arguments.get("url", "")) or call.name
             d = self.ctx.gate.check(call.name, tool.perm, target, command)
             if d.verdict == "deny":
                 return f"error: not allowed: {d.reason}"

@@ -1,7 +1,10 @@
 import type { PermissionMode, Session } from "@/contract/types";
 import { Icon } from "@/lib/icons";
 import { useBackend } from "@/rpc/BackendProvider";
+import { canLand, testsRed } from "@/session/landing";
 import { useUi } from "@/store/ui";
+import { Bell } from "./Bell";
+import { Feeling } from "./Feeling";
 
 export const MODE_LABEL: Record<PermissionMode, string> = { plan: "Plan", default: "Ask first", "accept-edits": "Accept edits", bypass: "Bypass" };
 
@@ -25,9 +28,12 @@ export function TopBar({ session, onLand }: { session: Session; onLand?: () => v
         <Icon name="down" size={14} style={{ color: "var(--text-3)" }} />
       </button>
       <span className="pill mono" style={{ fontSize: 12 }}>${m.costUsd.toFixed(2)} &middot; {m.minutes}/{m.maxMinutes} min</span>
-      <button type="button" className="ib" aria-label="Notifications"><Icon name="bell" size={17} /></button>
-      {done ? (
+      <Feeling sessionId={session.summary.id} />
+      <Bell />
+      {done && canLand(session) ? (
         <button type="button" className="btn pri" onClick={onLand}><Icon name="check" /> Put on the ground</button>
+      ) : done && testsRed(session) ? (
+        <span className="tag" role="status" title="Alpha's checks failed on the last run">Tests are failing</span>
       ) : paused ? (
         <button type="button" className="btn" onClick={() => void c.call("session.resume", { id: session.summary.id })}><Icon name="refresh" size={15} /> Resume</button>
       ) : (

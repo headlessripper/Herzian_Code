@@ -21,7 +21,7 @@ export function blocks(turns: Turn[]): Block[] {
   return out;
 }
 
-export function Conversation({ session, footer }: { session: Session; footer?: ReactNode }) {
+export function Conversation({ session, footer, onScrolled }: { session: Session; footer?: ReactNode; onScrolled?: (down: boolean) => void }) {
   const c = useBackend();
   const go = useUi(s => s.go);
   const ref = useRef<HTMLElement>(null);
@@ -71,7 +71,7 @@ export function Conversation({ session, footer }: { session: Session; footer?: R
 
   return (
     <section className="convo" aria-label="Conversation" ref={ref}
-      onScroll={e => { const el = e.currentTarget; stuck.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40; }}>
+      onScroll={e => { const el = e.currentTarget; stuck.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40; onScrolled?.(el.scrollTop > 24); }}>
       {blocks(session.turns).map((b, i) => b.kind === "user" ? (
         <TurnShell key={b.turn.id} className="turn-user" onFork={() => void fork(b.turn.id)}>
           <div className="mu">{b.turn.text}</div>

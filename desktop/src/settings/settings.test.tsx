@@ -130,3 +130,34 @@ test("Esc closes settings", async () => {
   fireEvent.keyDown(window, { key: "Escape" });
   await waitFor(() => expect(screen.queryByRole("dialog", { name: "Settings" })).toBeNull());
 });
+
+test("add MCP server sends the command and shows the new server", async () => {
+  const dlg = await openSettings("customize");
+  const add = spyOnCall("connectors.add");
+  fireEvent.click(within(dlg).getByRole("button", { name: "Add MCP server" }));
+  fireEvent.change(within(dlg).getByLabelText("Server name"), { target: { value: "Files" } });
+  fireEvent.change(within(dlg).getByLabelText("Command"), { target: { value: "npx -y @modelcontextprotocol/server-filesystem C:/x" } });
+  fireEvent.click(within(dlg).getByRole("button", { name: "Add server" }));
+  await waitFor(() => expect(add).toHaveBeenCalledWith({ name: "Files", command: "npx", args: ["-y", "@modelcontextprotocol/server-filesystem", "C:/x"] }));
+  expect(await within(dlg).findByText("Files")).toBeInTheDocument();
+});
+
+test("new skill sends its instructions and lists it", async () => {
+  const dlg = await openSettings("customize");
+  const make = spyOnCall("skills.create");
+  fireEvent.click(within(dlg).getByRole("button", { name: "New skill" }));
+  fireEvent.change(within(dlg).getByLabelText("Skill name"), { target: { value: "lf-only" } });
+  fireEvent.change(within(dlg).getByLabelText("What it is for"), { target: { value: "Line endings" } });
+  fireEvent.change(within(dlg).getByLabelText("Instructions"), { target: { value: "Write files with LF." } });
+  fireEvent.click(within(dlg).getByRole("button", { name: "Save skill" }));
+  await waitFor(() => expect(make).toHaveBeenCalledWith({ name: "lf-only", description: "Line endings", instructions: "Write files with LF." }));
+  expect(await within(dlg).findByText("lf-only")).toBeInTheDocument();
+});
+
+test("browse plugins installs a bundle", async () => {
+  const dlg = await openSettings("customize");
+  const inst = spyOnCall("plugins.install");
+  fireEvent.click(await within(dlg).findByRole("button", { name: "Install Test first" }));
+  await waitFor(() => expect(inst).toHaveBeenCalledWith({ id: "test-first" }));
+  expect(await within(dlg).findByRole("button", { name: "Remove Test first" })).toBeInTheDocument();
+});

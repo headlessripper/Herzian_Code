@@ -1,4 +1,4 @@
-import { RpcClient, RpcError, type Transport } from "./client";
+import { BOOT_POLL_MS, RpcClient, RpcError, type Transport } from "./client";
 
 class FakeTransport implements Transport {
   sent: string[] = [];
@@ -96,4 +96,21 @@ test("garbage frame is ignored", () => {
   const t = new FakeTransport(); new RpcClient(t);
   expect(() => t.push("not json")).not.toThrow();
   expect(() => t.push(JSON.stringify({ jsonrpc: "2.0", id: 999, result: 1 }))).not.toThrow();
+});
+
+test("a call answered 'booting' is sent again once Alpha is ready", async () => {
+  vi.useFakeTimers();
+  const t = new FakeTransport(); const c = new RpcClient(t, 60000);
+  t.setState("open");
+  const p = c.call("session.list", {});
+  t.push(JSON.stringify({ jsonrpc: "2.0", id: t.last().id, error: { code: -32001, message: "Alpha is booting: loading" } }));
+  await vi.advanceTimersByTimeAsync(BOOT_POLL_MS);
+  const status = t.last();
+  expect(status.method).toBe("app.status");
+  t.push(JSON.stringify({ jsonrpc: "2.0", id: status.id, result: { ready: true, stage: "ready" } }));
+  await vi.advanceTimersByTimeAsync(0);
+  const again = t.last();
+  expect(again.method).toBe("session.list");
+  t.push(JSON.stringify({ jsonrpc: "2.0", id: again.id, result: { sessions: [], proposals: [] } }));
+  await expect(p).resolves.toEqual({ sessions: [], proposals: [] });
 });

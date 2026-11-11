@@ -46,6 +46,8 @@ from .internal import InternalModel
 
 BUDGET_TOKENS = setting("ALPHA_AC_BUDGET_TOKENS", 12000, "Tokens (prompt + completion) one objective may spend.")
 MAX_STEPS = setting("ALPHA_AC_MAX_STEPS", 8, "Cortex calls one objective may make.")
+REPEAT_FAIL_WARN = setting("ALPHA_AC_REPEAT_FAIL_WARN", 2, "Times one error may come back before Alpha is told to change approach.")
+REPEAT_FAIL_LIMIT = setting("ALPHA_AC_REPEAT_FAIL_LIMIT", 4, "Times one error may come back before the run stops and says it is stuck.")
 MEMORY_CHARS = setting("ALPHA_AC_MEMORY_CHARS", 1200, "Characters of recalled memory shown to the cortex.")
 
 PROOF_TOOLS = [s["function"]["name"] for s in TOOL_SPECS]
@@ -95,6 +97,9 @@ class Mind:
     def at(cls, state_dir: str, embedder=None) -> "Mind":
         os.makedirs(state_dir, exist_ok=True)
         p = lambda n: os.path.join(state_dir, n)
+        if embedder is None:                           # one model for every store: loading it is most of boot
+            from ..organs.store import default_embedder
+            embedder = default_embedder()
         return cls(LessonStore(p("lessons.json"), embedder), EpisodeStore(p("episodes.jsonl"), embedder),
                    ProjectMemory(p("project_memory.json"), embedder), ProceduralMemory(p("procedures.json"), embedder),
                    WorldModel(p("world_predictions.json")), SelfModel(p("self_model.json")),
@@ -119,6 +124,7 @@ class RunResult:
     reward: dict = field(default_factory=dict)
     strategy: str = "proceed"
     refused: list[dict] = field(default_factory=list)
+    stuck: str = ""                     # why the run stopped early: the same failure kept coming back
 
 
 def lesson_block(lessons) -> str:
@@ -147,7 +153,7 @@ class ObjectiveProcess:
                  tools: list[str] | None = None, gate: PermissionGate | None = None, ask=None,
                  journal_path: str | None = None, emit: Callable[[Event], None] | None = None,
                  user: str = "", stop=None, ask_person: Callable[[str, str], str] | None = None,
-                 outcome_from: str = "run"):
+                 outcome_from: str = "run", guidance: str = "", mood: tuple[float, float] | None = None):
         if recall not in ("lessons", "episodes", "none"):
             raise ValueError(f"unknown recall mode {recall}")
         if outcome_from not in OUTCOME_SOURCES:
@@ -156,6 +162,7 @@ class ObjectiveProcess:
         # "verdict": the run records nothing; the caller judges later (LessonStore.judge) when a
         # user or CI says whether the work was right.
         self.outcome_from = outcome_from
+        self.guidance = guidance            # the person's standing instructions (enabled skills)
         self.objective = objective if isinstance(objective, Objective) else Objective(new_id("obj"), objective)
         self.ws, self.cortex, self.internal, self.mind = ws, cortex, internal, mind
         self.recall, self.learn, self.organs = recall, learn, organs or Organs()
@@ -176,6 +183,8 @@ class ObjectiveProcess:
         self.goals = Goals(self.objective)
         self.drives = Drives()
         self.affect, self.arousal = Affect(), Arousal()
+        if mood is not None and self.organs.emotion:   # one feeling: the job starts from Alpha's own
+            self.affect.valence, self.arousal.level = float(mood[0]), float(mood[1])
         self.regulation = mind.regulation if (self.organs.emotion and mind.regulation is not None) else None
         self.world = mind.world if self.organs.world else None
         self.imagination = Imagination(self.world, self.organs.imagination and self.world is not None)
@@ -185,11 +194,21 @@ class ObjectiveProcess:
         self.agency = Agency(self.box, self.self_model, self.identity)
         self.predictions: list = []
         self.actions: list[dict] = []
+        self._fails: dict[str, int] = {}    # error -> how many times it came back
+        self.stuck = ""
         self._install_hooks()
 
     # ---- events and journal --------------------------------------------------------------
     def _event(self, kind: str, **body) -> None:
         self.emit(Event(kind, self.objective.id, body))
+
+    def inner(self) -> tuple[float, float]:
+        """The job's feeling now: (valence, arousal)."""
+        return round(self.affect.valence, 3), round(self.arousal.level, 3)
+
+    def _felt(self) -> None:
+        v, a = self.inner()
+        self._event("affect", valence=v, arousal=a)
 
     def _jot(self, action_id: str, kind: str, status: str, **detail) -> None:
         if self.journal is not None:
@@ -248,10 +267,15 @@ class ObjectiveProcess:
             prof = next((a for a in PRESET_AGENTS if a.id == agent), None)
             if prof is None:
                 return f"error: no agent {agent}"
-            r = run_agent(prof, objective, self.cortex, self.ctx)
+            # Settings > Route specialists: the specialty goes to the cortex with the best record for it.
+            routed = self.route(agent) if getattr(self, "route", None) else None
+            cid, cortex = routed if routed else ("", self.cortex)
+            r = run_agent(prof, objective, cortex, self.ctx)
             self.usage.add(r.usage)
             if self.self_model is not None:
                 self.self_model.record("", "agent:" + agent, r.state == "done")
+            if getattr(self, "on_specialist", None):
+                self.on_specialist(agent, cid, r.state == "done")
             return f"{agent} {r.state}: {r.result}"
 
         def spawn_subagent(objective, tools=""):
@@ -294,6 +318,9 @@ class ObjectiveProcess:
                 for c in reply.tool_calls]})
             for c in reply.tool_calls:
                 msgs.append({"role": "tool", "tool_call_id": c.id, "content": self._act(c)})
+            if self.stuck:
+                self._event("note", text=render("alpha_code/stuck", why=self.stuck))
+                return
 
     def _act(self, call: ToolCall) -> str:
         aid, key = new_id("act"), _key(call)
@@ -308,6 +335,8 @@ class ObjectiveProcess:
         self._jot(aid, call.name, "started", key=key)
         out = self.agency.act(call)
         status = "failed" if out.startswith("error:") else "done"
+        if status == "failed":
+            out = self._repeat_check(call, out)
         self._jot(aid, call.name, status, key=key)
         self._event("observation", action_id=aid, tool=call.name, status=status, output=out[:2000])
         self.actions.append({"tool": call.name, "target": target, "status": status})
@@ -316,6 +345,18 @@ class ObjectiveProcess:
             r = self.ctx.test_runs[-1]
             s = self.affect.register(True, not r.failed and not r.timed_out, 1.0)
             self.arousal.update(s)
+            self._felt()
+        return out
+
+    def _repeat_check(self, call: ToolCall, out: str) -> str:
+        """The same error coming back means the approach is wrong, not unlucky: say so to the
+        cortex, and past the limit stop rather than spend the run repeating it."""
+        sig = out.splitlines()[0][:200]
+        n = self._fails[sig] = self._fails.get(sig, 0) + 1
+        if n >= REPEAT_FAIL_LIMIT:
+            self.stuck = f"the same action kept failing ({n} times): {sig}"
+        elif n >= REPEAT_FAIL_WARN:
+            out += "\n\n" + render("alpha_code/repeat_failure", n=str(n), tool=call.name)
         return out
 
     # ---- remembering ---------------------------------------------------------------------
@@ -390,10 +431,11 @@ class ObjectiveProcess:
         if self.organs.emotion and self.world is not None:
             risk = sum(len(self.world.predict(f).hazards) for f in files if f.endswith(".py") and not f.startswith("tests/"))
             self.arousal.update(min(1.0, 0.25 * risk))
+            self._felt()
         # 5 decide
         strategy = self.regulation.choose(self.arousal, self.affect) if self.regulation is not None else "proceed"
         system = msg("alpha_code/coder")
-        for part in (block, extra):
+        for part in (block, extra, self.guidance):
             if part:
                 system += "\n\n" + part
         msgs = [{"role": "system", "content": system}, {"role": "user", "content": self.objective.statement}]
@@ -401,7 +443,7 @@ class ObjectiveProcess:
         try:
             self._loop(msgs, self.max_steps)
             # 8 evaluate: exactly one review pass, shaped by foresight and lessons
-            if self.usage.total < self.budget and self.steps < self.max_steps:
+            if self.usage.total < self.budget and self.steps < self.max_steps and not self.stuck:
                 changed = sorted(p for p, t in self.ws.snapshot().items() if before.get(p) != t)
                 checks = [l.content.get("check", "") for l in matched if l.content.get("check")]
                 fore = self.imagination.foresee(changed, [], [s for p in self._procs for s in p.steps])
@@ -411,7 +453,7 @@ class ObjectiveProcess:
                 msgs.append({"role": "user", "content": review})
                 self._loop(msgs, self.max_steps)
             # the objective stays alive while it is not met and the drives say so
-            if self.organs.drives and self.steps < self.max_steps and self.usage.total < self.budget:
+            if self.organs.drives and self.steps < self.max_steps and self.usage.total < self.budget and not self.stuck:
                 self.goals.check(self.ws)
                 if self.drives.keep_alive(self.goals.done(), self.budget - self.usage.total):
                     msgs.append({"role": "user", "content": "The objective is not met yet: "
@@ -479,7 +521,7 @@ class ObjectiveProcess:
         return RunResult(ep, self.usage, self.box.calls, round(time.monotonic() - t0, 3), final, broken,
                          [l.id for l in matched], formed, msgs, [asdict(c) for c in criteria],
                          {"value": rw.value, "parts": rw.parts, "decision": rw.decision}, strategy,
-                         self.agency.refused)
+                         self.agency.refused, self.stuck)
 
 
 def run_objective(statement: str, ws: Workspace, cortex: Cortex, internal: InternalModel, *, recall: str,

@@ -81,6 +81,7 @@ describe("panels", () => {
 
   it("Run access asks first", async () => {
     const dlg = await openPanel("pc", "This PC");
+    fireEvent.click(within(dlg).getByRole("button", { name: /Folders/ }));
     const select = await within(dlg).findByRole("combobox", { name: "Access for csvio" });
     fireEvent.change(select, { target: { value: "run" } });
     const confirm = await screen.findByRole("dialog", { name: /run commands in csvio/i });
@@ -91,11 +92,48 @@ describe("panels", () => {
 
   it("system settings row has no switch", async () => {
     const dlg = await openPanel("bridge", "Bridge");
-    expect(await within(dlg).findByText("RTX 4060 · 8 GB")).toBeInTheDocument();
+    fireEvent.click(within(dlg).getByRole("button", { name: "What Alpha may do" }));
     const row = within(dlg).getByText("Change system settings").closest(".li") as HTMLElement;
     expect(within(row).queryByRole("switch")).toBeNull();
     expect(within(row).getByText("never; Alpha tells you how")).toBeInTheDocument();
     expect(within(dlg).getByRole("switch", { name: "Keep awake" })).toBeInTheDocument();
+  });
+
+  it("bridge shows live gauges, local cortexes and the machine", async () => {
+    const dlg = await openPanel("bridge", "Bridge");
+    expect(await within(dlg).findByText("CPU")).toBeInTheDocument();
+    expect(within(dlg).getByText("VRAM")).toBeInTheDocument();
+    expect(within(dlg).getByRole("img", { name: "GPU over the last minute" })).toBeInTheDocument();
+    expect(within(dlg).getByText("Cortex on this machine")).toBeInTheDocument();
+    fireEvent.click(within(dlg).getByRole("button", { name: "This machine" }));
+    expect(await within(dlg).findByText(/RTX 4060 · 8\.0 GB/)).toBeInTheDocument();
+    expect(within(dlg).getByText("Tools Alpha can use here")).toBeInTheDocument();
+  });
+
+  it("bridge shows Alpha's mind and sleeps on request", async () => {
+    const dlg = await openPanel("bridge", "Bridge");
+    fireEvent.click(within(dlg).getByRole("button", { name: "Mind" }));
+    expect(await within(dlg).findByText("content")).toBeInTheDocument();
+    expect(within(dlg).getByText(/961 memories · 409 concepts/)).toBeInTheDocument();
+    expect(within(dlg).getByText("Upgrade httpx to 0.28")).toBeInTheDocument();
+    expect(within(dlg).getByText(/Has not slept yet/)).toBeInTheDocument();
+    const sleep = spyOnCall("alpha.sleep");
+    fireEvent.click(within(dlg).getByRole("button", { name: "Sleep now" }));
+    await waitFor(() => expect(sleep).toHaveBeenCalled());
+    expect(await within(dlg).findByText(/14 faded links let go, 3 duplicate concepts merged/)).toBeInTheDocument();
+  });
+
+  it("this pc lists projects with worktrees and prunes stale ones after asking", async () => {
+    const dlg = await openPanel("pc", "This PC");
+    const prune = spyOnCall("worktrees.prune");
+    const card = (await within(dlg).findByRole("button", { name: "csvio" })).closest("[data-project]") as HTMLElement;
+    expect(within(card).getByText("2 uncommitted")).toBeInTheDocument();
+    expect(within(card).getByText(/Old refactor · stale/)).toBeInTheDocument();
+    fireEvent.click(within(dlg).getByRole("button", { name: /prune 1 stale/ }));
+    expect(prune).not.toHaveBeenCalled();
+    fireEvent.click(within(await screen.findByRole("dialog", { name: /stale worktree/ })).getByRole("button", { name: "Prune" }));
+    await waitFor(() => expect(prune).toHaveBeenCalled());
+    expect(await within(dlg).findByText("Removed 1 stale worktree")).toBeInTheDocument();
   });
 
   it("tasks panel answers by opening the waiting session", async () => {

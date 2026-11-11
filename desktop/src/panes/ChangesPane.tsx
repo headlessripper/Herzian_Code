@@ -3,7 +3,9 @@ import type { DiffLine, FileChange, Hunk, PrState } from "@/contract/types";
 import { Icon } from "@/lib/icons";
 import { Confirm } from "@/overlays/Confirm";
 import { useBackend } from "@/rpc/BackendProvider";
+import { RED_NOTE, testsRed } from "@/session/landing";
 import { useSessions } from "@/store/sessions";
+import { useSettings } from "@/store/settings";
 
 type View = "unified" | "split";
 type Ask = "push" | "pr" | "land" | null;
@@ -47,6 +49,7 @@ function HunkView({ h, view, selected, onSelect }: { h: Hunk; view: View; select
 export function ChangesPane({ sessionId }: { sessionId: string }) {
   const c = useBackend();
   const branch = useSessions(s => s.open[sessionId]?.branch);
+  const red = useSessions(s => { const x = s.open[sessionId]; return x ? testsRed(x) : false; });
   const [files, setFiles] = useState<FileChange[]>([]);
   const [pr, setPr] = useState<PrState>(null);
   const [repo, setRepo] = useState("");
@@ -129,13 +132,13 @@ export function ChangesPane({ sessionId }: { sessionId: string }) {
           <button className="btn" type="button" disabled={!message.trim()} onClick={() => void commit()}>Commit</button>
         </div>
         <div className="row wrap">
-          <button className="btn pri" type="button" onClick={() => setAsk("land")}><Icon name="check" size={16} /> Put on the ground</button>
+          {!red && <button className="btn pri" type="button" onClick={() => setAsk("land")}><Icon name="check" size={16} /> Put on the ground</button>}
           <button className="btn" type="button" onClick={() => setAsk("push")}>Push</button>
-          <button className="btn" type="button" onClick={() => { setDraft(false); setAsk("pr"); }}><Icon name="pr" size={15} /> Open PR</button>
+          <button className="btn" type="button" onClick={() => { setDraft(useSettings.getState().values["code.prDraft"] === true); setAsk("pr"); }}><Icon name="pr" size={15} /> Open PR</button>
           {pr?.ci && <span className={`tag ${CI[pr.ci][0]}`}>{CI[pr.ci][1]}{pr.draft ? " · draft" : ""}</span>}
         </div>
         <div className="muted" style={{ fontSize: 12 }}>
-          {note ? `${note}. ` : ""}Put on the ground applies these changes to your checkout of <span className="mono">{base}</span>. Push and PR always ask first.
+          {red ? `${RED_NOTE} ` : ""}{note ? `${note}. ` : ""}Put on the ground applies these changes to your checkout of <span className="mono">{base}</span>. Push and PR always ask first.
         </div>
       </div>
       {ask === "push" && (

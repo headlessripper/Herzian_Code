@@ -18,6 +18,10 @@ export class RpcError extends Error {
   }
 }
 
+/** The sidecar's answer while Alpha is still loading (Alpha_Code/server/app.py BOOTING). */
+export const BOOTING = -32001;
+export const BOOT_POLL_MS = env.BOOT_POLL_MS;
+
 type Pending = { resolve: (v: unknown) => void; reject: (e: RpcError) => void; timer: ReturnType<typeof setTimeout> };
 
 /** JSON-RPC 2.0 over one transport. Reconnecting is the transport's job; the client fails
@@ -36,7 +40,37 @@ export class RpcClient {
     t.onState(s => this.setState(s));
   }
 
-  call<M extends MethodName>(method: M, params: Params<M>): Promise<Result<M>> {
+  /** One request. A call made while Alpha boots waits for it to be ready and is sent again. */
+  async call<M extends MethodName>(method: M, params: Params<M>): Promise<Result<M>> {
+    const deadline = Date.now() + env.BOOT_WAIT_MS;
+    for (;;) {
+      try {
+        return await this.once(method, params);
+      } catch (e) {
+        if (!(e instanceof RpcError) || e.code !== BOOTING || Date.now() > deadline) throw e;
+        await this.untilReady();
+      }
+    }
+  }
+
+  private booting: Promise<void> | null = null;
+
+  /** Resolves once the sidecar says Alpha is ready (or is a sidecar without app.status). */
+  untilReady(): Promise<void> {
+    if (!this.booting) {
+      this.booting = new Promise<void>(resolve => {
+        const ask = () => setTimeout(() => {
+          this.once("app.status", {}).then(s => (s.ready ? resolve() : ask()), e => {
+            if (e instanceof RpcError && e.code === -32601) resolve(); else ask();
+          });
+        }, BOOT_POLL_MS);
+        ask();
+      }).finally(() => { this.booting = null; });
+    }
+    return this.booting;
+  }
+
+  private once<M extends MethodName>(method: M, params: Params<M>): Promise<Result<M>> {
     if (this.state === "closed") return Promise.reject(new RpcError("disconnected", "Alpha Code isn't running"));
     if (method === "events.subscribe") this.subscriptions.set(JSON.stringify(params), params as Params<"events.subscribe">);
     const id = this.nextId++;

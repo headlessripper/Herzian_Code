@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import threading
 
 from Core.config import setting
 
@@ -29,13 +30,17 @@ class ProbeFilter(logging.Filter):
 
 
 logging.getLogger("websockets.server").addFilter(ProbeFilter())
-APP_WIDE = ("session.summary", "task", "download", "settings.changed", "notify")
+APP_WIDE = ("session.summary", "task", "download", "settings.changed", "notify", "app.ready", "app.boot",
+            "connectors.changed", "alpha.mind", "models.status", "models.download")
+BOOTING = -32001
 
 
 class Hub:
     def __init__(self):
         self.loop: asyncio.AbstractEventLoop | None = None
         self.conns: dict = {}                 # websocket -> {"app": bool, "sessions": set}
+        self.backend: Backend | None = None   # None while the mind is still loading
+        self.stage = "starting"
 
     def emit(self, event: dict, session_id: str | None = None) -> None:
         """Called from any thread."""
@@ -57,7 +62,7 @@ class Hub:
             pass
 
 
-async def _handle(ws, backend: Backend, hub: Hub) -> None:
+async def _handle(ws, hub: Hub) -> None:
     hub.conns[ws] = {"app": False, "sessions": set()}
     try:
         async for raw in ws:
@@ -75,6 +80,15 @@ async def _handle(ws, backend: Backend, hub: Hub) -> None:
                     sub["app"] = True
                 await ws.send(json.dumps({"jsonrpc": "2.0", "id": rid, "result": {}}))
                 continue
+            if method == "app.status":
+                await ws.send(json.dumps({"jsonrpc": "2.0", "id": rid,
+                                          "result": {"ready": hub.backend is not None, "stage": hub.stage}}))
+                continue
+            backend = hub.backend
+            if backend is None:
+                await ws.send(json.dumps({"jsonrpc": "2.0", "id": rid,
+                                          "error": {"code": BOOTING, "message": f"Alpha is booting: {hub.stage}"}}))
+                continue
             try:
                 result = await asyncio.to_thread(backend.call, method, params)
                 reply = {"jsonrpc": "2.0", "id": rid, "result": result}
@@ -89,21 +103,36 @@ async def _handle(ws, backend: Backend, hub: Hub) -> None:
         hub.conns.pop(ws, None)
 
 
-async def serve_async(host: str = HOST, port: int = PORT, backend: Backend | None = None, ready=None) -> None:
+async def serve_async(host: str = HOST, port: int = PORT, backend=None, ready=None) -> None:
+    """Listen at once; load the mind (`backend`, or a factory for one) in a thread. Until it is
+    loaded, `app.status` says what is booting and every other method answers BOOTING."""
     import websockets
     hub = Hub()
     hub.loop = asyncio.get_running_loop()
-    backend = backend or Backend()
-    backend._emit = hub.emit
-    async with websockets.serve(lambda ws: _handle(ws, backend, hub), host, port, max_size=2 ** 24):
+    make = backend if callable(backend) and not isinstance(backend, Backend) else (lambda: backend or Backend())
+
+    def boot() -> Backend:
+        hub.stage = "loading Alpha's memory"
+        hub.emit({"type": "app.boot", "stage": hub.stage})
+        b = make()
+        b._emit = hub.emit
+        return b
+
+    async with websockets.serve(lambda ws: _handle(ws, hub), host, port, max_size=2 ** 24):
         log.info("Alpha Code listening on ws://%s:%s", host, port)
         print(f"Alpha Code listening on ws://{host}:{port}", flush=True)
         if ready is not None:
             ready.set()
         try:
+            hub.backend = await asyncio.to_thread(boot)
+            hub.stage = "ready"
+            hub.emit({"type": "app.ready"})
+            print("Alpha Code ready", flush=True)
+            threading.Thread(target=getattr(hub.backend, "warm", lambda: None), name="warm-embedder", daemon=True).start()
             await asyncio.Future()
         finally:
-            backend.shutdown()
+            if hub.backend is not None:
+                hub.backend.shutdown()
 
 
 def serve(host: str = HOST, port: int = PORT) -> None:

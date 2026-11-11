@@ -5,6 +5,10 @@ import { Confirm } from "@/overlays/Confirm";
 import { useBackend } from "@/rpc/BackendProvider";
 import { answerAsk } from "./answer";
 
+/** Terminal colour and cursor codes (pytest, npm, git colour their output) stripped for display. */
+// eslint-disable-next-line no-control-regex
+export const plain = (s: string) => s.replace(/\u001b\[[0-9;?]*[A-Za-z]/g, "");
+
 type ToolTurn = Extract<Turn, { kind: "tool" }>;
 type AskTurn = Extract<Turn, { kind: "ask" }>;
 type LearnedTurn = Extract<Turn, { kind: "learned" }>;
@@ -32,7 +36,7 @@ export function TurnTool({ t }: { t: ToolTurn }) {
       </div>
       <dl>
         <dt>Expected</dt><dd>{t.expected}</dd>
-        <dt>Got</dt><dd>{t.got}</dd>
+        <dt>Got</dt><dd>{plain(t.got)}</dd>
         {t.replanned && <><dt>Replanned</dt><dd className="hi">{t.replanned}</dd></>}
       </dl>
     </div>

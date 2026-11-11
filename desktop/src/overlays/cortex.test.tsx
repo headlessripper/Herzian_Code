@@ -17,11 +17,11 @@ async function openCortex() {
   return screen.findByRole("dialog", { name: "Switch cortex" });
 }
 
-test("frontier rows are disabled at this stage", async () => {
+test("frontier rows without a key are disabled and say why", async () => {
   const dlg = await openCortex();
   expect(await within(dlg).findByRole("radio", { name: /Claude Opus 5\.5/ })).toBeDisabled();
   expect(within(dlg).getByRole("radio", { name: /Qwen3\.5-9B/ })).toBeEnabled();
-  expect(within(dlg).getByText("at deployment")).toBeInTheDocument();
+  expect(within(dlg).getAllByText("add an API key in Settings").length).toBeGreaterThan(0);
 });
 
 test("switch calls cortex.switch and pill updates on mission event", async () => {

@@ -4,7 +4,7 @@ import { useAppearance } from "@/store/settings";
 import { useUi } from "@/store/ui";
 import { renderApp, spyOnCall } from "@/test/harness";
 import { render } from "@testing-library/react";
-import { MemoryGraph3D } from "./MemoryGraph3D";
+import { clusterAnchor, isLight, MemoryGraph3D, timeDepth } from "./MemoryGraph3D";
 
 // The 3D memory graph draws with WebGL, which jsdom lacks. The stand-in keeps what the canvas hands it.
 type Fg = { data: { nodes: MemNode[]; links: { source: string; target: string }[] }; acc: Record<string, unknown>; camera: unknown[] };
@@ -41,9 +41,22 @@ describe("agents canvas", () => {
     });
   });
 
+  it("the resting ground is its own popup, not a zone parked under the team", async () => {
+    await openCanvas("agents");
+    expect((await screen.findAllByText("Investigator")).length).toBeGreaterThan(0);
+    expect(document.querySelector(".zone")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Resting ground" , pressed: false })).toBeNull();   // no longer a tab
+    fireEvent.click(await screen.findByRole("button", { name: /Open the resting ground/ }));
+    const dlg = await screen.findByRole("dialog", { name: "Resting ground" });
+    expect(within(dlg).getByLabelText("Wake Test runner · csvio")).toBeInTheDocument();
+    fireEvent.keyDown(window, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Resting ground" })).toBeNull());
+  });
+
   it("wake calls agents.wake for a resting agent", async () => {
     await openCanvas("agents");
     const wake = spyOnCall("agents.wake");
+    fireEvent.click(await screen.findByRole("button", { name: /Open the resting ground/ }));
     fireEvent.click(await screen.findByLabelText("Wake Test runner · csvio"));
     await waitFor(() => expect(wake).toHaveBeenCalledWith({ sessionId: "csv", agentId: "rest-runner" }));
   });
@@ -125,6 +138,17 @@ describe("memory canvas", () => {
     const other = items[0].textContent ?? "";
     fireEvent.click(items[0]);
     await waitFor(() => expect(screen.getByRole("heading", { level: 3 }).textContent).toBe(other.split(" · ")[0]));
+  });
+
+  it("picking a memory with the inspector folded opens it as an overlay you can close", async () => {
+    await openMemory();
+    act(() => useUi.getState().toggle("inspector", true));
+    expect(screen.queryByRole("complementary", { name: "Inspector" })).toBeNull();
+    await select("LF line endings");
+    const insp = await screen.findByRole("complementary", { name: "Inspector" });
+    expect(insp).toHaveClass("peek");
+    fireEvent.click(within(insp).getByRole("button", { name: "Close details" }));
+    expect(screen.queryByRole("complementary", { name: "Inspector" })).toBeNull();
   });
 
   it("the selected memory's links light up", async () => {
@@ -213,6 +237,37 @@ describe("memory canvas", () => {
     expect(color(near)).not.toBe(color(far));
   });
 
+  it("layouts: Clusters and Time add a pulling force, Web takes it away", async () => {
+    await openMemory();
+    fireEvent.click(screen.getByRole("button", { name: "Clusters" }));
+    await waitFor(() => expect(typeof lastFg().acc.d3Force).toBe("string"));
+    expect(screen.getByRole("img", { name: "Memory graph in 3D" }).dataset.layout).toBe("clusters");
+    fireEvent.click(screen.getByRole("button", { name: "Time" }));
+    await waitFor(() => expect(screen.getByRole("img", { name: "Memory graph in 3D" }).dataset.layout).toBe("time"));
+    fireEvent.click(screen.getByRole("button", { name: "Web" }));
+    await waitFor(() => expect(screen.getByRole("img", { name: "Memory graph in 3D" }).dataset.layout).toBe("web"));
+  });
+
+  it("each kind gets its own place, and time runs oldest-back to newest-front", () => {
+    const a = clusterAnchor("person", 100), b = clusterAnchor("fact", 100);
+    expect(Math.hypot(a.x - b.x, a.z - b.z)).toBeGreaterThan(50);
+    const d = timeDepth([
+      { id: "old", label: "", kind: "fact", source: "told", strength: 1, stale: false, born: "2026-01-01" },
+      { id: "mid", label: "", kind: "fact", source: "told", strength: 1, stale: false, born: "2026-06-01" },
+      { id: "new", label: "", kind: "fact", source: "told", strength: 1, stale: false, born: "2026-11-01" },
+    ], 600);
+    expect([d.get("old"), d.get("mid"), d.get("new")]).toEqual([-300, 0, 300]);
+  });
+
+  it("the at-a-glance card counts kinds and filters by one when clicked", async () => {
+    await openMemory();
+    const card = screen.getByRole("complementary", { name: "Memory at a glance" });
+    const fact = within(card).getByRole("button", { name: /^fact/ });
+    fireEvent.click(fact);
+    await waitFor(() => expect(shownNodes().every(n => n.kind === "fact")).toBe(true));
+    expect((screen.getByRole("combobox", { name: "Kind" }) as HTMLSelectElement).value).toBe("fact");
+  });
+
   it("a graph of thousands of memories draws lighter: coarse spheres, no particles", async () => {
     const many: MemNode[] = Array.from({ length: 5000 }, (_, i) => ({ id: `n${i}`, label: `memory ${i}`, kind: "fact", source: "told", strength: (i % 100) / 100, stale: false, born: "2026-10-01" }));
     const edges = many.slice(1).map((n, i) => ({ a: many[i].id, b: n.id }));
@@ -222,4 +277,12 @@ describe("memory canvas", () => {
     const particles = lastFg().acc.linkDirectionalParticles as (l: { source: string; target: string }) => number;
     expect(particles({ source: "n1", target: "n2" })).toBe(0);
   });
+});
+
+test("a light theme is told from a dark one, so glow (which adds light) stays off where it would wash memories out", () => {
+  expect(isLight("#F7F3EC")).toBe(true);
+  expect(isLight("rgb(250, 248, 240)")).toBe(true);
+  expect(isLight("#0b0b0d")).toBe(false);
+  expect(isLight("rgb(20, 20, 22)")).toBe(false);
+  expect(isLight("")).toBe(false);
 });

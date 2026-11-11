@@ -7,7 +7,8 @@ import { useSessions } from "@/store/sessions";
 import { useUi } from "@/store/ui";
 import { CanvasFrame } from "./CanvasFrame";
 import { filtered } from "./memoryData";
-import { MemoryGraph3D, type Highlight } from "./MemoryGraph3D";
+import { env } from "@/lib/env";
+import { MemoryGraph3D, type Highlight, type Layout } from "./MemoryGraph3D";
 
 const TABS = ["Graph", "Timeline", "Procedures"] as const;
 type Tab = (typeof TABS)[number];
@@ -57,14 +58,32 @@ export function MemoryCanvas({ sessionId }: { sessionId: string }) {
   const [merging, setMerging] = useState(false);
   const [mergeQ, setMergeQ] = useState("");
   const [forgetting, setForgetting] = useState(false);
+  const [layout, setLayout] = useState<Layout>("web");
+  const [glowOn, setGlow] = useState(true);
+  const [orbit, setOrbit] = useState(true);
+  const [pulse, setPulse] = useState<string>("");
   const recalledSet = useMemo(() => new Set(recalled ?? []), [recalled]);
 
+  // Memory now, then again whenever Alpha recalls (it may have stored something) and every little while, so what
+  // Alpha just learned appears (and flares) while you watch. A time scrub holds the view still.
+  const scrubbing = at >= 0;
   useEffect(() => {
-    void c.call("memory.graph", { scope: memoryScope }).then(g => {
+    let gone = false, t: ReturnType<typeof setTimeout> | undefined;
+    const load = () => void c.call("memory.graph", { scope: memoryScope }).then(g => {
+      if (gone) return;
       setMem(g);
       setDates([...new Set(g.nodes.map(n => n.born))].sort());
     }).catch(() => {});
-  }, [c, memoryScope]);
+    if (!scrubbing) load();
+    const iv = scrubbing ? undefined : setInterval(load, env.MEM_REFRESH_MS);
+    const off = c.onEvent(e => {
+      if (e.type !== "memory.recalled" || scrubbing) return;
+      setPulse(`recalled ${e.nodeIds.length}`);
+      clearTimeout(t);
+      t = setTimeout(load, 400);
+    });
+    return () => { gone = true; clearInterval(iv); clearTimeout(t); off(); };
+  }, [c, memoryScope, scrubbing]);
 
   // The time scrub asks the backend for memory as of a date, debounced.
   useEffect(() => {
@@ -121,6 +140,14 @@ export function MemoryCanvas({ sessionId }: { sessionId: string }) {
     setRemoved(r => new Set(r).add(id));
     setSel(null);
   };
+
+  const stats = useMemo(() => {
+    const kinds = new Map<MemKind, number>();
+    let conf = 0;
+    for (const n of shown.nodes) { kinds.set(n.kind, (kinds.get(n.kind) ?? 0) + 1); conf += n.strength; }
+    return { kinds: KINDS.filter(k => kinds.has(k)).map(k => [k, kinds.get(k)!] as const), links: shown.edges.length,
+      conf: shown.nodes.length ? conf / shown.nodes.length : 0, recalled: shown.nodes.filter(n => recalledSet.has(n.id)).length };
+  }, [shown, recalledSet]);
 
   const toggle = (s: MemSource) => setSources(cur => { const n = new Set(cur); if (n.has(s)) n.delete(s); else n.add(s); return n; });
 
@@ -243,7 +270,26 @@ export function MemoryCanvas({ sessionId }: { sessionId: string }) {
       {tab === "Graph" && (
         <div className="mem3d-wrap">
           <MemoryGraph3D nodes={shown.nodes} edges={shown.edges} sel={sel} recalled={recalledSet} highlight={highlight}
-            onSelect={id => setSel(id)} resizeKey={folded} fitSignal={fit} />
+            onSelect={id => setSel(id)} resizeKey={folded} fitSignal={fit} layout={layout} glowOn={glowOn} orbit={orbit} />
+          <div className="mem3d-tools">
+            <nav className="seg sm" aria-label="Layout">
+              {([["web", "Web"], ["clusters", "Clusters"], ["time", "Time"]] as [Layout, string][]).map(([l, t]) => (
+                <button key={l} type="button" className={layout === l ? "on" : ""} aria-pressed={layout === l} onClick={() => setLayout(l)}>{t}</button>
+              ))}
+            </nav>
+            <button type="button" className={glowOn ? "chip sm on" : "chip sm"} aria-pressed={glowOn} onClick={() => setGlow(v => !v)}><Icon name="sparkles" size={12} /> Glow</button>
+            <button type="button" className={orbit ? "chip sm on" : "chip sm"} aria-pressed={orbit} onClick={() => setOrbit(v => !v)}>Drift</button>
+          </div>
+          <aside className="mem3d-stats" aria-label="Memory at a glance">
+            <div className="ms-row"><b>{shown.nodes.length.toLocaleString()}</b> shown<span className="dim"> · {stats.links.toLocaleString()} links</span></div>
+            <div className="ms-row">confidence <b>{stats.conf.toFixed(2)}</b>{stats.recalled > 0 && <span className="ms-live"> · {stats.recalled} recalled now</span>}</div>
+            {stats.kinds.map(([k, n]) => (
+              <button key={k} type="button" className={kind === k ? "ms-kind on" : "ms-kind"} onClick={() => setKind(kind === k ? "" : k)}>
+                <span>{k}</span><i style={{ width: `${Math.max(4, (100 * n) / Math.max(1, shown.nodes.length))}%` }} /><span className="mono">{n}</span>
+              </button>
+            ))}
+            {pulse && <div className="ms-row ms-live" role="status">{pulse}</div>}
+          </aside>
           <div className="mem3d-hint">
             <span>Drag to orbit &middot; scroll to zoom &middot; click a memory</span>
             <button type="button" className="btn sm ghost" onClick={() => setFit(f => f + 1)}><Icon name="maximize" size={13} /> Fit all</button>

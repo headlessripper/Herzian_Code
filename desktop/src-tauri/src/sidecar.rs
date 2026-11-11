@@ -3,8 +3,10 @@
 // stops the one it started on exit. One already running (a developer's, or one left by
 // a crash) is used as it is and never stopped.
 //
-// Where it runs from: ALPHA_CODE_ROOT (the repo) and ALPHA_CODE_PYTHON (the interpreter),
-// else the repo this app was built from and its .venv. ALPHA_CODE_SIDECAR_PORT sets the port.
+// What runs: the packaged backend (sidecar/alpha-sidecar/alpha-sidecar.exe in the app's resources, built by
+// `python -m tools.build_sidecar`), keeping Alpha's state in the app's data folder. A developer can point the app
+// at a repo instead with ALPHA_CODE_ROOT (and ALPHA_CODE_PYTHON); a build without the packaged backend falls
+// back to the repo it was built from and its .venv. ALPHA_CODE_SIDECAR_PORT sets the port.
 
 use std::net::{SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
@@ -45,6 +47,41 @@ pub fn python(root: &Path, env_python: Option<String>) -> PathBuf {
   if cfg!(windows) { root.join(".venv").join("Scripts").join("python.exe") } else { root.join(".venv").join("bin").join("python") }
 }
 
+/// How to start the backend: a program, its arguments, where it runs and what it is told.
+#[derive(Debug, PartialEq)]
+pub struct Launch {
+  pub program: PathBuf,
+  pub args: Vec<String>,
+  pub cwd: PathBuf,
+  pub envs: Vec<(String, String)>,
+}
+
+pub const BUNDLED: &str = "sidecar/alpha-sidecar/alpha-sidecar.exe";
+
+/// The packaged backend when the app carries one and no repo was asked for; else the repo's Python.
+/// The packaged one keeps its state under `data` unless ALPHA_CODE_HOME / ALPHA_STATE_DIR already say where.
+pub fn launch(resources: Option<&Path>, data: &Path, port: u16, env: &dyn Fn(&str) -> Option<String>) -> Launch {
+  let args = vec!["serve".to_string(), "--port".to_string(), port.to_string()];
+  let dev = env("ALPHA_CODE_ROOT").filter(|v| !v.is_empty()).is_some() || env("ALPHA_CODE_PYTHON").filter(|v| !v.is_empty()).is_some();
+  let exe = resources.map(|r| r.join(BUNDLED)).filter(|p| p.exists());
+  if let (false, Some(exe)) = (dev, exe) {
+    let mut envs = Vec::new();
+    if env("ALPHA_CODE_HOME").filter(|v| !v.is_empty()).is_none() {
+      envs.push(("ALPHA_CODE_HOME".into(), data.join("alpha_code").to_string_lossy().into_owned()));
+    }
+    if env("ALPHA_STATE_DIR").filter(|v| !v.is_empty()).is_none() {
+      envs.push(("ALPHA_STATE_DIR".into(), data.join("state").to_string_lossy().into_owned()));
+    }
+    let cwd = exe.parent().map(Path::to_path_buf).unwrap_or_else(|| data.to_path_buf());
+    return Launch { program: exe, args, cwd, envs };
+  }
+  let root = root(env("ALPHA_CODE_ROOT"));
+  let py = python(&root, env("ALPHA_CODE_PYTHON"));
+  let mut a = vec!["-m".to_string(), "Alpha_Code".to_string()];
+  a.extend(args);
+  Launch { program: py, args: a, cwd: root, envs: Vec::new() }
+}
+
 pub fn listening(port: u16) -> bool {
   let addr = SocketAddr::from(([127, 0, 0, 1], port));
   TcpStream::connect_timeout(&addr, Duration::from_millis(PROBE_MS)).is_ok()
@@ -56,20 +93,21 @@ fn set(s: &Sidecar, v: serde_json::Value) {
 
 /// Start the backend unless one is already listening. Returns at once; readiness is
 /// waited for on a thread so the window opens while Python loads.
-pub fn start(state: &Sidecar, log_dir: PathBuf) {
+pub fn start(state: &Sidecar, log_dir: PathBuf, resources: Option<PathBuf>, data: PathBuf) {
   let port = port();
   if listening(port) {
     set(state, serde_json::json!({"managed": false, "running": true, "port": port}));
     return;
   }
-  let root = root(std::env::var("ALPHA_CODE_ROOT").ok());
-  let py = python(&root, std::env::var("ALPHA_CODE_PYTHON").ok());
+  let l = launch(resources.as_deref(), &data, port, &|k| std::env::var(k).ok());
+  let py = l.program.clone();
   if !py.exists() {
-    log::error!("alpha sidecar: no interpreter at {}", py.display());
+    log::error!("alpha sidecar: nothing to run at {}", py.display());
     set(state, serde_json::json!({"managed": false, "running": false, "port": port,
-                                   "error": format!("no Python at {}", py.display())}));
+                                   "error": format!("no backend at {}", py.display())}));
     return;
   }
+  let _ = std::fs::create_dir_all(&data);
   let _ = std::fs::create_dir_all(&log_dir);
   let log_path = log_dir.join("alpha-sidecar.log");
   let (out, err) = match std::fs::File::create(&log_path) {
@@ -77,8 +115,9 @@ pub fn start(state: &Sidecar, log_dir: PathBuf) {
     Err(_) => (Stdio::null(), Stdio::null()),
   };
   let mut cmd = Command::new(&py);
-  cmd.args(["-m", "Alpha_Code", "serve", "--port", &port.to_string()])
-    .current_dir(&root)
+  cmd.args(&l.args)
+    .envs(l.envs.iter().map(|(k, v)| (k.as_str(), v.as_str())))
+    .current_dir(&l.cwd)
     .stdin(Stdio::null())
     .stdout(out)
     .stderr(err);
@@ -162,6 +201,32 @@ mod tests {
     let v = python(&r, None);
     assert!(v.starts_with("/repo/.venv"));
     assert!(v.to_string_lossy().contains("python"));
+  }
+
+  #[test]
+  fn the_packaged_backend_runs_unless_a_repo_is_asked_for() {
+    let dir = std::env::temp_dir().join(format!("alpha-launch-{}", std::process::id()));
+    let exe = dir.join(BUNDLED);
+    std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
+    std::fs::write(&exe, b"").unwrap();
+    let data = PathBuf::from("/data");
+    let none = |_: &str| None;
+    let l = launch(Some(&dir), &data, 7841, &none);
+    assert_eq!(l.program, exe);
+    assert_eq!(l.args, vec!["serve", "--port", "7841"]);
+    assert!(l.envs.contains(&("ALPHA_STATE_DIR".into(), data.join("state").to_string_lossy().into_owned())));
+    assert!(l.envs.iter().any(|(k, _)| k == "ALPHA_CODE_HOME"));
+    // a state folder the person chose is kept
+    let chosen = |k: &str| if k == "ALPHA_STATE_DIR" { Some("D:/alpha".to_string()) } else { None };
+    assert!(!launch(Some(&dir), &data, 7841, &chosen).envs.iter().any(|(k, _)| k == "ALPHA_STATE_DIR"));
+    // a developer's repo wins over the package
+    let dev = |k: &str| if k == "ALPHA_CODE_ROOT" { Some("C:/repo".to_string()) } else { None };
+    let d = launch(Some(&dir), &data, 7841, &dev);
+    assert!(d.program.starts_with("C:/repo"));
+    assert_eq!(&d.args[..2], &["-m", "Alpha_Code"]);
+    // no package: the repo it was built from
+    assert!(launch(None, &data, 7841, &none).args.starts_with(&["-m".to_string()]));
+    let _ = std::fs::remove_dir_all(&dir);
   }
 
   #[test]

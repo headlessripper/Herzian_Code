@@ -10,6 +10,7 @@ import { Composer } from "./Composer";
 import { Conversation } from "./Conversation";
 import { JobRecord } from "./JobRecord";
 import { MissionBar } from "./MissionBar";
+import { canLand, RED_NOTE, testsRed } from "./landing";
 
 export function SessionView({ id }: { id: string }) {
   const c = useBackend();
@@ -17,6 +18,8 @@ export function SessionView({ id }: { id: string }) {
   const setUi = useUi(st => st.set);
   const [record, setRecord] = useState(false);
   const [landing, setLanding] = useState(false);
+  const [scrolled, setScrolled] = useState(false);              // the chat is scrolled: the mission folds to one line
+  const [folded, setFolded] = useState<boolean | null>(null);   // folded or unfolded by hand overrides the scroll
   if (!s) return <div className="placeholder">Opening the session&hellip;</div>;
   const done = s.summary.status === "review" || s.summary.status === "done";
 
@@ -25,9 +28,11 @@ export function SessionView({ id }: { id: string }) {
     await c.call("changes.land", { sessionId: id });
   };
 
+  const red = testsRed(s);
   const doneActions = done ? (
     <div className="row wrap">
-      <button type="button" className="btn pri" onClick={() => setLanding(true)}><Icon name="check" /> Put on the ground</button>
+      {red && <p className="muted" role="status" style={{ flexBasis: "100%", margin: 0 }}><Icon name="alert" size={14} style={{ display: "inline", verticalAlign: -2, color: "var(--acc)" }} /> {RED_NOTE}</p>}
+      {canLand(s) && <button type="button" className="btn pri" onClick={() => setLanding(true)}><Icon name="check" /> Put on the ground</button>}
       <button type="button" className="btn" onClick={() => setUi({ activePane: "changes" })}><Icon name="pr" size={15} /> Open PR</button>
       <button type="button" className="btn ghost" onClick={() => (document.querySelector("textarea[aria-label='Message Alpha']") as HTMLTextAreaElement | null)?.focus()}>Keep working</button>
     </div>
@@ -38,8 +43,9 @@ export function SessionView({ id }: { id: string }) {
       <TopBar session={s} onLand={() => setLanding(true)} />
       <div className="row work" style={{ flex: 1, minHeight: 0, alignItems: "stretch", gap: 0 }}>
         <main className="col session-main" style={{ flex: 1, minHeight: 0, position: "relative" }}>
-          <MissionBar sessionId={id} m={s.mission} done={done} onOpen={() => setRecord(r => !r)} />
-          <Conversation session={s} footer={doneActions} />
+          <MissionBar sessionId={id} m={s.mission} done={done} onOpen={() => setRecord(r => !r)}
+            compact={folded ?? scrolled} onFold={setFolded} />
+          <Conversation session={s} footer={doneActions} onScrolled={setScrolled} />
           <Composer sessionId={id} mode={s.mode} />
           {record && <JobRecord record={s.record} onClose={() => setRecord(false)} />}
         </main>

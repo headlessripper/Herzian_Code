@@ -15,6 +15,14 @@ export async function invoke<T>(cmd: string, args?: Record<string, unknown>): Pr
   return tauriInvoke<T>(cmd, args);
 }
 
+/** Pick one folder with the OS dialog; null when cancelled or outside the app. */
+export async function pickFolder(): Promise<string | null> {
+  if (!isTauri()) return null;
+  const { open } = await import("@tauri-apps/plugin-dialog");
+  const r = await open({ directory: true, multiple: false });
+  return typeof r === "string" ? r : null;
+}
+
 /** Pick files with the OS dialog; [] when cancelled or outside the app. */
 export async function pickFiles(): Promise<string[]> {
   if (!isTauri()) return [];

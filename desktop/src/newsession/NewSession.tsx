@@ -77,7 +77,7 @@ export function NewSession() {
   }, [c, chosen]);
 
   // Why Start cannot run yet, if it cannot.
-  const blocked = !chosen ? "Add a folder in This PC to start a session in it" : !cortex ? "No cortex is reachable; check Switch cortex" : null;
+  const blocked = !chosen ? "Add a folder in This PC to start a session in it" : !cortex ? "No cortex is reachable: load a model in Models, or switch to another cortex" : null;
   const start = async (objective: string) => {
     if (blocked) throw new Error(blocked);
     const { id } = await c.call("session.create", { objective, project: chosen, cortexId: cortex.id, mode, ...(constraints.length ? { constraints } : {}) });
@@ -131,14 +131,21 @@ export function NewSession() {
           <Icon name="search" size={16} /> Search sessions<span className="kbd">Ctrl K</span>
         </button>
         <div className="grow" />
-        {cortex && (
+        {cortex ? (
           <button type="button" className="pill" aria-label="Switch cortex" onClick={() => setUi({ overlay: "cortex" })}>
             <span className="c"><Icon name="zap" size={15} /></span>{cortex.label}<span className="dim">{cortex.where}</span>
           </button>
+        ) : (
+          <>
+            <button type="button" className="pill" aria-label="Switch cortex" onClick={() => setUi({ overlay: "cortex" })}>
+              <span className="c"><Icon name="zap" size={15} /></span>No cortex<span className="dim">switch</span>
+            </button>
+            <button type="button" className="btn pri" onClick={() => go({ view: "models", sessionId: "" })}><Icon name="play" size={15} /> Load a model</button>
+          </>
         )}
         <button type="button" className="btn pri" onClick={() => setUi({ settingsTab: "appearance" })}><Icon name="palette" size={15} /> Themes</button>
       </header>
-      <div className="col" style={{ flex: 1, minHeight: 0, padding: "26px 32px", gap: 26, overflow: "auto" }}>
+      <div className="col home-scroll" style={{ flex: 1, minHeight: 0, padding: "26px 32px", gap: 26, overflow: "auto" }}>
         <section className="hero">
           <div className="hero-l">
             <div className="col" style={{ gap: 8 }}>
@@ -146,6 +153,7 @@ export function NewSession() {
               <h1>What should I work on?</h1>
             </div>
             <Composer variant="new" mode={mode} chips={chips} onSubmit={t => start(t)} blocked={blocked}
+              blockedAction={!cortex && chosen ? <button type="button" className="btn sm pri" onClick={() => go({ view: "models", sessionId: "" })}><Icon name="play" size={13} /> Load a model</button> : undefined}
               placeholder="Describe the outcome. I'll keep it as the mission and check every step against it." />
             {constraints.length > 0 && (
               <div className="row wrap" aria-label="Constraints">
@@ -175,7 +183,7 @@ export function NewSession() {
             <span className="h2">Projects on this PC</span>
             <button type="button" className="muted linkish" style={{ fontSize: 13 }} onClick={() => setUi({ panel: "pc" })}>This PC</button>
           </div>
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(4,minmax(0,1fr))", gap: 14 }}>
+          <div className="home-grid">
             {projects.slice(0, 3).map((p, i) => (
               <button key={p.name} type="button" className="pcard" aria-pressed={p.name === chosen} aria-label={`Project ${p.name}`}
                 style={p.name === chosen ? { borderColor: "var(--acc)" } : undefined} onClick={() => setProject(p.name)}>
@@ -199,7 +207,7 @@ export function NewSession() {
               <button type="button" className={filter === "suggests" ? "on" : ""} aria-pressed={filter === "suggests"} onClick={() => setFilter("suggests")}>Alpha suggests {proposals.length > 0 && <span className="n">{proposals.length}</span>}</button>
             </nav>
           </div>
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(4,minmax(0,1fr))", gap: 14 }}>
+          <div className="home-grid">
             {filter === "suggests"
               ? proposals.slice(0, 4).map(p => (
                 <button key={p.id} type="button" className="rcard" aria-label={`Start ${p.title}`} onClick={() => void accept(p.id)}>

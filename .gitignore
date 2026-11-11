@@ -72,3 +72,9 @@ desktop/src-tauri/gen/
 
 # Alpha Code desktop: its JSON configs are source (the root *.json rule above is for model/state dumps)
 !desktop/**/*.json
+
+# Packaged backend (python -m tools.build_sidecar) and its build scratch
+desktop/src-tauri/sidecar/
+desktop/src-tauri/llama/
+build/sidecar/
+build_sidecar.log

@@ -9,13 +9,15 @@ import { useUi } from "@/store/ui";
 export const MODES: [PermissionMode, string, IconName][] = [["plan", "Plan", "eye"], ["default", "Ask first", "shield"], ["accept-edits", "Accept edits", "check"]];
 
 /** The composer. On a session it sends to that session; `variant="new"` is the new-session hero's: its own chips, Start, and `onSubmit` takes the text. */
-export function Composer({ sessionId, mode, placeholder = "Answer Alpha, or tell it what to do next", onSubmit, onMode, variant = "session", chips, blocked }: {
+export function Composer({ sessionId, mode, placeholder = "Answer Alpha, or tell it what to do next", onSubmit, onMode, variant = "session", chips, blocked, blockedAction }: {
   sessionId?: string; mode: PermissionMode; placeholder?: string;
   /** May return a promise: if it rejects, the text comes back and the reason shows. */
   onSubmit?: (text: string, attachments: string[]) => void | Promise<void>; onMode?: (m: PermissionMode) => void;
   variant?: "session" | "new"; chips?: ReactNode;
   /** Why it cannot send yet; disables Start or Send and says so. */
   blocked?: string | null;
+  /** A way out of `blocked`, shown beside it. */
+  blockedAction?: React.ReactNode;
 }) {
   const isNew = variant === "new";
   const c = useBackend();
@@ -67,7 +69,7 @@ export function Composer({ sessionId, mode, placeholder = "Answer Alpha, or tell
         </div>
       )}
       {failed && <div className="tag r" role="alert">{failed}</div>}
-      {blocked && <div className="muted" style={{ fontSize: 12 }}>{blocked}</div>}
+      {blocked && <div className="row muted" style={{ fontSize: 12, gap: 10 }}>{blocked}{blockedAction}</div>}
       <textarea ref={box} aria-label={isNew ? "Objective" : "Message Alpha"} placeholder={placeholder} value={text}
         onChange={e => setText(e.target.value)}
         onKeyDown={e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } }} />

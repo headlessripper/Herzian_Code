@@ -57,7 +57,15 @@ export function CanvasFrame<T extends string>({ title, sessionId, tabs, tab, onT
         </header>
         {children}
       </div>
-      {open && <aside className={peek ? "insp peek" : "insp"} aria-label="Inspector"><EdgeGrip panel="inspector" edge="left" />{inspector}</aside>}
+      {open && (
+        // Docked as a column on a wide window; over the board (an overlay) when peeked or when the window is narrow.
+        <aside className={peek ? "insp peek" : "insp"} aria-label="Inspector">
+          <EdgeGrip panel="inspector" edge="left" />
+          <button type="button" className="ib sm insp-close" aria-label="Close details"
+            onClick={() => (peek ? setPeek(false) : toggle("inspector", true))}><Icon name="x" size={15} /></button>
+          {inspector}
+        </aside>
+      )}
     </>
   );
 }

@@ -1,5 +1,6 @@
 import { WindowBubble } from "@/bubble/WindowBubble";
 import { AgentsCanvas } from "@/canvases/AgentsCanvas";
+import { ModelsCanvas } from "@/canvases/ModelsCanvas";
 import { ToolsCanvas } from "@/canvases/ToolsCanvas";
 import { lazy, Suspense, useEffect } from "react";
 import { Icon } from "@/lib/icons";
@@ -8,10 +9,12 @@ import { useNotifications } from "@/native/notify";
 import { Confirm } from "@/overlays/Confirm";
 import { CortexModal } from "@/overlays/CortexModal";
 import { ScreenshotOverlay } from "@/overlays/ScreenshotOverlay";
+import { ToolLibrary } from "@/overlays/ToolLibrary";
 import { SessionView } from "@/session/SessionView";
 import { SettingsModal } from "@/settings/SettingsModal";
 import { routeSessionId, useUi } from "@/store/ui";
 import { Banner } from "./Banner";
+import { useBoot } from "./boot";
 import { Rail } from "./Rail";
 import { Sidebar } from "./Sidebar";
 import { Toasts } from "./Toasts";
@@ -33,6 +36,7 @@ export function AppFrame() {
   const setUi = useUi(s => s.set);
   const collapsed = useUi(s => s.collapsed);
   const toggle = useUi(s => s.toggle);
+  const booted = useBoot(s => s.booted);
   // Ctrl B folds the sessions list, as in most editors; Ctrl Shift B the page's right-hand panel (the dock, or a canvas inspector).
   const right = route.view === "session" || route.view === "new" ? "dock" : "inspector";
   useEffect(() => {
@@ -69,10 +73,12 @@ export function AppFrame() {
       <Rail />
       {route.view === "agents" ? <AgentsCanvas key={route.sessionId} sessionId={route.sessionId} />
         : route.view === "tools" ? <ToolsCanvas key={route.sessionId} sessionId={route.sessionId} />
+        : route.view === "models" ? <ModelsCanvas key={route.sessionId} sessionId={route.sessionId} />
         : <Suspense fallback={null}><MemoryCanvas key={route.sessionId} sessionId={route.sessionId} /></Suspense>}
     </div>
   );
 
+  if (!booted) return <Banner />;
   return (
     <>
       {body}
@@ -81,7 +87,8 @@ export function AppFrame() {
       {settingsTab && <SettingsModal tab={settingsTab} />}
       <Toasts />
       {overlay === "screenshot" && <ScreenshotOverlay />}
-      {overlay === "cortex" && routeSessionId(route) && <CortexModal sessionId={routeSessionId(route)!} />}
+      {overlay === "tools" && <ToolLibrary />}
+      {overlay === "cortex" && <CortexModal sessionId={routeSessionId(route) ?? ""} />}
       {overlay === "help" && (
         <Confirm title="Keyboard" confirmLabel="Done" onConfirm={() => setUi({ overlay: null })} onCancel={() => setUi({ overlay: null })}
           body={<div className="col" style={{ gap: 6 }}>{SHORTCUTS.map(([k, v]) => <div key={k} className="row"><span className="kbd" style={{ marginLeft: 0 }}>{k}</span>{v}</div>)}</div>} />

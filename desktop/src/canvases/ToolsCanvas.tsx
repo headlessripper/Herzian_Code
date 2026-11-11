@@ -140,7 +140,7 @@ export function ToolsCanvas({ sessionId }: { sessionId: string }) {
   const X = [32, 32 + colW + GAP, 32 + 2 * (colW + GAP)];
   return (
     <CanvasFrame title="Tools" sessionId={sessionId} tabs={TABS} tab={tab} onTab={setTab} inspector={inspector} selection={sel}
-      live={<span className="pill" style={{ fontSize: 12.5 }}><span className="dot run" />{tools.length} tools &middot; {forgedCount} forged</span>}
+      live={<button type="button" className="pill" style={{ fontSize: 12.5 }} onClick={() => setUi({ overlay: "tools" })} aria-label="Open the tool library"><span className="dot run" />{tools.length} tools &middot; {forgedCount} forged</button>}
       legend={[[{ background: "var(--text-2)" }, "built in"], [{ background: "var(--acc)" }, "forged"], [{ background: "var(--mind)" }, "plugin"], [{ border: "1.5px dashed var(--wait)" }, "on trial"]]}>
       <div className="board" ref={board} style={{ overflow: "auto" }}>
         {tab === "Toolbox" && (
@@ -149,7 +149,8 @@ export function ToolsCanvas({ sessionId }: { sessionId: string }) {
             <div className="label" style={{ position: "absolute", left: X[1], top: 24 }}>Forged by Alpha</div>
             <div className="label" style={{ position: "absolute", left: X[2], top: 24 }}>Plugins and connectors</div>
             {used.map((t, i) => <ToolCard key={t.id} t={t} {...gridAt(i, 1, X[0], 50, 0, 90)} w={colW} selected={t === selected} onSelect={() => setSel(t.id)} />)}
-            {quiet.length > 0 && <div className="muted" style={{ position: "absolute", left: 36, top: 50 + used.length * 90 + 4, fontSize: 12 }}>+ {quiet.length} more: {quiet.map(t => t.name).join(", ")}</div>}
+            <button type="button" className="chip dash" style={{ position: "absolute", left: X[0], top: 50 + used.length * 90 + 2, width: colW, justifyContent: "center" }}
+              onClick={() => setUi({ overlay: "tools" })}><Icon name="blocks" size={14} /> Tool library{quiet.length ? ` · ${builtin.length} built in` : ""}</button>
             {forged.map((t, i) => <ToolCard key={t.id} t={t} {...gridAt(i, 1, X[1], 50, 0, 130)} w={colW} selected={t === selected} onSelect={() => setSel(t.id)} />)}
             {plugins.map((t, i) => <ToolCard key={t.id} t={t} {...gridAt(i, 1, X[2], 50, 0, 90)} w={colW} selected={t === selected} onSelect={() => setSel(t.id)} />)}
             <button type="button" className="chip dash" style={{ position: "absolute", left: X[2], top: 50 + plugins.length * 90 + 2, width: colW, justifyContent: "center" }}

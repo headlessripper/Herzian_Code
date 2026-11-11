@@ -170,3 +170,50 @@ test("done stage shows learned card and put-on-the-ground asks first", async () 
   expect(spy).not.toHaveBeenCalled();
   expect(client).toBeDefined();
 });
+
+test("put-on-the-ground is not offered while the tests are red", async () => {
+  await openSession("csv", { stage: "done" });
+  act(() => {
+    const s = useSessions.getState().open.csv;
+    useSessions.setState({ open: { ...useSessions.getState().open, csv: {
+      ...s, summary: { ...s.summary, status: "review" },
+      mission: { ...s.mission, criteria: s.mission.criteria.map((c, i) => (i === 0 ? { ...c, last: "fail" } : c)) },
+    } } });
+  });
+  expect(screen.queryByRole("button", { name: "Put on the ground" })).toBeNull();
+  expect(screen.getAllByText(/tests are failing/i).length).toBeGreaterThan(0);
+});
+
+test("the top bar shows how Alpha feels, live while it works", async () => {
+  await openSession("csv");
+  const chip = await screen.findByRole("status", { name: /Alpha feels/ });
+  await waitFor(() => expect(chip).toHaveTextContent("content"));
+  act(() => transport.push({ type: "alpha.mind", sessionId: "csv", feeling: "tense", valence: -0.5, arousal: 0.8, outcome: "working" }));
+  await waitFor(() => expect(chip).toHaveTextContent("tense"));
+  expect(chip.getAttribute("data-tone")).toBe("neg");
+  act(() => transport.push({ type: "alpha.mind", sessionId: "httpx", feeling: "elated", valence: 0.9, arousal: 0.9, outcome: "working" }));
+  expect(chip).toHaveTextContent("tense");                                     // another session's job is not this one's
+});
+
+test("the mission card folds to one line when you scroll the chat or fold it, so it never covers the conversation", async () => {
+  await openSession("csv");
+  const mission = screen.getByRole("region", { name: "Mission" });
+  expect(mission).not.toHaveClass("compact");
+  const convo = screen.getByRole("region", { name: "Conversation" });
+  convo.scrollTop = 200;
+  fireEvent.scroll(convo);
+  await waitFor(() => expect(mission).toHaveClass("compact"));
+  expect(within(mission).getByText(/Make the CSV importer accept quoted newlines/)).toBeInTheDocument();
+  await userEvent.click(within(mission).getByRole("button", { name: "Unfold the mission" }));
+  expect(mission).not.toHaveClass("compact");
+  await userEvent.click(within(mission).getByRole("button", { name: "Fold the mission" }));
+  expect(mission).toHaveClass("compact");
+  convo.scrollTop = 0;
+  fireEvent.scroll(convo);
+  expect(mission).toHaveClass("compact");                                     // folded by hand stays folded
+});
+
+test("tool output shows plain text, not terminal colour codes", async () => {
+  const { plain } = await import("./Turns");
+  expect(plain("\u001b[31mE   AssertionError\u001b[0m: \u001b[39;49;00massert")).toBe("E   AssertionError: assert");
+});

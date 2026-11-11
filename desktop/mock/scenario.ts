@@ -1,5 +1,5 @@
 // The approved boards' own data, verbatim: the boards' text is the fixture.
-import type {
+import type { RunSettings, LocalModel, ModelFolder, HfRepo, HfFile,
   AgentGraph, BgTask, Connector, CortexRef, Download, FileChange, Identity, Mission, Proposal, RecordEntry, Session,
   SessionSummary, Settings, SideMessage, ToolNode, Turn,
 } from "../src/contract/types";
@@ -251,12 +251,15 @@ export function settingsDefaults(): Settings {
     "code.autoArchive": true,
     "code.allowedCommands": ["pytest", "ruff check", "git status", "git diff", "python -m Core.config sync"],
     "code.alwaysAsk": ["pip install", "git push", "rm -r", "anything touching state/"],
-    "code.shell": "PowerShell 7",
+    "code.shell": "powershell",
     "code.allowedSites": ["localhost", "docs.python.org", "github.com"],
     "code.keepCookies": "session",
     "code.prAuto": false,
     "code.prDraft": true,
     "code.allowBypass": false,
+    "code.frontier": true,
+    "code.remoteControl": false,
+    "alpha.tokens": ["This phone"],
     "bridge.awakeOnBattery": false,
     "notify.needsMe": true,
     "notify.jobDone": true,
@@ -288,3 +291,77 @@ export function settingsDefaults(): Settings {
     "alpha.sleepAt": "2:00",
   };
 }
+
+export const PLUGINS = [
+  { id: "test-first", name: "Test first", description: "Write the failing test before the fix; never weaken a test to pass.", skills: ["test-first"], servers: [] as string[] },
+  { id: "fetch", name: "Web fetch (MCP)", description: "The reference MCP fetch server. Needs uv.", skills: [] as string[], servers: ["Fetch"] },
+];
+
+export function systemInfo(beat: number): import("../src/contract/types").SystemInfo {
+  const w = (n: number) => Math.round(50 + 30 * Math.sin((beat + n) / 3));
+  return {
+    host: "Legion", os: "Windows 11 (10.0.26300)", uptimeS: 308056, lanIp: "192.168.0.168", at: Date.now() / 1000,
+    cpu: { name: "AMD Ryzen 7 7735HS with Radeon Graphics", cores: 16, percent: w(0) },
+    memory: { totalMb: 15557, usedMb: 9000 + w(1) * 40, commitMb: 20000, commitLimitMb: 54299 },
+    gpus: [{ name: "NVIDIA GeForce RTX 4060 Laptop GPU", vramMb: 8188, usedMb: 5614, util: w(2), tempC: 52, watts: 38.5, driver: "610.88",
+      apps: [{ pid: 4120, name: "llama-server.exe", memMb: 5200 }] }],
+    disks: [{ mount: "C:\\", totalMb: 486108, freeMb: 45442 }, { mount: "D:\\", totalMb: 476938, freeMb: 57932 }],
+    power: { pluggedIn: true, percent: 100, minutesLeft: null, saver: false },
+    processes: [{ name: "llama-server.exe", memMb: 1900, count: 1 }, { name: "msedge.exe", memMb: 1200, count: 14 }, { name: "python.exe", memMb: 640, count: 2 }],
+    alphaMb: 410,
+    toolchain: [{ name: "python", version: "3.11.0", path: "" }, { name: "git", version: "2.52.0", path: "" }, { name: "node", version: "24.12.0", path: "" }],
+    cortexes: [{ id: "llama-server", label: "llama-server (local)", url: "http://192.168.0.168:8080", up: true }, { id: "lmstudio", label: "LM Studio (local)", url: "http://127.0.0.1:1234/v1", up: false }],
+    alpha: { home: "C:/Users/nateg/AppData/Local/alpha_code", homeMb: 212, sessions: 6, running: 1, memories: 320, lessons: 7, remote: false },
+  };
+}
+
+export const SLEEP: import("../src/contract/types").SleepReport = {
+  at: 1794358800, slept: true, pruned: 14, merged: 3,
+  before: { entities: 412, relations: 1880, observations: 961 }, after: { entities: 409, relations: 1866, observations: 961 },
+};
+export function mindState(slept: import("../src/contract/types").SleepReport | null): import("../src/contract/types").MindState {
+  return {
+    ready: true, loading: false, error: "", feeling: "content", valence: 0.32, arousal: 0.41, mood: 0.18,
+    concepts: 409, links: 1866, memories: 961, bySource: { lived: 610, told: 214, read: 137 }, avgSurprise: 0.27,
+    goal: "Leave the tests green and the change reviewed", nextAction: "code_task",
+    cycles: [
+      { at: 1794356000, objective: "CSV importer: quoted newlines", action: "code_task", outcome: "review_pending", surprise: 0.22, rpe: 0.4, feeling: "content" },
+      { at: 1794349000, objective: "Upgrade httpx to 0.28", action: "code_task", outcome: "code_task_failed", surprise: 0.71, rpe: -0.5, feeling: "tense" },
+    ],
+    lastSleep: slept, sleepOn: true, sleepAt: "2:00",
+  };
+}
+export const PROJECTS: import("../src/contract/types").ProjectInfo[] = [
+  { path: "C:/code/csvio", name: "csvio", sessions: 3, running: 1, waiting: 0, lastActive: 1794350000, branch: "main", dirty: 2, lastCommit: "Quote newlines · 2 hours ago",
+    worktrees: [{ sessionId: "csv", path: "C:/alpha/worktrees/csv", exists: true, stale: false, title: "CSV importer: quoted newlines" },
+      { sessionId: "old", path: "C:/alpha/worktrees/old", exists: true, stale: true, title: "Old refactor" }] },
+  { path: "C:/code/httpx", name: "httpx", sessions: 2, running: 0, waiting: 1, lastActive: 1794340000, branch: "retry", dirty: 0, lastCommit: "Retry budget · yesterday", worktrees: [] },
+];
+
+// ---- the model runner ---------------------------------------------------------------------------------
+const RUN: RunSettings = { context: 8192, gpuLayers: "auto", threads: 0, batch: 2048, ubatch: 512, flashAttn: "auto", cacheK: "f16", cacheV: "f16",
+  parallel: 1, port: 8080, loadMode: "auto", fit: true, temperature: null, reasoning: "deepseek", vision: true, extra: "" };
+export const runDefaults = (): RunSettings => ({ ...RUN });
+export const HOME_MODELS = "C:/Users/nateg/AppData/Roaming/com.alpha.code/alpha_code/models";
+const REPO = "C:/Users/nateg/Documents/Alpha_Project/models";
+export const LOCAL_MODELS: LocalModel[] = [
+  { path: `${REPO}/Qwen3.5-9B-Q4_K_M.gguf`, file: "Qwen3.5-9B-Q4_K_M.gguf", name: "Qwen3.5-9B", folder: REPO, sizeMb: 5420, arch: "qwen35",
+    params: "9B", quant: "Q4_K_M", layers: 32, trainedContext: 262144, experts: 0, vision: false, own: false, kvMbPer1k: 128, settings: { ...RUN } },
+  { path: `${REPO}/DeepSeek-R1-Distill-Llama-8B-Q4_K_M.gguf`, file: "DeepSeek-R1-Distill-Llama-8B-Q4_K_M.gguf", name: "Deepseek-R1-Distill-Llama-8B",
+    folder: REPO, sizeMb: 4693, arch: "llama", params: "8B", quant: "Q4_K_M", layers: 32, trainedContext: 131072, experts: 0, vision: false,
+    own: false, kvMbPer1k: 128, settings: { ...RUN } },
+];
+export const MODEL_FOLDERS: ModelFolder[] = [
+  { path: HOME_MODELS, builtin: true, exists: true, own: true },
+  { path: REPO, builtin: true, exists: true, own: false },
+  { path: "C:/Users/nateg/.lmstudio/models", builtin: true, exists: false, own: false },
+];
+export const HF_REPOS: HfRepo[] = [
+  { repo: "unsloth/Qwen3.5-9B-GGUF", downloads: 912000, likes: 410, updated: "2026-10-02" },
+  { repo: "bartowski/Llama-3.3-8B-Instruct-GGUF", downloads: 388000, likes: 220, updated: "2026-09-12" },
+];
+export const HF_FILES: HfFile[] = [
+  { file: "Qwen3.5-9B-Q4_K_M.gguf", sizeMb: 5420, parts: ["Qwen3.5-9B-Q4_K_M.gguf"], quant: "Q4_K_M", mmproj: false },
+  { file: "Qwen3.5-9B-Q8_0.gguf", sizeMb: 9100, parts: ["Qwen3.5-9B-Q8_0.gguf"], quant: "Q8_0", mmproj: false },
+  { file: "mmproj-F16.gguf", sizeMb: 880, parts: ["mmproj-F16.gguf"], quant: "F16", mmproj: true },
+];

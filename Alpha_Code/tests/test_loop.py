@@ -82,3 +82,40 @@ def test_a_lesson_that_held_gains_support(tmp_path):
     l = lessons.add_provisional({"situation": "s", "mistake": "m", "rule": "r", "check": "c"}, scope, {"episode": "e0"})
     r, _, _ = _go(tmp_path, FakeCortex([]), "lessons", False, (lessons, episodes))
     assert r.lessons_applied == [l.id] and lessons.get(l.id).evidence["supporting"] == [r.episode.id]
+
+
+def _same_error(n):
+    return [reply("", [("write_file", {"path": "../x", "content": "y"})]) for _ in range(n)]
+
+
+def test_a_repeated_failure_is_named_to_the_model(tmp_path):
+    f = FakeCortex(_same_error(3))
+    _go(tmp_path, f, max_steps=40, budget_tokens=10**6)
+    tool_msgs = [m["content"] for m in f.seen[-1] if m["role"] == "tool"]
+    assert "failed the same way" in tool_msgs[-1] and "failed the same way" not in tool_msgs[0]
+
+
+def test_the_same_failure_over_and_over_stops_the_run(tmp_path):
+    f = FakeCortex(_same_error(40))
+    res, _, _ = _go(tmp_path, f, max_steps=40, budget_tokens=10**6)
+    assert len(f.seen) <= 5
+    assert res.stuck.startswith("the same action kept failing")
+
+
+def test_the_inner_feeling_starts_from_alphas_mood_and_reports_each_shift(tmp_path):
+    from Alpha_Code.core.process import Mind, ObjectiveProcess, Organs
+    lessons, episodes = _stores(tmp_path)
+    ws = write(tmp_path / "repo", T.files)
+    (path, content), = naive_solution(T).items()
+    f = FakeCortex([reply("", [("write_file", {"path": path, "content": content})]),
+                    reply("", [("run_tests", {})]), reply("done"), reply("done")])
+    seen = []
+    p = ObjectiveProcess(T.statement, ws, f, FakeInternal(), Mind(lessons, episodes), recall="none", learn=False,
+                         organs=Organs(), emit=seen.append, mood=(-0.4, 0.7))
+    assert (p.affect.valence, p.arousal.level) == (-0.4, 0.7)
+    p.run()
+    felt = [e.body for e in seen if e.kind == "affect"]
+    assert felt and set(felt[-1]) == {"valence", "arousal"}
+    assert p.inner() == (felt[-1]["valence"], felt[-1]["arousal"])
+    assert ObjectiveProcess(T.statement, ws, f, FakeInternal(), Mind(lessons, episodes), recall="none", learn=False,
+                            organs=Organs.plasticity_only(), mood=(-0.4, 0.7)).affect.valence == 0.0

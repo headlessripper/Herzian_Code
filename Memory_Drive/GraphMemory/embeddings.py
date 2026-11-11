@@ -34,6 +34,8 @@ ST_MODEL = setting("ALPHA_EMBED_MODEL", "all-MiniLM-L6-v2",
                    "sentence-transformers model used when no local model folder is found.")
 MAX_LENGTH = setting("ALPHA_EMBED_MAX_TOKENS", 128, "Tokens of text embedded (longer text is cut).")
 HASH_DIM = setting("ALPHA_EMBED_HASH_DIM", 256, "Width of the dependency-free fallback embedder.")
+EMBED_BACKEND = setting("ALPHA_EMBED_BACKEND", "auto",
+                        "How a local model folder is run: torch, numpy (no torch: the packaged app), or auto (torch when installed).")
 
 _TOKEN_RE = re.compile(r"[a-z0-9]+")
 
@@ -160,6 +162,79 @@ class LocalTransformerEmbedder:
         return pooled.detach().cpu().numpy().astype(np.float32)
 
 
+def _erf(x: np.ndarray) -> np.ndarray:
+    """erf to ~1e-7 (Abramowitz & Stegun 7.1.26), for BERT's exact GELU."""
+    s = np.sign(x)
+    a = np.abs(x)
+    t = 1.0 / (1.0 + 0.3275911 * a)
+    y = 1.0 - (((((1.061405429 * t - 1.453152027) * t) + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t * np.exp(-a * a)
+    return s * y
+
+
+def _layer_norm(x: np.ndarray, w: np.ndarray, b: np.ndarray, eps: float) -> np.ndarray:
+    mu = x.mean(-1, keepdims=True)
+    var = ((x - mu) ** 2).mean(-1, keepdims=True)
+    return (x - mu) / np.sqrt(var + eps) * w + b
+
+
+class NumpyBertEmbedder:
+    """The same MiniLM (BERT) model as LocalTransformerEmbedder, run in numpy: no torch, so the packaged app stays
+    small. Reads model.safetensors and tokenizer.json from a sentence-transformers folder; mean pooling, then L2."""
+
+    def __init__(self, model_path: str, max_length: int = MAX_LENGTH):
+        import json
+
+        from safetensors.numpy import load_file
+        from tokenizers import Tokenizer
+
+        with open(os.path.join(model_path, "config.json"), encoding="utf-8") as f:
+            cfg = json.load(f)
+        raw = load_file(os.path.join(model_path, "model.safetensors"))
+        self.w = {(k[5:] if k.startswith("bert.") else k): v.astype(np.float32) for k, v in raw.items()}
+        self.layers = int(cfg["num_hidden_layers"])
+        self.heads = int(cfg["num_attention_heads"])
+        self.eps = float(cfg.get("layer_norm_eps", 1e-12))
+        self.dim = int(cfg["hidden_size"])
+        self.max_length = min(int(max_length), int(cfg.get("max_position_embeddings", 512)))
+        self.tok = Tokenizer.from_file(os.path.join(model_path, "tokenizer.json"))
+        self.tok.no_padding()
+        self.tok.enable_truncation(self.max_length)
+        self.model_name = os.path.basename(os.path.normpath(model_path))
+
+    def _lin(self, x: np.ndarray, name: str) -> np.ndarray:
+        return x @ self.w[name + ".weight"].T + self.w[name + ".bias"]
+
+    def _forward(self, ids: list[int]) -> np.ndarray:
+        w, n = self.w, len(ids)
+        x = (w["embeddings.word_embeddings.weight"][ids] + w["embeddings.position_embeddings.weight"][:n]
+             + w["embeddings.token_type_embeddings.weight"][0])
+        x = _layer_norm(x, w["embeddings.LayerNorm.weight"], w["embeddings.LayerNorm.bias"], self.eps)
+        h, d = self.heads, self.dim // self.heads
+        for i in range(self.layers):
+            p = f"encoder.layer.{i}."
+            q, k, v = (self._lin(x, p + f"attention.self.{m}").reshape(n, h, d).transpose(1, 0, 2) for m in ("query", "key", "value"))
+            att = q @ k.transpose(0, 2, 1) / math.sqrt(d)
+            att = np.exp(att - att.max(-1, keepdims=True))
+            att /= att.sum(-1, keepdims=True)
+            ctx = (att @ v).transpose(1, 0, 2).reshape(n, self.dim)
+            x = _layer_norm(x + self._lin(ctx, p + "attention.output.dense"),
+                            w[p + "attention.output.LayerNorm.weight"], w[p + "attention.output.LayerNorm.bias"], self.eps)
+            mid = self._lin(x, p + "intermediate.dense")
+            mid = 0.5 * mid * (1.0 + _erf(mid / math.sqrt(2.0)))
+            x = _layer_norm(x + self._lin(mid, p + "output.dense"),
+                            w[p + "output.LayerNorm.weight"], w[p + "output.LayerNorm.bias"], self.eps)
+        v = x.mean(0)
+        return (v / max(float(np.linalg.norm(v)), 1e-12)).astype(np.float32)
+
+    def embed(self, text: str) -> np.ndarray:
+        return self._forward(self.tok.encode(text).ids)
+
+    def embed_many(self, texts: list[str], batch: int = 64) -> np.ndarray:
+        if not texts:
+            return np.zeros((0, self.dim), dtype=np.float32)
+        return np.stack([self.embed(t) for t in texts])
+
+
 def find_local_st_model(search_dirs: list[str] | None = None) -> str | None:
     """Find a local sentence-transformers model folder (one containing
     modules.json). Searches the given dirs, the project's models/ folder, and
@@ -198,8 +273,15 @@ def get_default_embedder(
     if prefer_semantic:
         path = model_path or find_local_st_model()
         if path:
+            import importlib.util
+            torch_ok = EMBED_BACKEND == "torch" or (EMBED_BACKEND == "auto" and importlib.util.find_spec("torch") is not None)
+            if torch_ok:
+                try:
+                    return LocalTransformerEmbedder(path)
+                except Exception:
+                    pass
             try:
-                return LocalTransformerEmbedder(path)
+                return NumpyBertEmbedder(path)
             except Exception:
                 pass
         try:

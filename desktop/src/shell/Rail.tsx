@@ -10,6 +10,7 @@ const TOP: Item[] = [
   { key: "agents", label: "Agents", icon: "workflow" },
   { key: "memory", label: "Memory", icon: "brain" },
   { key: "tools", label: "Tools", icon: "wrench" },
+  { key: "models", label: "Models", icon: "box" },
 ];
 const PC: { key: BubblePanel; label: string; icon: IconName }[] = [
   { key: "pc", label: "This PC", icon: "monitor" },
@@ -34,8 +35,9 @@ export function Rail() {
   const goTo = (key: string) => {
     if (key === "code") {
       ui.go(sid ? { view: "session", id: sid } : { view: "new" });
-    } else if (sid) {
-      ui.go({ view: key, sessionId: sid } as Route);
+    } else {
+      // Memory, Tools and Models are Alpha's own (no job needed); Agents shows who is out on a job, or that none is.
+      ui.go({ view: key, sessionId: sid ?? "" } as Route);
     }
   };
 

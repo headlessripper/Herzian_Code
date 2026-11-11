@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import tempfile
+import threading
 
 from Memory_Drive.GraphMemory.embeddings import cosine
 
@@ -30,8 +31,14 @@ class CachedEmbedder:
 
     def __init__(self, inner):
         self.inner = inner
-        self.dim = getattr(inner, "dim", 0)
         self._cache: dict[str, object] = {}
+
+    @property
+    def dim(self) -> int:
+        return getattr(self.inner, "dim", 0)
+
+    def warm(self) -> None:
+        getattr(self.inner, "warm", lambda: None)()
 
     def embed(self, text: str):
         v = self._cache.get(text)
@@ -40,9 +47,33 @@ class CachedEmbedder:
         return v
 
 
+class LazyEmbedder:
+    """The embedding model, loaded on first use (or by warm(), off the boot path): loading
+    torch and the model is most of the sidecar's start-up time."""
+
+    def __init__(self, load):
+        self._load = load
+        self._model = None
+        self._lock = threading.Lock()
+
+    def warm(self):
+        if self._model is None:
+            with self._lock:
+                if self._model is None:
+                    self._model = self._load()
+        return self._model
+
+    @property
+    def dim(self) -> int:
+        return getattr(self.warm(), "dim", 0)
+
+    def embed(self, text: str):
+        return self.warm().embed(text)
+
+
 def default_embedder():
-    from Memory_Drive.GraphMemory.embeddings import get_default_embedder
-    return CachedEmbedder(get_default_embedder())
+    from Memory_Drive.GraphMemory import embeddings
+    return CachedEmbedder(LazyEmbedder(lambda: embeddings.get_default_embedder()))
 
 
 def similarity(embedder, a: str, b: str) -> float:

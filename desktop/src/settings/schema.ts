@@ -36,7 +36,7 @@ export const SETTINGS: SettingDef[] = [
   // Code
   { key: "code.defaultCortex", tab: "code", section: "Cortex", label: "Default cortex", hint: "The model Alpha thinks with. Swap it any time; the mind and memory stay.", type: "select" },
   { key: "code.routeSpecialists", tab: "code", section: "Cortex", label: "Route specialists by track record", hint: "Each specialty goes to the cortex that has done it best", type: "switch" },
-  { key: "code.frontier", tab: "code", section: "Cortex", label: "Frontier cortex", hint: "Claude, for pre-production testing once deployed on Aretlyx", type: "switch", later: true },
+  { key: "code.frontier", tab: "code", section: "Cortex", label: "Frontier cortex", hint: "Claude, Gemini and the other hosted frontier models, with your own API key", type: "switch" },
   { key: "code.permissionMode", tab: "code", section: "Sessions", label: "Default permission mode", hint: "Accept edits still asks for installs, pushes and anything outside the worktree", type: "seg", options: ["Plan", "Ask first", "Accept edits"], values: ["plan", "default", "accept-edits"], widens: true },
   { key: "code.worktree", tab: "code", section: "Sessions", label: "A worktree for every session", hint: "Each job gets its own branch; your checkout stays untouched", type: "switch", widens: true, inverse: true },
   { key: "code.branchPrefix", tab: "code", section: "Sessions", label: "Branch prefix", type: "text" },
@@ -44,7 +44,7 @@ export const SETTINGS: SettingDef[] = [
   { key: "code.autoArchive", tab: "code", section: "Sessions", label: "Auto-archive", hint: "A day after its changes are on the ground or merged", type: "switch" },
   { key: "code.allowedCommands", tab: "code", section: "Commands", label: "Allowed without asking", type: "list", widens: true },
   { key: "code.alwaysAsk", tab: "code", section: "Commands", label: "Always ask", type: "list", widens: true, inverse: true },
-  { key: "code.shell", tab: "code", section: "Commands", label: "Terminal shell", hint: "For the Terminal pane and the shell tool", type: "select", options: ["PowerShell 7", "Windows PowerShell", "Command Prompt"] },
+  { key: "code.shell", tab: "code", section: "Commands", label: "Terminal shell", hint: "For the Terminal pane and the shell tool", type: "select", options: ["PowerShell", "Git Bash"], values: ["powershell", "gitbash"] },
   { key: "code.allowedSites", tab: "code", section: "Tools", label: "Allowed sites", hint: "The browser pane opens these without asking", type: "list", widens: true },
   { key: "code.keepCookies", tab: "code", section: "Tools", label: "Keep cookies", hint: "Per session, or shared by every session's browser", type: "seg", options: ["Per session", "Shared"], values: ["session", "shared"] },
   { key: "code.prAuto", tab: "code", section: "Pull requests", label: "Open pull requests automatically", hint: "When a job's checks pass; pushing still asks", type: "switch", widens: true },
@@ -52,7 +52,7 @@ export const SETTINGS: SettingDef[] = [
   { key: "code.allowBypass", tab: "code", section: "Local development", label: "Allow bypass permissions mode", hint: "Offers a mode where nothing asks first", type: "switch", widens: true,
     confirm: { title: "Allow bypass permissions mode?", body: BYPASS_WARNING, label: "Allow bypass" } },
   { key: "bridge.awakeOnBattery", tab: "code", section: "Local development", label: "Keep awake on battery", type: "switch" },
-  { key: "code.remoteControl", tab: "code", section: "Local development", label: "Remote Control", hint: "Steer a session from your phone", type: "switch", later: true },
+  { key: "code.remoteControl", tab: "code", section: "Local development", label: "Remote Control", hint: "Steer sessions from your phone on this network: a link per device", type: "switch", widens: true },
 
   // Notifications
   { key: "notify.needsMe", tab: "notifications", section: "Tell me when", label: "Alpha needs me", hint: "A permission ask, a question, or a budget running out", type: "switch" },
@@ -88,10 +88,9 @@ export const SETTINGS: SettingDef[] = [
   { key: "alpha.remember", tab: "alpha", section: "Memory", label: "Remember across sessions", hint: "What it lived, was told and read, each with where it came from", type: "switch" },
   { key: "alpha.memoryScope", tab: "alpha", section: "Memory", label: "Whose memory", hint: "Session tokens keep people apart on a shared PC", type: "seg", options: ["Per account", "One shared"], values: ["account", "shared"] },
   { key: "alpha.sleepAt", tab: "alpha", section: "Memory", label: "Sleep at", hint: "Replays the day; only confirmed entries become lasting", type: "text" },
-  { key: "alpha.tokens", tab: "alpha", section: "Session tokens", label: "Session tokens", hint: "One per device, so people stay apart on a shared PC", type: "list", later: true },
+  { key: "alpha.tokens", tab: "alpha", section: "Session tokens", label: "Devices", hint: "Each device gets its own Remote Control link; take one out to revoke it", type: "list" },
 
   // Customize: connectors, skills and plugins come from connectors.list.
-  { key: "customize.plugins", tab: "customize", section: "Plugins", label: "Browse plugins", hint: "Skills, connectors and panes bundled together", type: "switch", later: true },
 
   // Appearance (this computer)
   { key: "appearance.matchSystem", tab: "appearance", section: "Theme", label: "Match Windows", hint: "Paper by day, your dark theme at night", type: "switch", local: true },

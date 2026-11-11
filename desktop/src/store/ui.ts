@@ -4,7 +4,7 @@ import { env } from "@/lib/env";
 export type Route =
   | { view: "session"; id: string }
   | { view: "new" }
-  | { view: "agents" | "memory" | "tools"; sessionId: string };
+  | { view: "agents" | "memory" | "tools" | "models"; sessionId: string };
 export type PaneId = "terminal" | "changes" | "browser" | "files" | "tasks" | "sidechat";
 export type SettingsTab = "code" | "notifications" | "capabilities" | "alpha" | "customize" | "appearance";
 export type BubblePanel = "pc" | "downloads" | "bridge" | "tasks";
@@ -21,7 +21,7 @@ interface UiState {
   activePane: PaneId;
   split: PaneId | null;
   settingsTab: SettingsTab | null;
-  overlay: "screenshot" | "cortex" | "help" | null;
+  overlay: "screenshot" | "cortex" | "help" | "tools" | null;
   /** Alpha asked for a screenshot: which session, and in its words. */
   shotAsk: { sessionId: string; text: string } | null;
   panel: BubblePanel | null;

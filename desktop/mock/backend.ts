@@ -3,7 +3,7 @@
 import type { AppEvent } from "../src/contract/events";
 import type { ConnState, Transport } from "../src/rpc/client";
 import type {
-  BgTask, Download, MemGraph, PermissionChoice, PrState, RecordEntry, Session, SessionSummary, Settings, SideMessage, ToolNode, Turn,
+  BgTask, Download, LocalModel, MemGraph, ModelDownload, ModelFolder, RunStatus, PermissionChoice, PrState, RecordEntry, Session, SessionSummary, Settings, SideMessage, TermEntry, ToolNode, Turn,
 } from "../src/contract/types";
 import { buildMemoryGraph, WHY } from "./memory-graph";
 import * as S from "./scenario";
@@ -43,6 +43,13 @@ export function createMockBackend(opts: MockOptions = {}): MockBackend {
   const listeners = new Set<(e: AppEvent) => void>();
   let timer: ReturnType<typeof setInterval> | null = null;
   let nextId = 100;
+  const installed = new Set<string>();
+  const models: LocalModel[] = clone(S.LOCAL_MODELS);
+  const folders: ModelFolder[] = clone(S.MODEL_FOLDERS);
+  let run: RunStatus = { state: "stopped", autostart: false, last: null };
+  const runLog: string[] = [];
+  const mdl: ModelDownload[] = [];
+  const term = new Map<string, TermEntry[]>([["csv", [{ id: "tr0", command: "pytest -q tests", cwd: "", output: "1 failed, 11 passed in 0.42s", status: "failed", at: "2026-11-11T09:00:00Z" }]]]);
 
   const emit = (e: AppEvent) => { for (const cb of listeners) cb(clone(e)); };
   const fault = (code: number, msg: string): never => { throw new RpcFault(code, msg); };
@@ -73,6 +80,7 @@ export function createMockBackend(opts: MockOptions = {}): MockBackend {
 
   // `p` is untyped JSON from the wire; each case reads only what its method's params promise.
   const handlers: Record<string, (p: any) => unknown> = {
+    "app.status": () => ({ ready: true, stage: "ready" }),
     "session.list": () => ({ sessions: list.filter(s => !s.archived), proposals }),
     "session.get": p => session(p.id),
     "session.create": p => {
@@ -139,7 +147,11 @@ export function createMockBackend(opts: MockOptions = {}): MockBackend {
       putTurn(p.sessionId, answered);
       if (p.choice !== "deny") {
         setTimeout(() => {
-          emit({ type: "terminal.command", sessionId: p.sessionId, command: answered.command, cwd: s.worktree });
+          const tid = `tr${nextId++}`;
+          const out = `Successfully installed ${answered.command.split(" ").pop()!.replace("==", "-")}`;
+          emit({ type: "terminal.command", sessionId: p.sessionId, id: tid, command: answered.command, cwd: s.worktree });
+          emit({ type: "terminal.output", sessionId: p.sessionId, id: tid, output: out, status: "ok" });
+          term.set(p.sessionId, [...(term.get(p.sessionId) ?? []), { id: tid, command: answered.command, cwd: s.worktree, output: out, status: "ok", at: new Date().toISOString() }]);
           putTurn(p.sessionId, { kind: "alpha", id: `a${nextId++}`, step: s.mission.step + 1, text: "Installed. Benchmarking the buffer…" });
         }, 1200 / speed);
       }
@@ -161,7 +173,9 @@ export function createMockBackend(opts: MockOptions = {}): MockBackend {
       emit({ type: "mission", sessionId: p.sessionId, mission: s.mission });
       return c;
     },
-    "cortex.list": () => S.CORTEXES,
+    "cortex.list": () => run.state === "running"
+      ? [{ id: "llama-server", label: "llama-server (local)", where: "local", detail: `${run.name} \u00b7 port ${run.port}`, available: true }, ...S.CORTEXES]
+      : S.CORTEXES,
     "project.constraints": p => clone(S.PROJECT_CONSTRAINTS[p.project] ?? []),
     "cortex.switch": p => {
       const s = session(p.sessionId);
@@ -171,6 +185,7 @@ export function createMockBackend(opts: MockOptions = {}): MockBackend {
       emit({ type: "mission", sessionId: p.sessionId, mission: s.mission });
       return {};
     },
+    "terminal.history": p => { session(p.sessionId); return term.get(p.sessionId) ?? []; },
     "changes.list": () => ({ files: changes, pr, repo: "nategreat/csvio", base: "main" }),
     "changes.hunk": p => {
       const h = changes.find(f => f.path === p.path)?.hunks.find(x => x.id === p.hunkId) ?? fault(-32602, `no hunk ${p.hunkId}`);
@@ -258,6 +273,84 @@ export function createMockBackend(opts: MockOptions = {}): MockBackend {
       for (const l of lines) graph.nodes.push({ id: `m-imp-${nextId++}`, label: l, kind: "fact", source: "told", strength: 0.5, stale: false, born: "2026-11-10" });
       return { added: lines.length };
     },
+    "models.list": () => ({ engine: { found: true, path: "resources/llama/llama-server.exe", version: "b11295", backend: "cuda" }, folders, models,
+      status: run, downloads: mdl,
+      gpus: [{ name: "NVIDIA GeForce RTX 4060 Laptop GPU", vramMb: 8188, usedMb: run.state === "running" ? 6400 : 300, util: 4, tempC: 48, watts: 12, driver: "591.44", apps: [] }],
+      memory: { totalMb: 32000, usedMb: 14000 } }),
+    "models.status": () => run,
+    "models.settings": p => {
+      const m = models.find(x => x.path === p.path) ?? fault(-32602, `no model ${p.path}`);
+      if (p.reset) m.settings = S.runDefaults();
+      else if (p.patch) {
+        if (p.patch.port != null && (p.patch.port < 1 || p.patch.port > 65535)) fault(-32000, "port must be at least 1 and at most 65535");
+        m.settings = { ...m.settings, ...p.patch };
+      }
+      return m.settings;
+    },
+    "models.estimate": p => {
+      const m = models.find(x => x.path === p.path) ?? fault(-32602, `no model ${p.path}`);
+      const s = { ...m.settings, ...(p.settings ?? {}) };
+      const kv = Math.round(m.kvMbPer1k * (s.context || m.trainedContext) / 1024 * (s.cacheK === "q8_0" ? 0.53 : s.cacheK === "q4_0" ? 0.28 : 1));
+      return { weightsMb: m.sizeMb, kvMb: kv, totalMb: m.sizeMb + kv + 300 + s.ubatch / 2 };
+    },
+    "models.start": p => {
+      const m = models.find(x => x.path === p.path) ?? fault(-32000, `no model file ${p.path}`);
+      if (p.settings) m.settings = { ...m.settings, ...p.settings };
+      runLog.length = 0;
+      runLog.push(`$ llama-server -m ${m.path} --port ${m.settings.port} -c ${m.settings.context}`, "load_tensors: offloading 32 layers to GPU");
+      run = { state: "loading", model: m.path, name: m.file, port: m.settings.port, url: `http://127.0.0.1:${m.settings.port}`, since: Date.now() / 1000,
+        progress: 0.2, settings: m.settings, autostart: run.autostart, last: m.path };
+      emit({ type: "models.status", status: run });
+      setTimeout(() => {
+        if (run.state !== "loading" || run.model !== m.path) return;
+        runLog.push("main: server is listening on http://127.0.0.1:" + m.settings.port);
+        run = { ...run, state: "running", progress: 1, ready: Date.now() / 1000 };
+        emit({ type: "models.status", status: run });
+      }, 120 / speed);
+      return run;
+    },
+    "models.stop": () => {
+      run = { state: "stopped", autostart: run.autostart, last: run.last };
+      runLog.push("[runner] stopped");
+      emit({ type: "models.status", status: run });
+      return run;
+    },
+    "models.logs": p => ({ lines: runLog.slice(p.since ?? 0), next: runLog.length }),
+    "models.folder": p => {
+      if (p.add) { if (!folders.some(f => f.path === p.path)) folders.push({ path: p.path, builtin: false, exists: true, own: false }); }
+      else folders.splice(0, folders.length, ...folders.filter(f => f.builtin || f.path !== p.path));
+      return folders;
+    },
+    "models.autostart": p => { if (p.on != null) run = { ...run, autostart: p.on }; return { autostart: run.autostart, last: run.last ?? null }; },
+    "models.search": p => S.HF_REPOS.filter(r => !p.query || r.repo.toLowerCase().includes(String(p.query).toLowerCase())),
+    "models.files": () => S.HF_FILES,
+    "models.download": p => {
+      const f = S.HF_FILES.find(x => x.file === p.file) ?? fault(-32000, `${p.repo} has no file ${p.file}`);
+      const d: ModelDownload = { id: `md${nextId++}`, repo: p.repo, file: p.file, parts: f.parts, dest: `${S.HOME_MODELS}/${p.repo}`, totalMb: f.sizeMb,
+        doneMb: 0, state: "running", error: "" };
+      mdl.push(d);
+      emit({ type: "models.download", download: d });
+      setTimeout(() => {
+        if (d.state !== "running") return;
+        d.doneMb = d.totalMb; d.state = "done"; d.path = `${d.dest}/${p.file}`;
+        models.push({ ...clone(S.LOCAL_MODELS[0]), path: d.path, file: p.file, name: p.file.replace(/[.]gguf$/, ""), folder: S.HOME_MODELS, own: true,
+          sizeMb: f.sizeMb, quant: f.quant });
+        emit({ type: "models.download", download: d });
+      }, 150 / speed);
+      return d;
+    },
+    "models.cancel": p => {
+      const d = mdl.find(x => x.id === p.id) ?? fault(-32000, `no download ${p.id}`);
+      if (d.state === "running") d.state = "cancelled";
+      emit({ type: "models.download", download: d });
+      return d;
+    },
+    "models.delete": p => {
+      const i = models.findIndex(x => x.path === p.path);
+      if (i < 0 || !models[i].own) fault(-32000, "only models Alpha Code downloaded can be deleted here; remove the folder instead");
+      models.splice(i, 1);
+      return {};
+    },
     "downloads.list": () => downloads,
     "downloads.answer": p => {
       const d = downloads.find(x => x.id === p.id) ?? fault(-32602, `no download ${p.id}`);
@@ -274,11 +367,40 @@ export function createMockBackend(opts: MockOptions = {}): MockBackend {
       c.enabled = p.enabled;
       return {};
     },
+    "connectors.add": p => {
+      if (!p.name.trim() || !p.command.trim()) fault(-32602, "an MCP server needs a name and a command");
+      const c = { id: `mcp${nextId++}`, name: p.name, kind: "mcp" as const, enabled: true, tools: [], perms: "run", note: "starting…" };
+      connectors.push(c);
+      setTimeout(() => { c.tools = ["read_file"] as never; delete (c as { note?: string }).note; emit({ type: "connectors.changed" }); }, 50 / speed);
+      return c;
+    },
+    "connectors.remove": p => {
+      const i = connectors.findIndex(x => x.id === p.id);
+      if (i < 0) fault(-32602, `no connector ${p.id}`);
+      connectors.splice(i, 1);
+      return {};
+    },
+    "skills.create": p => {
+      if (!p.name.trim() || !p.instructions.trim()) fault(-32602, "a skill needs a name and instructions");
+      const c = { id: `skill${nextId++}`, name: p.name, kind: "skill" as const, enabled: true, tools: [], perms: p.description || p.instructions, note: "yours" };
+      connectors.push(c);
+      return c;
+    },
+    "system.info": () => S.systemInfo(beat),
+    "alpha.mind": () => S.mindState(slept),
+    "alpha.sleep": () => { slept = S.SLEEP; return slept; },
+    "projects.overview": () => S.PROJECTS,
+    "worktrees.prune": () => ({ removed: 1 }),
+    "remote.status": () => (settings["code.remoteControl"] ? { running: true, links: [{ device: "This phone", url: "http://192.168.0.10:7843/?t=demo" }] } : { running: false, links: [] }),
+    "plugins.list": () => S.PLUGINS.map(p => ({ ...p, installed: installed.has(p.id) })),
+    "plugins.install": p => { installed.add(p.id); return {}; },
+    "plugins.remove": p => { installed.delete(p.id); return {}; },
     "events.subscribe": () => ({}),
   };
 
   // The script `play()` loops through: a long job that keeps moving.
   let beat = 0;
+  let slept: import("../src/contract/types").SleepReport | null = null;
   const script: (() => void)[] = [
     () => { const s = session("csv"); s.mission.minutes = Math.min(s.mission.maxMinutes, s.mission.minutes + 1); emit({ type: "mission", sessionId: "csv", mission: s.mission }); },
     () => emit({ type: "memory.recalled", sessionId: "csv", nodeIds: ["m-lf", "m-tests", "m-env"].slice(0, 1 + (beat % 3)) }),

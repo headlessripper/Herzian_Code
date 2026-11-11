@@ -101,7 +101,7 @@ export function YourAlphaTab() {
           ) : <span className="muted">Loading&hellip;</span>}
         </section>
       </Sec>
-      <Sec title="Session tokens"><Rows tab="alpha" section="Session tokens" /></Sec>
+      <Sec title="Remote devices"><Rows tab="alpha" section="Session tokens" /></Sec>
       {dialog}
       {forgetting && (
         <Confirm title="Forget everything about you?" danger confirmLabel="Forget everything"

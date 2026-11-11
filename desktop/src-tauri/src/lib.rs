@@ -46,7 +46,9 @@ pub fn run() {
       {
         use tauri::Manager;
         let logs = app.path().app_log_dir().unwrap_or_else(|_| std::env::temp_dir());
-        sidecar::start(&app.state::<sidecar::Sidecar>(), logs);
+        let resources = app.path().resource_dir().ok();
+        let data = app.path().app_data_dir().unwrap_or_else(|_| std::env::temp_dir().join("alpha-code"));
+        sidecar::start(&app.state::<sidecar::Sidecar>(), logs, resources, data);
         let h = app.handle().clone();
         std::thread::spawn(move || sidecar::wait_ready(&h.state::<sidecar::Sidecar>()));
       }

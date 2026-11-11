@@ -17,6 +17,20 @@ review:
   text: |-
     Before you finish, check that your change does not break any existing behaviour of the repo. Fix it if it does.
 
+repeat_failure:
+  description: "Appended to a tool error that has now come back more than once in this run."
+  used_by: [Alpha_Code/core/process.py]
+  placeholders: [n, tool]
+  text: |-
+    This is the ${n}th time an action failed the same way. Repeating it will not work. Stop and think about why it fails, then take a different approach (another tool, other arguments, or ask the person) instead of calling ${tool} like this again.
+
+stuck:
+  description: "What Alpha says when it stops a run because one failure kept coming back."
+  used_by: [Alpha_Code/core/process.py]
+  placeholders: [why]
+  text: |-
+    I stopped: ${why}. Repeating it would only spend the run. I need a different approach, or your help: tell me what to change and I will continue.
+
 review_lessons:
   description: "The one review pass, carrying the checks of the lessons that matched."
   used_by: [Alpha_Code/core/process.py]

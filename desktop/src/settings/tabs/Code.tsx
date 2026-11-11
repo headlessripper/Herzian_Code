@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import type { CortexRef } from "@/contract/types";
 import { useBackend } from "@/rpc/BackendProvider";
+import { useSettings } from "@/store/settings";
 import { Rows, Sec } from "../Rows";
 
 /** SettingsCode.dc.html, plus the spec's Tools, Pull requests and Local development rows. */
@@ -39,7 +40,30 @@ export function CodeTab() {
       <Sec title="Commands"><Rows tab="code" section="Commands" /></Sec>
       <Sec title="Tools"><Rows tab="code" section="Tools" /></Sec>
       <Sec title="Pull requests"><Rows tab="code" section="Pull requests" /></Sec>
-      <Sec title="Local development"><Rows tab="code" section="Local development" /></Sec>
+      <Sec title="Local development"><Rows tab="code" section="Local development" /><RemoteLinks /></Sec>
     </>
+  );
+}
+
+/** Under the Remote Control switch: each device's link, while the phone page runs. */
+function RemoteLinks() {
+  const c = useBackend();
+  const on = useSettings(s => s.values["code.remoteControl"]);
+  const devices = useSettings(s => s.values["alpha.tokens"]);
+  const [st, setSt] = useState<{ running: boolean; links: { device: string; url: string }[]; error?: string } | null>(null);
+  useEffect(() => { void c.call("remote.status", {}).then(setSt).catch(() => {}); }, [c, on, devices]);
+  if (!st || (!st.running && !st.error)) return null;
+  return (
+    <div className="remote-links" role="region" aria-label="Remote Control links">
+      {st.error && <span className="tag r">{st.error}</span>}
+      {st.links.map(l => (
+        <div key={l.device} className="row" style={{ gap: 10 }}>
+          <span style={{ minWidth: 110 }}>{l.device}</span>
+          <input className="field mono" readOnly value={l.url} aria-label={`Link for ${l.device}`} style={{ flex: 1, minWidth: 0 }} onFocus={e => e.target.select()} />
+          <button type="button" className="btn sm" onClick={() => void navigator.clipboard?.writeText(l.url)}>Copy</button>
+        </div>
+      ))}
+      <span className="muted" style={{ fontSize: 12 }}>Open a link on a phone on the same Wi-Fi. Add or remove devices in Your Alpha &gt; Devices.</span>
+    </div>
   );
 }

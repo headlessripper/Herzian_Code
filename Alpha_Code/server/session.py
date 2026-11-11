@@ -17,10 +17,14 @@ from ..instruments.cortex import Cortex, CortexError, OpenAICortex
 from ..instruments.permissions import Folder, PermissionGate
 from ..instruments.tools import Workspace
 from ..organs.self import PRINCIPLES
+from .policy import guard_web_copies, session_options
 
 SESSION_MAX_STEPS = setting("ALPHA_AC_SESSION_MAX_STEPS", 40, "Cortex calls one objective in a session may make.")
 SESSION_BUDGET_TOKENS = setting("ALPHA_AC_SESSION_BUDGET_TOKENS", 400000, "Tokens one objective in a session may spend.")
 SESSION_MAX_MINUTES = setting("ALPHA_AC_SESSION_MAX_MINUTES", 60, "Minutes one objective in a session may run.")
+TERM_HISTORY = setting("ALPHA_AC_TERM_HISTORY", 200, "Alpha's commands one session's Terminal pane keeps (oldest drop first).")
+TERM_OUTPUT_CHARS = setting("ALPHA_AC_TERM_OUTPUT_CHARS", 20000, "Characters of one command's output the Terminal pane keeps.")
+TERM_TOOLS = ("run_command", "run_tests")
 ASK_TIMEOUT_S = setting("ALPHA_AC_ASK_TIMEOUT_S", 3600.0, "Seconds Alpha waits for the person to answer a permission ask.")
 
 
@@ -40,6 +44,9 @@ class Session:
         self.b = backend
         self.id = sid or new_id("s")
         self.project = project
+        self.workdir = project                  # its own git worktree when Settings ask for one
+        self.person = ""                        # who drives it: "" here, or a Remote Control device
+        self.landed: float | None = None
         self.cortex_id = cortex_id
         self.title = objective.strip().splitlines()[0][:80] if objective.strip() else "New session"
         self.objective_text = objective
@@ -63,14 +70,17 @@ class Session:
         self._tool_start: dict[str, float] = {}
         self.criteria: list[dict] = []
         self.detail = ""
+        self.limits = {"max_steps": SESSION_MAX_STEPS, "max_minutes": SESSION_MAX_MINUTES}
+        self.term: list[dict] = []              # Alpha's commands and their output, for the Terminal pane
 
     # ---- persistence ----------------------------------------------------------------------
     SAVED = ("id", "project", "cortex_id", "title", "objective_text", "constraints", "pinned", "archived",
              "status", "started", "updated", "ended", "turns", "record", "side", "step", "mode", "criteria",
              "detail", "queue")
+    OPTIONAL = {"term": list, "workdir": str, "landed": lambda: None, "person": str}                   # added later: older session files lack them
 
     def to_dict(self) -> dict:
-        return {k: getattr(self, k) for k in self.SAVED}
+        return {k: getattr(self, k) for k in (*self.SAVED, *self.OPTIONAL)}
 
     @classmethod
     def from_dict(cls, backend, d: dict) -> "Session":
@@ -80,6 +90,10 @@ class Session:
         s = cls(backend, d["objective_text"], d["project"], d["cortex_id"], d["mode"], d["constraints"], d["id"])
         for k in cls.SAVED:
             setattr(s, k, d[k])
+        for k, make in cls.OPTIONAL.items():
+            setattr(s, k, d.get(k, make()))
+        s.workdir = s.workdir or s.project
+        s.gate.set_folders([Folder(s.workdir, "run")])
         if s.status in ("running", "waiting"):
             s._interrupted()
         return s
@@ -120,8 +134,8 @@ class Session:
         return {"objective": self.objective_text, "criteria": self.criteria or
                 [{"id": "tests", "label": "the tests pass", "command": "pytest", "last": "unknown"}],
                 "plan": {"steps": [], "current": 0}, "now": self.detail or self.status,
-                "step": self.step, "maxSteps": SESSION_MAX_STEPS, "costUsd": 0.0,
-                "minutes": round((time.time() - self.started) / 60, 1), "maxMinutes": SESSION_MAX_MINUTES,
+                "step": self.step, "maxSteps": self.limits["max_steps"], "costUsd": 0.0,
+                "minutes": round((time.time() - self.started) / 60, 1), "maxMinutes": self.limits["max_minutes"],
                 "cortex": self.b.cortex_ref(self.cortex_id),
                 "counts": {"decisions": sum(1 for r in rec if r["kind"] == "decision"),
                            "constraints": sum(1 for r in rec if r["kind"] == "constraint"),
@@ -129,8 +143,8 @@ class Session:
 
     def full(self) -> dict:
         return {"summary": self.summary(), "mission": self.mission(), "turns": self.turns, "mode": self.mode,
-                "branch": self.b.git(self.project, "rev-parse", "--abbrev-ref", "HEAD") or "",
-                "worktree": self.project, "record": self.record}
+                "branch": self.b.git(self.workdir, "rev-parse", "--abbrev-ref", "HEAD") or "",
+                "worktree": self.workdir, "record": self.record}
 
     # ---- events -------------------------------------------------------------------------
     def _touch(self) -> None:
@@ -157,19 +171,27 @@ class Session:
 
     def _on_event(self, ev) -> None:
         body = ev.body
+        if ev.kind == "affect":                      # the job's feeling, live: Alpha's one affect, mid-task
+            self.b.emit({"type": "alpha.mind", "sessionId": self.id, "feeling": self.b.engine.name(body["valence"], body["arousal"]),
+                         "valence": body["valence"], "arousal": body["arousal"], "outcome": "working"})
+            return
         if ev.kind == "action":
             self.step = self.proc.steps if self.proc else self.step
             self._tool_start[body["id"]] = time.time()
             self.detail = f"{body['tool']} {body['arguments'].get('path', '')}".strip()
-            if body["tool"] == "run_command" and "command" in body["arguments"]:
-                self.b.emit({"type": "terminal.command", "sessionId": self.id,
-                             "command": body["arguments"]["command"], "cwd": self.project}, self.id)
+            if body["tool"] in TERM_TOOLS:
+                self._term_start(body["id"], body["tool"], body["arguments"])
         elif ev.kind == "observation":
             aid = body["action_id"]
             ms = int((time.time() - self._tool_start.pop(aid, time.time())) * 1000)
             self._turn({"kind": "tool", "id": aid, "step": self.step, "tool": body["tool"],
                         "target": self.detail.partition(" ")[2], "ms": ms, "expected": "",
                         "got": body["output"][:400], "surprise": body["status"] == "failed"})
+            if body["tool"] in TERM_TOOLS:
+                self._term_end(aid, body["output"], body["status"])
+            if body["status"] == "failed" and "failed the same way" in body["output"]:
+                self.b.emit({"type": "notify", "kind": "surprise", "sessionId": self.id,
+                             "title": "Alpha is surprised", "body": f"{body['tool']} keeps failing; it is changing approach"})
             if body["tool"] in ("write_file", "edit_file", "append_file"):
                 self.b.emit({"type": "changes", "sessionId": self.id}, self.id)
         elif ev.kind == "note" and body.get("text"):
@@ -185,6 +207,23 @@ class Session:
         self.b.emit({"type": "mission", "sessionId": self.id, "mission": self.mission()}, self.id)
         self._touch()
 
+    # ---- the Terminal pane ------------------------------------------------------------------
+    def _term_start(self, aid: str, tool: str, args: dict) -> None:
+        command = (args.get("command") or "") if tool == "run_command" else f"pytest -q {args.get('target') or 'tests'}"
+        e = {"id": aid, "command": command, "cwd": self.workdir, "output": "", "status": "running", "at": now()}
+        self.term = [*self.term, e][-TERM_HISTORY:]
+        self.b.emit({"type": "terminal.command", "sessionId": self.id, "id": aid, "command": command,
+                     "cwd": self.workdir}, self.id)
+
+    def _term_end(self, aid: str, output: str, status: str) -> None:
+        for i, e in enumerate(self.term):
+            if e["id"] == aid and e["status"] == "running":
+                out = output if len(output) <= TERM_OUTPUT_CHARS else output[:TERM_OUTPUT_CHARS] + "\n… (cut)"
+                self.term[i] = {**e, "output": out, "status": "failed" if status == "failed" else "ok"}
+                self.b.emit({"type": "terminal.output", "sessionId": self.id, "id": aid, "output": out,
+                             "status": self.term[i]["status"]}, self.id)
+                return
+
     # ---- permission asks ------------------------------------------------------------------
     def _ask(self, req) -> str:
         ev, box = threading.Event(), []
@@ -194,7 +233,7 @@ class Session:
         self._turn({"kind": "ask", "id": "turn-" + req.id, "askId": req.id, "step": self.step,
                     "title": f"{req.tool} wants to {req.perm}", "reason": req.why, "command": req.command,
                     "why": req.why, "always": req.always})
-        self.b.emit({"type": "notify", "sessionId": self.id, "title": "Alpha needs your permission",
+        self.b.emit({"type": "notify", "kind": "needsMe", "sessionId": self.id, "title": "Alpha needs your permission",
                      "body": f"{req.tool}: {req.command}", "askId": req.id})
         ev.wait(ASK_TIMEOUT_S)
         choice = box[0] if box else "deny"
@@ -231,20 +270,52 @@ class Session:
             cortex = self.b.cortex(self.cortex_id)
             internal = self.b.internal()
             mind: Mind = self.b.mind
-            ws = Workspace(self.project)
+            ws = Workspace(self.workdir)
             obj = Objective(new_id("obj"), self.objective_text, [Criterion("tests", "the tests pass", "pytest")],
                             list(self.constraints))
-            self.proc = ObjectiveProcess(obj, ws, cortex, internal, mind, recall="lessons", learn=True,
-                                         organs=Organs(), budget_tokens=SESSION_BUDGET_TOKENS,
-                                         max_steps=SESSION_MAX_STEPS, gate=self.gate, ask=self._ask,
+            st = self.b.settings
+            opts = session_options(st, max_steps=SESSION_MAX_STEPS, budget_tokens=SESSION_BUDGET_TOKENS,
+                                   max_minutes=SESSION_MAX_MINUTES)
+            self.limits = {"max_steps": opts["max_steps"], "max_minutes": opts["max_minutes"]}
+            self.gate.set_command_rules(st.get("code.allowedCommands"), st.get("code.alwaysAsk"))
+            # Perceive: what this job brings to Alpha's mind goes into the harness's guidance.
+            recalled = self.b.engine.guidance(self.objective_text, os.path.basename(self.project), self.b.memory_person(self)) \
+                if opts["recall"] != "none" else ""
+            guidance = "\n\n".join(g for g in (opts["guidance"], self.b.skill_guidance(), recalled) if g)
+            self.proc = ObjectiveProcess(obj, ws, cortex, internal, mind, recall=opts["recall"], learn=opts["learn"],
+                                         organs=Organs(), budget_tokens=opts["budget_tokens"],
+                                         max_steps=opts["max_steps"], gate=self.gate, ask=self._ask,
                                          journal_path=self.b.journal_path(self.id), emit=self._on_event,
-                                         stop=self.stop_ev, ask_person=self._ask_person)
+                                         stop=self.stop_ev, ask_person=self._ask_person, guidance=guidance,
+                                         mood=self.b.engine.mood())
             self.proc.paused = self.pause_ev
-            self.proc.box.tools.update({t.name: t for t in self.b.mcp_tools()})
-            res = self.proc.run()
+            box = self.proc.box.tools
+            box.update({t.name: t for t in self.b.mcp_tools()})
+            if opts["forge"]:                         # Forge tools: make new ones; approved ones are at hand
+                box.update({t.name: t for t in [self.b.forge.tool(self.id), *self.b.forge.approved()]})
+            if opts["computer"]:
+                from ..instruments.computer import COMPUTER_TOOLS
+                box.update({t.name: t for t in COMPUTER_TOOLS})
+            if not opts["webIntoFiles"]:
+                guard_web_copies(box)
+            self.gate.set_trusted_sites(opts["sites"])
+            if opts["route"]:
+                self.proc.route = lambda agent: self.b.route_specialist(agent, self.cortex_id)
+                self.proc.on_specialist = lambda agent, cid, ok: self.b.record_specialist(agent, cid or self.cortex_id, ok)
+            for name in opts["denied"]:
+                box.pop(name, None)
+            clock = threading.Timer(opts["max_minutes"] * 60, self.stop_ev.set)
+            clock.daemon = True
+            clock.start()
+            try:
+                res = self.proc.run()
+            finally:
+                clock.cancel()
             self.status = "failed" if res.discrepancy else ("done" if all(c["last"] == "pass" for c in res.criteria) else "review")
             self.detail = (f"broke {len(res.discrepancy)} test(s)" if res.discrepancy else
                            f"{res.usage.total} tokens, {res.tool_calls} tool calls")
+            if res.stuck and self.status != "done":
+                self.status, self.detail = "failed", "stuck: " + res.stuck
         except CortexError as e:
             self.status, self.detail = "failed", f"model: {e}"
             self._turn({"kind": "alpha", "id": new_id("t"), "step": self.step, "text": f"The model failed: {e}"})
@@ -254,7 +325,30 @@ class Session:
                         "text": "Alpha hit an internal error:\n" + traceback.format_exc()[-1500:]})
         self.ended = time.time()
         self._touch()
-        self.b.emit({"type": "notify", "sessionId": self.id, "title": self.title, "body": self.status})
+        # Reflect: the outcome trains Alpha's mind (world model, value, feeling) and becomes a lived memory.
+        if self.b.settings.get("alpha.remember") is not False:
+            used = sorted({t["tool"] for t in self.turns if t.get("kind") == "tool" and t.get("tool")})[:6]
+            rec = self.b.engine.experience(self.objective_text, os.path.basename(self.project), self.status, self.detail,
+                                           used, person=self.b.memory_person(self), session=self.id,
+                                           inner=self.proc.inner() if self.proc is not None else None)
+            if rec:
+                self.b.emit({"type": "alpha.mind", "sessionId": self.id, "feeling": rec["feeling"],
+                             "valence": rec.get("valence"), "arousal": rec.get("arousal"),
+                             "surprise": rec["surprise"], "rpe": rec["rpe"], "outcome": rec["outcome"]})
+        crit = self.criteria or []
+        passed = sum(1 for c in crit if c.get("last") == "pass")
+        body = {"done": "Done", "review": "Ready for review", "failed": "Stopped", "idle": "Paused"}.get(self.status, self.status)
+        if crit:
+            body += f" · {passed}/{len(crit)} checks pass"
+        if self.detail:
+            body += f" · {self.detail}"
+        self.b.emit({"type": "notify", "kind": "jobDone", "sessionId": self.id, "title": self.title, "body": body})
+        if any(c.get("last") == "fail" for c in crit):
+            self.b.emit({"type": "notify", "kind": "testFails", "sessionId": self.id, "title": "A watched test fails",
+                         "body": ", ".join(c["label"] for c in crit if c.get("last") == "fail")})
+        if self.status == "done" and self.b.settings.get("code.prAuto"):
+            self.b.emit({"type": "notify", "kind": "needsMe", "sessionId": self.id, "title": "Checks pass: open a PR?",
+                         "body": "Push the branch and open a pull request from the Changes pane."})
         if self.queue:
             nxt = self.queue.pop(0)
             self.start(nxt)
@@ -266,12 +360,16 @@ class Session:
         self.asks[aid] = (ev, box)
         self.side.append({"role": "alpha", "text": f"{question}\n({why})" if why else question})
         self.b.emit({"type": "sidechat", "sessionId": self.id, "message": self.side[-1]}, self.id)
-        self.b.emit({"type": "notify", "sessionId": self.id, "title": "Alpha has a question", "body": question})
+        self.b.emit({"type": "notify", "kind": "needsMe", "sessionId": self.id, "title": "Alpha has a question", "body": question})
         self._pending_question = aid
         ev.wait(ASK_TIMEOUT_S)
         return box[0] if box else ""
 
-    def send(self, text: str) -> None:
+    def send(self, text: str, person: str | None = None) -> None:
+        if person is not None:
+            self.person = person
+        if self.b.settings.get("alpha.remember") is not False:
+            self.b.engine.told(text, os.path.basename(self.project), self.b.memory_person(self), self.id)
         self._turn({"kind": "user", "id": new_id("t"), "text": text})
         if self.proc is not None and self.thread is not None and self.thread.is_alive():
             self.proc.inbox.append(text)

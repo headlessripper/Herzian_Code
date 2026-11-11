@@ -6,14 +6,21 @@ import { env } from "@/lib/env";
 import { Icon } from "@/lib/icons";
 import { openPty, type PtyHandle, type Shell } from "@/native/pty";
 import { DesktopOnly } from "@/native/tauri";
+import type { AppEvent } from "@/contract/events";
 import { useBackend } from "@/rpc/BackendProvider";
 import { useSessions } from "@/store/sessions";
+import { useSettings } from "@/store/settings";
 
 const SHELL_LABEL: Record<Shell, string> = { powershell: "PowerShell", gitbash: "Git Bash" };
 interface Tab { key: number; shell: Shell }
+type TermEvent = Extract<AppEvent, { type: "terminal.command" | "terminal.output" }>;
 
 /** The line written into the terminal when Alpha runs a command, so its work shows where yours does. */
 export const banner = (command: string) => `\r\n\x1b[2m▸ Alpha ran: ${command}\x1b[0m\r\n`;
+/** A command's output as xterm wants it (CRLF line ends); a failed run ends with a red marker. */
+export const outputText = (output: string, status: string) =>
+  (output ? output.replace(/\r?\n/g, "\r\n") + (output.endsWith("\n") ? "" : "\r\n") : "") +
+  (status === "failed" ? "\x1b[31m✗ failed\x1b[0m\r\n" : "");
 
 function cssVar(name: string, fallback: string) {
   const v = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
@@ -33,26 +40,66 @@ function TermTab({ sessionId, cwd, shell, active, first }: { sessionId: string; 
     });
     const fit = new FitAddon();
     term.loadAddon(fit);
-    if (box.current) term.open(box.current);
-    try { fit.fit(); } catch { /* not laid out yet */ }
+    // xterm measures its cells on open: opening into a hidden (display: none) tab leaves it without
+    // dimensions and every later write throws. Open once the tab is laid out; writes before that buffer.
+    let opened = false;
+    const tryOpen = () => {
+      if (opened || !box.current || !box.current.clientWidth || !box.current.clientHeight) return;
+      term.open(box.current);
+      opened = true;
+      try { fit.fit(); } catch { /* not laid out yet */ }
+    };
+    tryOpen();
 
     let pty: PtyHandle | null = null;
     let closed = false;
+    const put = (s: string) => { if (!closed) term.write(s); };
     openPty({ cwd, shell, cols: term.cols, rows: term.rows }).then(h => {
       if (closed) { h.close(); return; }
       pty = h;
-      h.onData(s => term.write(s));
-      h.onExit(code => term.write(`\r\n\x1b[2m[exited ${code}]\x1b[0m\r\n`));
+      h.onData(put);
+      h.onExit(code => put(`\r\n\x1b[2m[exited ${code}]\x1b[0m\r\n`));
     }).catch(e => setNote(e instanceof DesktopOnly
       ? "Terminals run in the desktop app only. Alpha's commands still show here."
       : String((e as Error).message ?? e)));
     const typing = term.onData(s => pty?.write(s));
 
+    // Alpha's commands: what already ran (the pane may open late, or after a restart), then live.
+    const seen = new Set<string>();
+    const live: TermEvent[] = [];
+    let caughtUp = false;
+    const show = (e: TermEvent) => {
+      if (e.type === "terminal.command") {
+        if (e.id && seen.has(`c:${e.id}`)) return;
+        if (e.id) seen.add(`c:${e.id}`);
+        put(banner(e.command));
+      } else {
+        if (seen.has(`o:${e.id}`)) return;
+        seen.add(`o:${e.id}`);
+        put(outputText(e.output, e.status));
+      }
+    };
     const offEvents = first ? c.onEvent(e => {
-      if (e.type === "terminal.command" && e.sessionId === sessionId) term.write(banner(e.command));
+      if ((e.type === "terminal.command" || e.type === "terminal.output") && e.sessionId === sessionId) {
+        if (caughtUp) show(e); else live.push(e);
+      }
     }) : () => {};
+    if (first) {
+      c.call("terminal.history", { sessionId }).then(hist => {
+        if (closed) return;
+        for (const h of hist) {
+          show({ type: "terminal.command", sessionId, id: h.id, command: h.command, cwd: h.cwd });
+          if (h.status !== "running") show({ type: "terminal.output", sessionId, id: h.id, output: h.output, status: h.status });
+        }
+      }).catch(() => { /* an older sidecar keeps no history */ }).finally(() => {
+        caughtUp = true;
+        if (!closed) for (const e of live.splice(0)) show(e);
+      });
+    }
 
     const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(() => {
+      tryOpen();
+      if (!opened || !box.current?.clientWidth) return;
       try { fit.fit(); pty?.resize(term.cols, term.rows); } catch { /* hidden */ }
     }) : null;
     if (box.current && ro) ro.observe(box.current);
@@ -71,7 +118,8 @@ function TermTab({ sessionId, cwd, shell, active, first }: { sessionId: string; 
 /** Main.dc.html's terminal: shell tabs in the session's worktree, with Alpha's commands written inline. */
 export function TerminalPane({ sessionId }: { sessionId: string }) {
   const s = useSessions(st => st.open[sessionId]);
-  const [tabs, setTabs] = useState<Tab[]>([{ key: 1, shell: "powershell" }]);
+  const shell = useSettings(st => st.values["code.shell"]) === "gitbash" ? "gitbash" : "powershell";
+  const [tabs, setTabs] = useState<Tab[]>([{ key: 1, shell }]);
   const [active, setActive] = useState(1);
   const [menu, setMenu] = useState(false);
   const next = useRef(2);

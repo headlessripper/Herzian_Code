@@ -1,15 +1,17 @@
 import "@xyflow/react/dist/base.css";
 import { Background, type Edge, Handle, type Node, type NodeProps, Position, ReactFlow } from "@xyflow/react";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import type { Agent, AgentGraph, SharedEntry } from "@/contract/types";
+import { themeIsLight } from "@/lib/color";
 import { Icon, type IconName } from "@/lib/icons";
 import { Confirm } from "@/overlays/Confirm";
 import { useBackend } from "@/rpc/BackendProvider";
+import { useAppearance } from "@/store/settings";
 import { useUi } from "@/store/ui";
 import { CanvasFrame } from "./CanvasFrame";
 import { gridAt } from "./layout";
 
-const TABS = ["The team", "One agent", "Resting ground"] as const;
+const TABS = ["The team", "One agent"] as const;
 type Tab = (typeof TABS)[number];
 
 const ROLE_ICON: [RegExp, IconName][] = [[/^alpha/i, "sparkles"], [/investig/i, "search"], [/review/i, "eye"], [/test|runner/i, "terminal"]];
@@ -25,7 +27,7 @@ function iconColor(a: Agent) {
   return a.id === "alpha" ? "var(--acc)" : a.state === "resting" ? "var(--text-3)" : a.state === "waiting" ? "var(--wait)" : "var(--mind)";
 }
 
-function AgentCard({ a, onSelect, selected, width = 250 }: { a: Agent; onSelect?: () => void; selected?: boolean; width?: number }) {
+function AgentCard({ a, onSelect, selected, width = 250 }: { a: Agent; onSelect?: () => void; selected?: boolean; width?: number | string }) {
   const pct = a.maxSteps ? Math.round((a.step / a.maxSteps) * 100) : 0;
   return (
     <div className={`node ${cardClass(a)}`} style={{ position: "relative", width, outline: selected ? "2px solid var(--acc-line)" : undefined, cursor: onSelect ? "pointer" : undefined }}
@@ -61,23 +63,37 @@ function EntryCard({ e, by }: { e: SharedEntry; by: string }) {
 
 type AgentNode = Node<{ a: Agent; selected: boolean; onSelect: () => void }, "agent">;
 type EntryNode = Node<{ e: SharedEntry; by: string }, "entry">;
-type ZoneNode = Node<{ resting: Agent[]; onWake: (a: Agent) => void }, "zone">;
 
-function RestingZone({ resting, onWake, style }: { resting: Agent[]; onWake: (a: Agent) => void; style?: React.CSSProperties }) {
+/** The resting ground, in its own popup (like the tool library): finished specialists as cards, each one wakeable. */
+function RestingGround({ resting, onWake, onClose }: { resting: Agent[]; onWake: (a: Agent) => void; onClose: () => void }) {
+  useEffect(() => {
+    useUi.setState(s => ({ modals: s.modals + 1 }));
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
+    window.addEventListener("keydown", esc);
+    return () => { window.removeEventListener("keydown", esc); useUi.setState(s => ({ modals: Math.max(0, s.modals - 1) })); };
+  }, [onClose]);
   return (
-    <div className="zone" style={{ position: "relative", width: 918, ...style }}>
-      <div className="row"><span className="label">Resting ground</span>
-        <span className="muted" style={{ fontSize: 12.5 }}>Finished specialists keep what they confirmed. Alpha wakes one for similar work.</span></div>
-      <div className="row wrap" style={{ gap: 14, marginTop: 14, alignItems: "flex-start" }}>
-        {resting.map(a => (
-          <div key={a.id} className="col" style={{ gap: 8 }}>
-            <AgentCard a={a} width={282} />
-            <button type="button" className="btn sm nodrag nopan" aria-label={`Wake ${a.role}`} onClick={() => onWake(a)}><Icon name="zap" size={13} /> Wake</button>
+    <>
+      <div className="scrim" onClick={onClose} aria-hidden />
+      <div className="modal tool-library resting-ground" role="dialog" aria-modal="true" aria-label="Resting ground">
+        <div className="tl-head">
+          <div className="col" style={{ gap: 4 }}>
+            <b style={{ fontSize: 20, fontWeight: 600 }}>Resting ground</b>
+            <span className="muted" style={{ fontSize: 13 }}>Finished specialists keep what they confirmed. Alpha wakes one for similar work, or you can.</span>
           </div>
-        ))}
-        {resting.length === 0 && <span className="muted" style={{ fontSize: 12.5 }}>No one is resting.</span>}
+          <button type="button" className="ib" style={{ marginLeft: "auto" }} aria-label="Close" onClick={onClose}><Icon name="x" /></button>
+        </div>
+        <div className="tl-grid rg-grid">
+          {resting.map(a => (
+            <div key={a.id} className="col rg-card" style={{ gap: 8 }}>
+              <AgentCard a={a} width="100%" />
+              <button type="button" className="btn sm" aria-label={`Wake ${a.role}`} onClick={() => onWake(a)}><Icon name="zap" size={13} /> Wake</button>
+            </div>
+          ))}
+          {resting.length === 0 && <div className="placeholder" style={{ gridColumn: "1 / -1" }}>No one is resting. Specialists come here when their job is done.</div>}
+        </div>
       </div>
-    </div>
+    </>
   );
 }
 
@@ -93,7 +109,6 @@ const HANDLE: React.CSSProperties = { opacity: 0, width: 1, height: 1, minWidth:
 const NODE_TYPES = {
   agent: ({ data }: NodeProps<AgentNode>) => <><Ends /><AgentCard a={data.a} selected={data.selected} onSelect={data.onSelect} /></>,
   entry: ({ data }: NodeProps<EntryNode>) => <><Ends /><EntryCard e={data.e} by={data.by} /></>,
-  zone: ({ data }: NodeProps<ZoneNode>) => <RestingZone resting={data.resting} onWake={data.onWake} />,
 };
 
 const EDGE = { stroke: "var(--line-3)", strokeWidth: 1.5 };
@@ -104,13 +119,17 @@ export function AgentsCanvas({ sessionId }: { sessionId: string }) {
   const c = useBackend();
   const setUi = useUi(s => s.set);
   const go = useUi(s => s.go);
+  const theme = useAppearance(s => s.a.theme);
+  const light = useMemo(() => themeIsLight(), [theme]);   // the board follows the theme (it was always dark)
   const [g, setG] = useState<AgentGraph | null>(null);
   const [tab, setTab] = useState<Tab>("The team");
+  const [restOpen, setRestOpen] = useState(false);
+  const closeRest = useCallback(() => setRestOpen(false), []);
   const [sel, setSel] = useState<string | null>(null);
   const [stopping, setStopping] = useState<Agent | null>(null);
 
   useEffect(() => {
-    void c.call("agents.graph", { sessionId }).then(setG).catch(() => {});
+    if (sessionId) void c.call("agents.graph", { sessionId }).then(setG).catch(() => {});
     return c.onEvent(e => { if (e.type === "agents" && e.sessionId === sessionId) setG(e.graph); });
   }, [c, sessionId]);
 
@@ -125,7 +144,7 @@ export function AgentsCanvas({ sessionId }: { sessionId: string }) {
     const nodes: Node[] = [], edges: Edge[] = [];
     if (!g) return { nodes, edges };
     const shown = tab === "One agent" && selected ? [selected] : team;
-    if (tab !== "Resting ground") {
+    {
       if (alpha && tab === "The team") nodes.push({ id: alpha.id, type: "agent", position: { x: 366, y: 36 }, data: { a: alpha, selected: selected?.id === alpha.id, onSelect: () => setSel(alpha.id) } });
       shown.forEach((a, i) => {
         const pos = tab === "One agent" ? { x: 366, y: 60 } : gridAt(i, 3, 52, 236, 314, 380);
@@ -143,7 +162,6 @@ export function AgentsCanvas({ sessionId }: { sessionId: string }) {
         });
       });
     }
-    if (tab !== "One agent") nodes.push({ id: "resting", type: "zone", position: tab === "Resting ground" ? { x: 32, y: 36 } : { x: 32, y: 584 }, data: { resting, onWake: wake }, draggable: false, selectable: false });
     return { nodes, edges };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [g, tab, selected?.id]);
@@ -181,17 +199,20 @@ export function AgentsCanvas({ sessionId }: { sessionId: string }) {
         Specialists don&rsquo;t message each other. They write here, tagged with who wrote it, and only confirmed entries reach Alpha&rsquo;s lasting memory when it sleeps.
       </div>
     </>
-  ) : <div className="placeholder">No agents yet.</div>;
+  ) : <div className="placeholder">{sessionId ? "No agents yet." : "Agents appear here when Alpha works on a job. Start one from Code."}</div>;
 
   return (
     <CanvasFrame title="Agents" sessionId={sessionId} tabs={TABS} tab={tab} onTab={setTab} inspector={inspector} selection={sel}
+      extra={<button type="button" className="pill" aria-label={`Open the resting ground (${resting.length} resting)`} onClick={() => setRestOpen(true)}>
+        <Icon name="moon" size={14} /><span className="rg-word">Resting ground</span>{resting.length > 0 && <span className="n">{resting.length}</span>}</button>}
       legend={[[{ background: "var(--acc)" }, "Alpha"], [{ background: "var(--mind)" }, "running"], [{ background: "var(--wait)" }, "waiting"], [{ border: "1.5px dashed var(--text-2)" }, "unverified"]]}>
       <div className="board">
-        <ReactFlow nodes={nodes} edges={edges} nodeTypes={NODE_TYPES} fitView={false} defaultViewport={{ x: 0, y: 0, zoom: 1 }}
-          minZoom={0.3} maxZoom={1.6} nodesConnectable={false} proOptions={{ hideAttribution: true }} colorMode="dark">
+        <ReactFlow nodes={nodes} edges={edges} nodeTypes={NODE_TYPES} fitView fitViewOptions={{ padding: 0.15, maxZoom: 1 }}
+          minZoom={0.3} maxZoom={1.6} nodesConnectable={false} proOptions={{ hideAttribution: true }} colorMode={light ? "light" : "dark"}>
           <Background gap={18} size={1} color="var(--hover)" />
         </ReactFlow>
       </div>
+      {restOpen && <RestingGround resting={resting} onWake={a => { wake(a); setRestOpen(false); }} onClose={closeRest} />}
       {stopping && (
         <Confirm title={`Stop ${stopping.role}?`} confirmLabel="Stop" danger onCancel={() => setStopping(null)}
           onConfirm={() => { const a = stopping; setStopping(null); void c.call("agents.stop", { sessionId, agentId: a.id }); }}

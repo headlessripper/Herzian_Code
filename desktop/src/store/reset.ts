@@ -1,5 +1,6 @@
 import { resetAnswers } from "@/session/answer";
 import { useLocalDownloads } from "./downloads";
+import { useInbox } from "./inbox";
 import { initialSessions, useSessions } from "./sessions";
 import { resetSettings } from "./settings";
 import { initialTasks, useTasks } from "./tasks";
@@ -13,4 +14,5 @@ export function resetStores() {
   resetSettings();
   resetAnswers();
   useLocalDownloads.setState({ byId: {} });
+  useInbox.setState({ items: [] });
 }

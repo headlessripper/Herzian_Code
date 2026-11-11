@@ -31,7 +31,32 @@ export const env = {
   MEM3D_LABELS: num(e.VITE_ALPHA_CODE_MEM3D_LABELS, 14),
   MEM3D_LABEL_CHARS: num(e.VITE_ALPHA_CODE_MEM3D_LABEL_CHARS, 32),
   MEM3D_LINK_OPACITY: num(e.VITE_ALPHA_CODE_MEM3D_LINK_OPACITY, 0.3),
+  /** On a light theme threads draw darker and as thin tubes, so they read against the paper. */
+  MEM3D_LINK_OPACITY_LIGHT: num(e.VITE_ALPHA_CODE_MEM3D_LINK_OPACITY_LIGHT, 0.75),
+  MEM3D_LINK_WIDTH_LIGHT: num(e.VITE_ALPHA_CODE_MEM3D_LINK_WIDTH_LIGHT, 0.35),
+  /** Bloom glow (strength, radius, threshold); off past MEM3D_LARGE memories. */
+  MEM3D_BLOOM: num(e.VITE_ALPHA_CODE_MEM3D_BLOOM, 1.1),
+  MEM3D_BLOOM_RADIUS: num(e.VITE_ALPHA_CODE_MEM3D_BLOOM_RADIUS, 0.55),
+  MEM3D_BLOOM_THRESHOLD: num(e.VITE_ALPHA_CODE_MEM3D_BLOOM_THRESHOLD, 0.12),
+  /** After this many idle seconds the graph turns slowly by itself (radians per second). */
+  MEM3D_ORBIT_IDLE_S: num(e.VITE_ALPHA_CODE_MEM3D_ORBIT_IDLE_S, 6),
+  MEM3D_ORBIT_SPEED: num(e.VITE_ALPHA_CODE_MEM3D_ORBIT_SPEED, 0.08),
+  /** One breath of a recalled memory's glow (ms), and how long a newborn memory's flare lasts. */
+  MEM3D_PULSE_MS: num(e.VITE_ALPHA_CODE_MEM3D_PULSE_MS, 1800),
+  MEM3D_BIRTH_MS: num(e.VITE_ALPHA_CODE_MEM3D_BIRTH_MS, 3000),
+  /** How hard the Clusters and Time layouts pull memories to their place, and how deep the time axis runs. */
+  MEM3D_ANCHOR_PULL: num(e.VITE_ALPHA_CODE_MEM3D_ANCHOR_PULL, 0.08),
+  MEM3D_CLUSTER_RADIUS: num(e.VITE_ALPHA_CODE_MEM3D_CLUSTER_RADIUS, 160),
+  MEM3D_TIME_DEPTH: num(e.VITE_ALPHA_CODE_MEM3D_TIME_DEPTH, 600),
+  /** While the memory canvas is open, how often it re-reads memory to show what Alpha just stored. */
+  MEM_REFRESH_MS: num(e.VITE_ALPHA_CODE_MEM_REFRESH_MS, 15000),
   /** How long a toast stays up. */
   TOAST_MS: num(e.VITE_ALPHA_CODE_TOAST_MS, 6000),
   TERM_SCROLLBACK: num(e.VITE_ALPHA_CODE_TERM_SCROLLBACK, 10000),
+  /** While Alpha boots: how often to ask whether it is ready, and how long a call may wait for it. */
+  BOOT_POLL_MS: num(e.VITE_ALPHA_CODE_BOOT_POLL_MS, 500),
+  BOOT_WAIT_MS: num(e.VITE_ALPHA_CODE_BOOT_WAIT_MS, 180000),
+  /** How often the Bridge and This PC panels re-read the machine while open. */
+  BRIDGE_POLL_MS: num(e.VITE_ALPHA_CODE_BRIDGE_POLL_MS, 2000),
+  PROJECTS_POLL_MS: num(e.VITE_ALPHA_CODE_PROJECTS_POLL_MS, 8000),
 };

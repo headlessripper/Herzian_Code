@@ -98,7 +98,7 @@ const BOARDS: [string, Board, [string, string, string]][] = [
   ["SideChat", { pane: "sidechat" }, ["Doesn't change the mission or touch files", "Add to mission as a constraint", "same mind, separate"]],
   ["Screenshot", { overlay: "screenshot" }, ["Send to Alpha", "Full screen", "Only the area you choose is sent, and it stays in this session."]],
   ["Cortex", { overlay: "cortex" }, ["The mind, its memory and the mission stay. Only the model it thinks with changes, from the next step.", "best record on planning in this project", "Apply to"]],
-  ["Bubble", { panel: "pc" }, ["Legion · 3 projects", "prune stale", "Open a folder"]],
+  ["Bubble", { panel: "pc" }, ["Legion · 2 projects", "prune 1 stale", "Open a folder"]],
   ["SettingsCode", { settings: "code" }, ["How Alpha works in your projects.", "Route specialists by track record", "Default permission mode"]],
   ["SettingsNotifications", { settings: "notifications" }, ["When and how Alpha gets your attention.", "Alpha needs me", "Morning summary"]],
   ["SettingsCapabilities", { settings: "capabilities" }, ["What Alpha may do on this PC. Learning can narrow these, never widen them.", "Bridge: keep this PC awake", "Change system settings"]],

@@ -4,7 +4,7 @@ import {
   HelpCircle, History, Key, Layers, ChevronLeft, Lock, Mail, Monitor, Moon, Palette, Pause, PenLine, Pin, Plug, Plus,
   GitPullRequest, RefreshCw, ChevronRight, ScanLine, Search, Send, Settings, Shield, Sparkles, Square, CircleStop,
   ListChecks, SquareTerminal, Type, CaseSensitive, ChevronUp, ArrowUpRight, User, Volume2, Workflow, Wrench, X, Zap,
-  Move, Minus, Maximize2, Minimize2, PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen,
+  Move, Minus, Box, Play, Trash2, Maximize2, Minimize2, PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen,
   type LucideIcon,
 } from "lucide-react";
 
@@ -19,6 +19,7 @@ export const ICONS = {
   shield: Shield, sparkles: Sparkles, square: Square, stop: CircleStop, tasks: ListChecks, terminal: SquareTerminal,
   type: Type, type2: CaseSensitive, up: ChevronUp, upright: ArrowUpRight, user: User, volume: Volume2, workflow: Workflow,
   wrench: Wrench, x: X, zap: Zap,
+  box: Box, play: Play, trash: Trash2,
   move: Move, minus: Minus, maximize: Maximize2, restore: Minimize2,
   panelLeftClose: PanelLeftClose, panelLeftOpen: PanelLeftOpen, panelRightClose: PanelRightClose, panelRightOpen: PanelRightOpen,
 } satisfies Record<string, LucideIcon>;

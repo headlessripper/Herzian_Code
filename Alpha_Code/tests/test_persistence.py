@@ -97,3 +97,28 @@ def test_an_unknown_permission_mode_is_refused_at_create(tmp_path):
     with pytest.raises(RpcError):
         b.m_session_create("x", str(tmp_path / "proj"), "llama-server", "ask")
     assert b.sessions == {}
+
+
+def test_a_local_cortex_is_available_only_when_its_server_answers(tmp_path):
+    import http.server
+    import socket
+    import threading
+
+    class Health(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200 if self.path in ("/health", "/v1/models", "/models") else 404)
+            self.end_headers()
+
+        def log_message(self, *a):
+            pass
+
+    up = http.server.HTTPServer(("127.0.0.1", 0), Health)
+    threading.Thread(target=up.serve_forever, daemon=True).start()
+    s = socket.socket(); s.bind(("127.0.0.1", 0)); dead = s.getsockname()[1]; s.close()
+    b = _backend(tmp_path / "home")
+    b.settings["url.lmstudio"] = f"http://127.0.0.1:{up.server_address[1]}/v1"
+    b.settings["url.vllm"] = f"http://127.0.0.1:{dead}/v1"
+    refs = {r["id"]: r for r in b.m_cortex_list()}
+    up.shutdown()
+    assert refs["lmstudio"]["available"] is True and refs["vllm"]["available"] is False
+    assert refs["vllm"]["detail"].endswith(f":{dead}/v1")

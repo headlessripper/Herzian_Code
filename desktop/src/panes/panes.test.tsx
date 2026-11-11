@@ -68,12 +68,12 @@ describe("changes pane", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
-  it("PR confirm sends draft flag", async () => {
+  it("PR confirm starts from the draft setting and sends the flag", async () => {
     await openChanges();
     const pr = spyOnCall("changes.pr");
     fireEvent.click(screen.getByRole("button", { name: /Open PR/ }));
     const dlg = screen.getByRole("dialog");
-    fireEvent.click(within(dlg).getByRole("switch", { name: "Draft" }));
+    expect(within(dlg).getByRole("switch", { name: "Draft" })).toBeChecked();
     fireEvent.click(within(dlg).getByRole("button", { name: "Open PR" }));
     await waitFor(() => expect(pr).toHaveBeenCalledWith({ sessionId: "csv", draft: true }));
     expect(await screen.findByText(/CI pending/i)).toBeInTheDocument();

@@ -10,6 +10,7 @@ from __future__ import annotations
 import fnmatch
 import os
 import uuid
+from urllib.parse import urlparse
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -50,6 +51,9 @@ class AskRequest:
     always: str               # the rule an "always" answer would add
 
 
+REGISTRY_HOST = {"pip_install": "pypi.org", "npm_install": "npmjs.com"}
+
+
 @dataclass
 class PermissionGate:
     folders: list[Folder] = field(default_factory=list)
@@ -67,6 +71,24 @@ class PermissionGate:
             return False
         self.mode = mode
         return True
+
+    def set_command_rules(self, allow: list[str] | None = None, ask: list[str] | None = None) -> None:
+        """Settings > Commands: globs run without asking, and globs that always ask (even in bypass)."""
+        self.allow_commands = [str(a).strip() for a in (allow or []) if str(a).strip()]
+        self.ask_commands = [str(a).strip() for a in (ask or []) if str(a).strip()]
+
+    def set_trusted_sites(self, sites: list[str] | None) -> None:
+        """Settings > Allowed download sites: network reads from these hosts (and their subdomains) go
+        ahead without asking. A pip or npm install counts as a read from its registry."""
+        self.trusted_sites = [str(s).strip().lower().removeprefix("https://").removeprefix("http://").strip("/")
+                              for s in (sites or []) if str(s).strip()]
+
+    def _trusted(self, tool: str, command: str) -> bool:
+        sites = getattr(self, "trusted_sites", [])
+        if not sites:
+            return False
+        host = urlparse(command).hostname if command.startswith(("http://", "https://")) else REGISTRY_HOST.get(tool)
+        return bool(host) and any(host == s or host.endswith("." + s) for s in sites)
 
     def set_folders(self, folders: list[Folder]) -> None:
         self.folders = [Folder(str(Path(f.path).resolve()), f.access) for f in folders]
@@ -99,15 +121,37 @@ class PermissionGate:
             if ACCESS.index(f.access) < ACCESS.index(need):
                 return self._note(tool, Decision("deny", f"{f.path} allows {f.access}, not {need}"))
         verdict = POLICY[self.mode][perm]
+        if command and verdict != "deny":
+            if any(fnmatch.fnmatch(command, g) for g in getattr(self, "ask_commands", [])):
+                verdict = "ask"
+            elif verdict == "ask" and any(fnmatch.fnmatch(command, g) for g in getattr(self, "allow_commands", [])):
+                verdict = "allow"
+            elif verdict == "ask" and perm == "network" and self._trusted(tool, command):
+                verdict = "allow"
         if verdict == "ask" and any(t == tool and fnmatch.fnmatch(target or command, g) for t, g in self.always):
             verdict = "allow"
         if verdict != "ask":
             return self._note(tool, Decision(verdict, f"{self.mode} mode: {perm} {verdict}"))
         rid = "ask-" + uuid.uuid4().hex[:8]
-        base = os.path.dirname(target) if target else ""
+        base = self._always_base(target) if target else ""
         self.pending[rid] = AskRequest(rid, tool, perm, target, command, why or f"{tool} wants to {perm}",
                                        os.path.join(base, "*") if base else (command.split(" ")[0] + "*" if command else "*"))
         return self._note(tool, Decision("ask", f"{self.mode} mode asks before {perm}", rid))
+
+    def _always_base(self, target: str) -> str:
+        """The folder an "always" answer covers: the target's own folder (the target itself when it
+        is a folder), never above the allowed folder it sits in."""
+        try:
+            p = Path(target).resolve()
+        except (OSError, ValueError):
+            return ""
+        base = p if p.is_dir() else p.parent
+        f = self._folder_for(str(p))
+        if f is not None:
+            root = Path(f.path)
+            if base != root and root not in base.parents:
+                base = root
+        return str(base)
 
     def answer(self, ask_id: str, choice: str) -> bool:
         """The person's answer (once | always | deny). True when the action may go ahead."""

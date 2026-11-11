@@ -1,0 +1,102 @@
+"""Freeze the backend (Alpha's mind, organs, harness and sidecar server) into one folder the desktop installer ships.
+
+    .venv/Scripts/python -m tools.build_sidecar
+
+Output: desktop/src-tauri/sidecar/alpha-sidecar/ (alpha-sidecar.exe + _internal/). Torch is left out: the MiniLM
+embedder runs in numpy (Memory_Drive.GraphMemory.embeddings.NumpyBertEmbedder), so the folder stays small.
+The shared .env and System_MSG/ go in; .env.local (this machine's values and API key) never does.
+"""
+from __future__ import annotations
+
+import os
+import shutil
+import subprocess
+import sys
+
+from Core.config import ROOT, setting
+
+MODEL = setting("ALPHA_SIDECAR_EMBED_MODEL", "all-MiniLM-L12-v2", "Model folder (under models/) packed into the installer for memory embeddings.")
+LLAMA_DIR = setting("ALPHA_SIDECAR_LLAMA_DIR", os.path.join("tools", "llama.cpp"),
+                    "llama.cpp build whose llama-server the installer ships as Alpha's model runner.")
+
+OUT = os.path.join(ROOT, "desktop", "src-tauri", "sidecar")
+LLAMA_OUT = os.path.join(ROOT, "desktop", "src-tauri", "llama")
+# What llama-server needs: itself, llama.cpp's libraries, every ggml backend (CPU variants, CUDA) and the CUDA runtime.
+LLAMA_KEEP = ("llama-server.exe", "llama-server-impl.dll", "llama-common.dll", "llama.dll", "mtmd.dll", "libomp.dll",
+              "cudart64_12.dll", "cublas64_12.dll", "cublasLt64_12.dll", "LICENSE-LLVM-OpenMP")
+WORK = os.path.join(ROOT, "build", "sidecar")
+PACKAGES = ["Alpha_Code", "Core", "Emotion_Drive", "Executive_Drive", "Language_Drive", "Memory_Drive",
+            "Motivation_Drive", "Self_Drive", "websockets"]
+EXCLUDE = ["torch", "torchvision", "torchaudio", "transformers", "sentence_transformers", "llama_cpp", "tensorflow",
+           "matplotlib", "IPython", "jupyter", "notebook", "pytest", "scipy", "sklearn", "pandas", "PyQt5", "tkinter",
+           # voice (Language_Drive's speech organs): the backend never loads them
+           "av", "ctranslate2", "onnxruntime", "faster_whisper", "sounddevice", "soundfile", "pyttsx3", "kokoro",
+           "PIL", "hf_xet", "huggingface_hub", "pydantic", "pydantic_core"]
+MODEL_FILES = ["config.json", "model.safetensors", "tokenizer.json", "tokenizer_config.json", "special_tokens_map.json",
+               "vocab.txt", "modules.json", "sentence_bert_config.json", "config_sentence_transformers.json",
+               os.path.join("1_Pooling", "config.json")]
+SKIP_SUB = ("tests", "proof", "gym")
+
+
+def model_stage() -> str:
+    """Only the files the numpy runner reads (the folder also holds onnx/, openvino/, a .bin and a .ot copy)."""
+    src = os.path.join(ROOT, "models", MODEL)
+    dst = os.path.join(WORK, "models", MODEL)
+    shutil.rmtree(dst, ignore_errors=True)
+    for f in MODEL_FILES:
+        if os.path.exists(os.path.join(src, f)):
+            os.makedirs(os.path.dirname(os.path.join(dst, f)), exist_ok=True)
+            shutil.copy2(os.path.join(src, f), os.path.join(dst, f))
+    return dst
+
+
+def llama_stage() -> int:
+    """Copy llama-server and what it loads into the Tauri resources (resources/llama/ once installed)."""
+    src = LLAMA_DIR if os.path.isabs(LLAMA_DIR) else os.path.join(ROOT, LLAMA_DIR)
+    if not os.path.isfile(os.path.join(src, "llama-server.exe" if os.name == "nt" else "llama-server")):
+        print(f"no llama-server in {src}; the installer will ship without a model runner")
+        return 0
+    shutil.rmtree(LLAMA_OUT, ignore_errors=True)
+    os.makedirs(LLAMA_OUT)
+    size = 0
+    for f in sorted(os.listdir(src)):
+        if f in LLAMA_KEEP or (f.startswith("ggml") and f.endswith(".dll")) or f in ("llama-server",) or f.endswith((".so", ".dylib")):
+            shutil.copy2(os.path.join(src, f), os.path.join(LLAMA_OUT, f))
+            size += os.path.getsize(os.path.join(src, f))
+    print(f"staged llama-server in {LLAMA_OUT} ({size / 1e6:.0f} MB)")
+    return size
+
+
+def main() -> int:
+    os.makedirs(WORK, exist_ok=True)
+    llama_stage()
+    if "--llama-only" in sys.argv:
+        return 0
+    model = model_stage()
+    sep = ";" if os.name == "nt" else ":"
+    args = [sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean", "--onedir", "--console",
+            "--name", "alpha-sidecar", "--distpath", OUT, "--workpath", os.path.join(WORK, "work"),
+            "--specpath", WORK, "--paths", ROOT,
+            "--add-data", f"{os.path.join(ROOT, 'System_MSG')}{sep}System_MSG",
+            "--add-data", f"{os.path.join(ROOT, '.env')}{sep}.",
+            "--add-data", f"{model}{sep}models/{MODEL}"]
+    for p in PACKAGES:
+        args += ["--collect-submodules", p]
+    for m in EXCLUDE:
+        args += ["--exclude-module", m]
+    for p in PACKAGES:
+        for sub in SKIP_SUB:
+            args += ["--exclude-module", f"{p}.{sub}"]
+    args.append(os.path.join(ROOT, "tools", "alpha_sidecar_entry.py"))
+    print(" ".join(args[:6]), "...")
+    r = subprocess.run(args, cwd=ROOT)
+    if r.returncode:
+        return r.returncode
+    exe = os.path.join(OUT, "alpha-sidecar", "alpha-sidecar.exe" if os.name == "nt" else "alpha-sidecar")
+    size = sum(os.path.getsize(os.path.join(d, f)) for d, _, fs in os.walk(os.path.dirname(exe)) for f in fs)
+    print(f"built {exe} ({size / 1e6:.0f} MB)")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

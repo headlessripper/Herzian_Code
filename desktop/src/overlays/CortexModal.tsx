@@ -7,8 +7,8 @@ import { useSessions } from "@/store/sessions";
 import { useUi } from "@/store/ui";
 
 const GROUPS: [CortexRef["where"], string, IconName, string][] = [
-  ["local", "Local · Ollama", "cpu", "var(--mind)"],
-  ["remote", "This network", "globe", "var(--acc)"],
+  ["local", "On this PC", "cpu", "var(--mind)"],
+  ["remote", "Hosted APIs", "globe", "var(--acc)"],
   ["frontier", "Frontier", "sparkles", "var(--acc-3)"],
 ];
 
@@ -26,7 +26,9 @@ export function CortexModal({ sessionId }: { sessionId: string }) {
   const [newToo, setNewToo] = useState(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
-  const current = mission?.cortex.id;
+  const fresh = !mission;    // no session: the pick is the default for new sessions
+  const [dflt, setDflt] = useState<string | null>(null);
+  const current = mission?.cortex.id ?? dflt ?? undefined;
 
   const close = () => setUi({ overlay: null });
   useEffect(() => {
@@ -35,6 +37,7 @@ export function CortexModal({ sessionId }: { sessionId: string }) {
   }, []);
   useEffect(() => {
     void c.call("cortex.list", {}).then(setList).catch(e => setErr(String(e)));
+    void c.call("settings.get", {}).then(s => setDflt(String(s["code.defaultCortex"] ?? s.defaultCortex ?? "") || null)).catch(() => {});
     bridgeHardware().then(setHw).catch(() => {});
     const esc = (e: KeyboardEvent) => { if (e.key === "Escape") setUi({ overlay: null }); };
     window.addEventListener("keydown", esc);
@@ -54,7 +57,8 @@ export function CortexModal({ sessionId }: { sessionId: string }) {
     if (!chosen || chosen === current) return;
     setBusy(true);
     try {
-      await c.call("cortex.switch", { sessionId, cortexId: chosen, newSessionsToo: newToo });
+      if (fresh) await c.call("settings.set", { key: "code.defaultCortex", value: chosen });
+      else await c.call("cortex.switch", { sessionId, cortexId: chosen, newSessionsToo: newToo });
       close();
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e)); setBusy(false);
@@ -78,7 +82,9 @@ export function CortexModal({ sessionId }: { sessionId: string }) {
             if (!rows.length) return null;
             return (
               <div key={where} className="col" style={{ gap: 8 }}>
-                <span className="label">{title}</span>
+                <span className="row"><span className="label">{title}</span>
+                  {where === "local" && <button type="button" className="btn sm ghost" style={{ marginLeft: "auto" }}
+                    onClick={() => { close(); useUi.getState().go({ view: "models", sessionId }); }}><Icon name="box" size={14} /> Run a model on this PC</button>}</span>
                 {rows.map(x => {
                   const off = x.available === false;
                   const on = chosen === x.id;
@@ -96,7 +102,7 @@ export function CortexModal({ sessionId }: { sessionId: string }) {
                           {x.record && <span className="cx">{x.record}</span>}
                           {tag && <span className={tag.startsWith("fits") ? "tag g" : "tag a"}>{tag}</span>}
                           <span className="cx">{cost(x)}</span>
-                          {off && <span className="cx">at deployment</span>}
+                          {off && <span className="tag a">{x.where === "frontier" ? "add an API key in Settings" : "not running"}</span>}
                         </span>
                       </span>
                       <span className="muted" style={{ fontSize: 12, textAlign: "right", maxWidth: 170 }}>{x.id === current ? "current" : x.note}</span>
@@ -108,18 +114,24 @@ export function CortexModal({ sessionId }: { sessionId: string }) {
           })}
           {err && <span className="tag r">{err}</span>}
         </div>
-        <div className="row" style={{ padding: "14px 26px", borderTop: "1px solid var(--line)", gap: 12 }}>
+        {!list.some(x => x.where === "local" && x.available !== false) && (
+          <div className="row" style={{ padding: "4px 26px 10px", gap: 10 }}>
+            <span className="muted" style={{ fontSize: 13 }}>No model is running on this PC.</span>
+            <button type="button" className="btn sm pri" onClick={() => { close(); useUi.getState().go({ view: "models", sessionId }); }}><Icon name="play" size={14} /> Load a model</button>
+          </div>
+        )}
+        {!fresh && <div className="row" style={{ padding: "14px 26px", borderTop: "1px solid var(--line)", gap: 12 }}>
           <span className="muted" style={{ fontSize: 13 }}>Apply to</span>
           <nav className="seg" aria-label="Apply to">
             <button type="button" className={newToo ? "" : "on"} aria-pressed={!newToo} onClick={() => setNewToo(false)}>This session</button>
             <button type="button" className={newToo ? "on" : ""} aria-pressed={newToo} onClick={() => setNewToo(true)}>New sessions too</button>
           </nav>
           <span className="muted" style={{ fontSize: 12.5, marginLeft: 12 }}>Specialists keep their own routing.</span>
-        </div>
+        </div>}
         <div className="row" style={{ padding: "14px 26px 20px", justifyContent: "flex-end", gap: 10 }}>
           <button type="button" className="btn ghost" onClick={close}>Cancel</button>
           <button type="button" className="btn pri" disabled={busy || !chosen || chosen === current} onClick={() => void go()}>
-            Switch at step {(mission?.step ?? 0) + 1} <Icon name="arrow" size={15} />
+            {fresh ? "Use for new sessions" : `Switch at step ${(mission?.step ?? 0) + 1}`} <Icon name="arrow" size={15} />
           </button>
         </div>
       </div>

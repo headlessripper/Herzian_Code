@@ -205,9 +205,11 @@ class AlphaMind:
         memory_path: str = "alpha_graph_memory.sqlite",
         llm=None,
         goal_tree: GoalTree | None = None,
+        memory: GraphMemory | None = None,
     ) -> None:
         # --- Phase 1: persistent associative memory (replaces the wiped store) --
-        self.memory = GraphMemory(memory_path)
+        # A host that already holds an embedder (Alpha Code) hands in its own GraphMemory.
+        self.memory = memory if memory is not None else GraphMemory(memory_path)
 
         # --- Phase 4 (optional): language cortex fills the open seams -----------
         self.llm = llm

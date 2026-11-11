@@ -1,4 +1,4 @@
-import { act, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useUi } from "@/store/ui";
 import { renderApp, spyOnCall, transport } from "@/test/harness";
@@ -99,4 +99,32 @@ test("tools rail shows a pip while a trial tool awaits review", async () => {
   renderApp();
   const tools = await screen.findByRole("button", { name: "Tools" });
   await waitFor(() => expect(tools.querySelector(".pip")).not.toBeNull());
+});
+
+test("the bell lists what Alpha told you and opens its session", async () => {
+  const user = userEvent.setup();
+  const { openSession } = await import("@/test/harness");
+  const { applyEvent } = await import("@/store/events");
+  await openSession("csv");
+  act(() => applyEvent({ type: "notify", sessionId: "csv", title: "Alpha needs your permission", body: "run_command: uv pip install x" }));
+  const bell = screen.getByRole("button", { name: /Notifications/ });
+  expect(bell).toHaveAccessibleName("Notifications, 1 unread");
+  await user.click(bell);
+  const menu = screen.getByRole("menu", { name: "Notifications" });
+  expect(within(menu).getByText("run_command: uv pip install x")).toBeInTheDocument();
+  await user.click(within(menu).getByRole("menuitem", { name: /Alpha needs your permission/ }));
+  expect(useUi.getState().route).toMatchObject({ view: "session", id: "csv" });
+  expect(screen.getByRole("button", { name: "Notifications" })).toBeInTheDocument();
+});
+
+test("with no sessions yet (a fresh install), Memory, Tools and Agents still open", async () => {
+  const { useSessions } = await import("@/store/sessions");
+  renderApp();
+  await screen.findAllByText("CSV importer: quoted newlines");
+  act(() => { useSessions.setState({ list: [], open: {} }); useUi.getState().go({ view: "new" }); });
+  for (const name of ["Memory", "Tools", "Agents"]) {
+    fireEvent.click(screen.getByRole("button", { name }));
+    await waitFor(() => expect(useUi.getState().route.view).toBe(name.toLowerCase()));
+  }
+  expect(await screen.findByText(/Agents appear here when Alpha works on a job/)).toBeInTheDocument();
 });
