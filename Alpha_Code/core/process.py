@@ -22,6 +22,7 @@ import difflib
 import hashlib
 import json
 import os
+import re
 import time
 from dataclasses import asdict, dataclass, field
 from typing import Callable
@@ -30,7 +31,7 @@ from Core.config import setting
 from Core.system_msg import msg, render
 
 from ..contract import Criterion, Event, Objective, new_id, now
-from ..instruments.cortex import Cortex, CortexError, ToolCall, Usage
+from ..instruments.cortex import MAX_TOKENS as CORTEX_MAX_TOKENS, Cortex, CortexError, ToolCall, Usage
 from ..instruments.permissions import Folder, PermissionGate
 from ..instruments.tools import TOOL_SPECS, TestRun, ToolBox, ToolContext, Workspace
 from ..journal import Journal
@@ -146,6 +147,9 @@ def _key(call: ToolCall) -> str:
     return hashlib.sha256((call.name + json.dumps(call.arguments, sort_keys=True)).encode()).hexdigest()[:16]
 
 
+IMAGES_KEEP = setting("ALPHA_AC_IMAGES_KEEP", 2, "Images (screenshots, viewed files) kept in the cortex's context at once.")
+_IMAGE_RE = re.compile(r"\[\[image:(.+?)\]\]")
+
 class ObjectiveProcess:
     def __init__(self, objective: Objective | str, ws: Workspace, cortex: Cortex, internal: InternalModel, mind: Mind,
                  *, recall: str = "lessons", learn: bool = True, organs: Organs | None = None,
@@ -153,7 +157,9 @@ class ObjectiveProcess:
                  tools: list[str] | None = None, gate: PermissionGate | None = None, ask=None,
                  journal_path: str | None = None, emit: Callable[[Event], None] | None = None,
                  user: str = "", stop=None, ask_person: Callable[[str, str], str] | None = None,
-                 outcome_from: str = "run", guidance: str = "", mood: tuple[float, float] | None = None):
+                 outcome_from: str = "run", guidance: str = "", mood: tuple[float, float] | None = None,
+                 history: str = "", skills: dict | None = None, skill_dirs: dict | None = None,
+                 outputs_dir: str | None = None, tests: bool | None = None):
         if recall not in ("lessons", "episodes", "none"):
             raise ValueError(f"unknown recall mode {recall}")
         if outcome_from not in OUTCOME_SOURCES:
@@ -163,6 +169,10 @@ class ObjectiveProcess:
         # user or CI says whether the work was right.
         self.outcome_from = outcome_from
         self.guidance = guidance            # the person's standing instructions (enabled skills)
+        self.history = history              # the session's conversation so far, compact
+        self.skills = skills or {}          # skill name -> full text loader (use_skill)
+        self.skill_dirs = skill_dirs or {}  # skill name -> its folder (read_skill_file)
+        self.tests = tests                  # run the test suite around the objective (None: when it has tests)
         self.objective = objective if isinstance(objective, Objective) else Objective(new_id("obj"), objective)
         self.ws, self.cortex, self.internal, self.mind = ws, cortex, internal, mind
         self.recall, self.learn, self.organs = recall, learn, organs or Organs()
@@ -176,8 +186,10 @@ class ObjectiveProcess:
         self.emit = emit or (lambda e: None)
         self.user, self.stop = user, stop
         self.usage, self.steps, self.transcript = Usage(), 0, []
-        self.inbox: list[str] = []          # the person's messages while the objective runs
+        self.inbox: list = []               # the person's messages while the objective runs (text, or parts with images)
+        self.images: list[dict] = []        # images attached to the objective, shown with its first message
         self.paused = None                  # a threading.Event the session sets to pause
+        self.ask_picture = None             # (kind, why) -> path of the picture the person gave, or "" (the session sets it)
         self.project = project_of(str(ws.root))
         self.wm = WorkingMemory(objective=self.objective.statement)
         self.goals = Goals(self.objective)
@@ -196,6 +208,9 @@ class ObjectiveProcess:
         self.actions: list[dict] = []
         self._fails: dict[str, int] = {}    # error -> how many times it came back
         self.stuck = ""
+        from .context import ContextKeeper
+        window = getattr(cortex, "context_window", lambda: 32768)()
+        self.keeper = ContextKeeper(window, outputs_dir, emit=lambda d: self._event("context", **d))
         self._install_hooks()
 
     # ---- events and journal --------------------------------------------------------------
@@ -258,19 +273,31 @@ class ObjectiveProcess:
             cs = self.goals.check(self.ws)
             return "; ".join(f"{c.label}: {c.last}" for c in cs)
 
-        def list_agents():
+        def _profiles():
             from ..instruments.agents import PRESET_AGENTS
-            return "\n".join(f"{a.id}: {a.description}" for a in PRESET_AGENTS)
+            return list(getattr(self, "agent_profiles", None) or PRESET_AGENTS)
+
+        def _pool():
+            from ..instruments.agents import SubagentPool
+            pool = getattr(self, "_pool", None) or SubagentPool()
+            self._pool = pool
+            return pool
+
+        def list_agents():
+            return "\n".join(f"{a.id}: {a.role} - {a.description}" for a in _profiles() if not a.empty)
 
         def delegate(agent, objective):
-            from ..instruments.agents import PRESET_AGENTS, run_agent
-            prof = next((a for a in PRESET_AGENTS if a.id == agent), None)
-            if prof is None:
-                return f"error: no agent {agent}"
+            prof = next((a for a in _profiles() if a.id == agent or a.role == agent), None)
+            if prof is None or prof.empty:
+                return f"error: no agent {agent} (see list_agents)"
             # Settings > Route specialists: the specialty goes to the cortex with the best record for it.
             routed = self.route(agent) if getattr(self, "route", None) else None
             cid, cortex = routed if routed else ("", self.cortex)
-            r = run_agent(prof, objective, cortex, self.ctx)
+            try:
+                r, fut = _pool().spawn(objective, cortex, self.ctx, profile=prof, on_step=getattr(self, "on_agent_step", None))
+            except RuntimeError as e:
+                return f"error: {e}"
+            fut.result()
             self.usage.add(r.usage)
             if self.self_model is not None:
                 self.self_model.record("", "agent:" + agent, r.state == "done")
@@ -279,18 +306,100 @@ class ObjectiveProcess:
             return f"{agent} {r.state}: {r.result}"
 
         def spawn_subagent(objective, tools=""):
-            from ..instruments.agents import SubagentPool
-            pool = getattr(self, "_pool", None) or SubagentPool()
-            self._pool = pool
             names = [t.strip() for t in tools.split(",") if t.strip()] or None
             try:
-                run, fut = pool.spawn(objective, self.cortex, self.ctx, names)
+                run, fut = _pool().spawn(objective, self.cortex, self.ctx, names, on_step=getattr(self, "on_agent_step", None))
             except RuntimeError as e:
                 return f"error: {e}"
             fut.result()
             self.usage.add(run.usage)
             return f"subagent {run.id} {run.state}: {run.result}"
 
+        # Alpha's hands on its team: deploy an agent and keep working, look in on it, wait for its report, stop it.
+        futs = self.__dict__.setdefault("_agent_futs", {})
+
+        def _run_line(r):
+            last = (r.result or r.last or "").strip().replace("\n", " ")
+            return f"{r.id} ({r.profile.role}) {r.state}, step {r.step}" + (f": {last[:300]}" if last else "")
+
+        def deploy_agent(agent, objective):
+            prof = next((a for a in _profiles() if a.id == agent or a.role == agent), None)
+            if prof is None or prof.empty:
+                return f"error: no agent {agent} (see list_agents)"
+            routed = self.route(agent) if getattr(self, "route", None) else None
+            cortex = routed[1] if routed else self.cortex
+            try:
+                r, fut = _pool().spawn(objective, cortex, self.ctx, profile=prof, on_step=getattr(self, "on_agent_step", None))
+            except RuntimeError as e:
+                return f"error: {e}"
+            futs[r.id] = fut
+            return f"deployed {r.id} ({prof.role}). Keep working; agent_status shows how it is doing and wait_agent collects its report."
+
+        def agent_status(id=""):
+            runs = list(_pool().runs.values())
+            if id:
+                runs = [r for r in runs if r.id == id]
+                if not runs:
+                    return f"error: no agent run {id}"
+            return "\n".join(_run_line(r) for r in runs) or "No agents deployed yet (list_agents shows who you can send)."
+
+        def wait_agent(id="", seconds=120):
+            runs = _pool().runs
+            pick = [runs[id]] if id in runs else [r for r in runs.values() if r.state == "running"] if not id else []
+            if id and not pick:
+                return f"error: no agent run {id}"
+            out = []
+            for r in pick or [r for r in runs.values() if r.id in futs]:
+                fut = futs.get(r.id)
+                if fut is not None:
+                    try:
+                        fut.result(timeout=max(1.0, float(seconds or 120)))
+                    except Exception:
+                        pass
+                    if fut.done():
+                        self.usage.add(r.usage)
+                        futs.pop(r.id, None)
+                out.append(_run_line(r) if r.state == "running" else f"{r.id} ({r.profile.role}) {r.state}: {r.result}")
+            return "\n".join(out) or "No agents to wait for."
+
+        def stop_agent(id):
+            if id not in _pool().runs:
+                return f"error: no agent run {id}"
+            _pool().stop(id)
+            return f"asked {id} to stop"
+
+        def recall_output(id):
+            return self.keeper.recall(id)
+
+        def ask_for_picture(why, kind="screenshot"):
+            kind = "camera" if "cam" in str(kind).lower() or "photo" in str(kind).lower() else "screenshot"
+            if self.ask_picture is None:
+                return "No one is here to take a picture; carry on without it."
+            path = self.ask_picture(kind, str(why))
+            if not path:
+                return f"The person did not send a {kind}. Carry on without it, or ask in words."
+            return f"[[image:{path}]] the {kind} the person sent"
+
+        def use_skill(name):
+            load = self.skills.get(name) or self.skills.get(str(name).split(":")[-1])
+            if load is None:
+                have = ", ".join(sorted(k for k in self.skills if ":" not in k)) or "none"
+                return f"error: no skill {name}. Skills: {have}"
+            self.wm.observe(f"using skill {name}")
+            return load()
+
+        def read_skill_file(skill, file):
+            base = self.skill_dirs.get(skill) or self.skill_dirs.get(str(skill).split(":")[-1])
+            if not base:
+                return f"error: no skill {skill}"
+            import os as _os
+            p = _os.path.realpath(_os.path.join(base, file))
+            if not p.startswith(_os.path.realpath(base) + _os.sep) or not _os.path.isfile(p):
+                return f"error: {skill} has no file {file}"
+            return open(p, encoding="utf-8", errors="replace").read()[:24000]
+
+        h.update(recall_output=recall_output, ask_for_picture=ask_for_picture, deploy_agent=deploy_agent,
+                 agent_status=agent_status, wait_agent=wait_agent, stop_agent=stop_agent, use_skill=use_skill, read_skill_file=read_skill_file)
         h.update(ask_user=ask_user, recall=recall, note_decision=note_decision, note_constraint=note_constraint,
                  predict_effects=predict_effects, check_criteria=check_criteria, list_agents=list_agents,
                  delegate=delegate, spawn_subagent=spawn_subagent)
@@ -303,9 +412,13 @@ class ObjectiveProcess:
             while self.paused is not None and self.paused.is_set() and not (self.stop is not None and self.stop.is_set()):
                 time.sleep(0.2)
             while self.inbox:
-                msgs.append({"role": "user", "content": self.inbox.pop(0)})
-            reply = self.cortex.chat(msgs, self.box.specs())
+                msgs.append({"role": "user", "content": self.inbox.pop(0)})      # a str, or text + image parts
+            self.keeper.fit(msgs, self._progress)
+            reply = self.cortex.chat(msgs, self.box.specs(), max_tokens=self.keeper.reply_budget(msgs, CORTEX_MAX_TOKENS))
             self.usage.add(reply.usage)
+            self.keeper.calibrate(msgs, reply.usage.prompt_tokens)
+            self._event("context", **self.keeper.state(msgs), prompt=reply.usage.prompt_tokens,
+                        spent=self.usage.total)
             self.steps += 1
             if self.organs.drives:
                 self.drives.pressure(self.usage.total / max(1, self.budget))
@@ -316,11 +429,48 @@ class ObjectiveProcess:
             msgs.append({"role": "assistant", "content": reply.content, "tool_calls": [
                 {"id": c.id, "type": "function", "function": {"name": c.name, "arguments": json.dumps(c.arguments)}}
                 for c in reply.tool_calls]})
+            seen: list[tuple[str, str]] = []
             for c in reply.tool_calls:
-                msgs.append({"role": "tool", "tool_call_id": c.id, "content": self._act(c)})
+                out = self._act(c)
+                target = c.arguments.get("path") or c.arguments.get("command") or c.arguments.get("url") or c.arguments.get("query") or ""
+                self.keeper.stash(c.id, f"{c.name}({str(target)[:80]})", out)
+                msgs.append({"role": "tool", "tool_call_id": c.id, "content": out})
+                seen += [(c.name, p) for p in _IMAGE_RE.findall(out or "")]
+            if seen:
+                self._show_images(msgs, seen)
             if self.stuck:
                 self._event("note", text=render("alpha_code/stuck", why=self.stuck))
                 return
+
+    def _show_images(self, msgs: list[dict], seen: list[tuple[str, str]]) -> None:
+        """Images a tool produced, put in front of the cortex (tool results are text only), keeping the newest few."""
+        from ..instruments.attachments import image_part
+        parts: list = [{"type": "text", "text": "The image" + ("s" if len(seen) > 1 else "") + " you asked to see: "
+                        + ", ".join(f"{os.path.basename(p)} (from {t})" for t, p in seen)}]
+        for _, p in seen[:int(IMAGES_KEEP)]:
+            try:
+                parts.append(image_part(p))
+            except Exception as e:
+                parts[0]["text"] += f" [could not read {os.path.basename(p)}: {e}]"
+        msgs.append({"role": "user", "content": parts})
+        shown = [m for m in msgs if isinstance(m.get("content"), list) and any(x.get("type") == "image_url" for x in m["content"])]
+        for m in shown[:-int(IMAGES_KEEP)]:            # older images become a note; their files stay on disk
+            n = sum(1 for x in m["content"] if x.get("type") == "image_url")
+            m["content"] = [x for x in m["content"] if x.get("type") != "image_url"] +                 [{"type": "text", "text": f"({n} earlier image{'s' if n > 1 else ''} dropped to save context; view_image shows it again)"}]
+
+    def _progress(self) -> str:
+        """What happened so far, from Alpha's own record (for compaction; no model call)."""
+        lines = [f"- {a['tool']} {a['target']}: {a['status']}" for a in self.actions[-40:]]
+        changed = sorted(self.ws.touched)
+        notes = [o for o in self.wm.observations if o.startswith("using skill")][-6:]
+        out = "Actions so far:\n" + ("\n".join(lines) or "- none")
+        if changed:
+            out += "\nFiles changed: " + ", ".join(changed[:40])
+        if notes:
+            out += "\nNotes: " + " | ".join(str(n)[:200] for n in notes)
+        if self.goals.failing():
+            out += "\nStill failing: " + "; ".join(self.goals.failing())
+        return out
 
     def _act(self, call: ToolCall) -> str:
         aid, key = new_id("act"), _key(call)
@@ -414,10 +564,12 @@ class ObjectiveProcess:
         t0 = time.monotonic()
         self._procs = []
         self._event("objective", statement=self.objective.statement)
-        # 1 perceive
-        baseline = self.ws.run_tests()
+        # 1 perceive (tests only where there are tests; a big folder is not read whole)
+        if self.tests is None:
+            self.tests = self.ws.has_tests()
+        baseline = self.ws.run_tests() if self.tests else TestRun([], [], "no tests here", False, True)
         before = self.ws.snapshot()
-        files = self.ws.list_files()
+        files = self.ws.list_files(2000)
         scope = self.objective.statement + "\n" + "\n".join(files)
         if self.world is not None:
             self.world.build(self.ws)
@@ -435,10 +587,13 @@ class ObjectiveProcess:
         # 5 decide
         strategy = self.regulation.choose(self.arousal, self.affect) if self.regulation is not None else "proceed"
         system = msg("alpha_code/coder")
+        if self.history:
+            extra = (extra + "\n\n" if extra else "") + "This session so far (earlier messages, compact):\n" + self.history
         for part in (block, extra, self.guidance):
             if part:
                 system += "\n\n" + part
-        msgs = [{"role": "system", "content": system}, {"role": "user", "content": self.objective.statement}]
+        first = [{"type": "text", "text": self.objective.statement}, *self.images] if self.images else self.objective.statement
+        msgs = [{"role": "system", "content": system}, {"role": "user", "content": first}]
         # 6-7 act and observe
         try:
             self._loop(msgs, self.max_steps)
@@ -463,11 +618,17 @@ class ObjectiveProcess:
             if e.down:
                 raise
             msgs.append({"role": "user", "content": f"(the model refused: {e})"})
-        final = self.ws.run_tests()
+        final = self.ws.run_tests() if self.tests else TestRun([], [], "no tests here", False, True)
         self.ctx.test_runs.append(final)
         seen = list(self.ctx.test_runs)
         broken = discrepancy(baseline, seen)
         after = self.ws.snapshot()
+        for p, (old, new) in self.ws.changes().items():      # a folder too big to snapshot: Alpha's own edits
+            if p not in before and p not in after:
+                if old is not None:
+                    before[p] = old
+                if new is not None:
+                    after[p] = new
         changed = sorted(p for p in set(before) | set(after) if before.get(p) != after.get(p))
         criteria = self.goals.check(self.ws, final, broken)
         # Reward, grounded in outcomes

@@ -1,4 +1,4 @@
-"""Entry point of the packaged backend (alpha-sidecar.exe): `python -m Alpha_Code serve`, frozen.
+"""Entry point of the packaged backend (AlphaVectis.exe, Alpha Code's mind and harness): `python -m Alpha_Code serve`, frozen.
 
 The desktop app starts it at launch and stops it on exit. Run without arguments it serves on the default port."""
 import os

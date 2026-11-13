@@ -54,6 +54,7 @@ export function ChangesPane({ sessionId }: { sessionId: string }) {
   const [pr, setPr] = useState<PrState>(null);
   const [repo, setRepo] = useState("");
   const [base, setBase] = useState("");
+  const [git, setGit] = useState(true);
   const [path, setPath] = useState<string | null>(null);
   const [hunkId, setHunkId] = useState<string | null>(null);
   const [view, setView] = useState<View>("unified");
@@ -64,7 +65,7 @@ export function ChangesPane({ sessionId }: { sessionId: string }) {
 
   const load = useCallback(async () => {
     const r = await c.call("changes.list", { sessionId });
-    setFiles(r.files); setPr(r.pr); setRepo(r.repo); setBase(r.base);
+    setFiles(r.files); setPr(r.pr); setRepo(r.repo); setBase(r.base); setGit(r.git !== false);
   }, [c, sessionId]);
 
   useEffect(() => {
@@ -105,6 +106,13 @@ export function ChangesPane({ sessionId }: { sessionId: string }) {
           <button type="button" className={view === "split" ? "on" : ""} aria-pressed={view === "split"} onClick={() => setView("split")}>Split</button>
         </nav>
       </div>
+      {!git && (
+        <div className="row no-git" role="note">
+          <Icon name="branch" size={14} />
+          <span className="grow">This folder is not a git repository. Alpha still tracks every file it changes here, so you can see and undo them, but you cannot commit or push until it is one.</span>
+          <button type="button" className="btn sm" onClick={() => void c.call("changes.init", { sessionId }).then(load).catch(e => setNote(String(e)))}>Make it a git repo</button>
+        </div>
+      )}
       <div className="files" role="list" aria-label="Changed files">
         {files.map(f => (
           <div key={f.path} role="listitem"><button type="button" className={f === file ? "file on" : "file"} style={{ width: "100%", border: 0, background: f === file ? undefined : "none", cursor: "pointer" }}

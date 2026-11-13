@@ -22,7 +22,7 @@ from dataclasses import dataclass, field
 from Core.config import setting
 from Language_Drive.LLMRunner.remote import API_KEY, TIMEOUT_S, URL, _one_system_first
 
-MAX_TOKENS = setting("ALPHA_AC_MAX_TOKENS", 512, "Reply token budget per cortex call in Alpha Code.")
+MAX_TOKENS = setting("ALPHA_AC_MAX_TOKENS", 4096, "Reply token budget per cortex call in Alpha Code (a whole file written in one tool call must fit).")
 TEMPERATURE = setting("ALPHA_AC_TEMPERATURE", 0.2, "Sampling temperature for Alpha Code's cortex calls.")
 TOOL_MODE = setting("ALPHA_AC_TOOL_MODE", "native",
                     "How the OpenAI-compatible cortex gets tools: native (in the API) or prompted (in the text).")
@@ -35,7 +35,26 @@ GOOGLE_MODEL = setting("ALPHA_AC_GOOGLE_MODEL", "gemini-2.5-pro",
 GOOGLE_URL = setting("ALPHA_AC_GOOGLE_URL", "https://generativelanguage.googleapis.com/v1beta",
                      "Base URL of the Gemini REST API.")
 
+REASONING_EFFORT = setting("ALPHA_AC_REASONING_EFFORT", "low", "Reasoning effort asked of local models that take one (gpt-oss): low, medium or high.")
+DEFAULT_WINDOW = setting("ALPHA_AC_DEFAULT_CONTEXT", 32768, "Context window assumed when a model does not say its own.")
+
 log = logging.getLogger("alpha.code.cortex")
+
+# Known context windows (tokens) by model-name fragment, longest match first; used when the server does not say.
+WINDOWS: list[tuple[str, int]] = [
+    ("claude", 200000), ("gemini", 1000000), ("gpt-5", 400000), ("gpt-4.1", 1000000), ("gpt-4o", 128000),
+    ("o3", 200000), ("o4", 200000), ("gpt-oss", 131072), ("grok", 256000), ("deepseek", 128000),
+    ("mistral-large", 128000), ("codestral", 256000), ("qwen3", 131072), ("qwen2.5", 32768), ("llama-3", 131072),
+    ("llama3", 131072), ("kimi", 256000), ("glm", 128000),
+]
+
+
+def known_window(model: str) -> int:
+    m = (model or "").lower()
+    for frag, n in WINDOWS:
+        if frag in m:
+            return n
+    return 0
 
 # Where people bring models from. Every one of these speaks the OpenAI API.
 PRESETS: dict[str, dict] = {
@@ -108,6 +127,11 @@ class CortexError(RuntimeError):
         self.down = down
 
 
+def _cut_name(content: str) -> str:
+    m = re.search(r'"name"\s*:\s*"([^"]+)"', content.split("<tool_call>")[-1])
+    return m.group(1) if m else ""
+
+
 _TEXT_CALL = re.compile(r"<tool_call>\s*(\{.*?\})\s*</tool_call>", re.DOTALL)
 
 
@@ -121,8 +145,58 @@ def _args(raw) -> tuple[dict, str | None]:
         return {}, f"arguments are not valid JSON: {e}"
 
 
+def cut_off(calls: list, limit: int) -> list:
+    """A reply that hit the token limit leaves its last tool call's arguments unfinished. Say so, and how to
+    get round it, instead of the bare JSON error (which a model only repeats)."""
+    why = (f"your reply was cut off at the {limit}-token limit before these arguments ended, so nothing was done. "
+           "Write a big file in parts: write_file with the first part, then append_file for each next part "
+           "(each part well under the limit), or use edit_file for small changes")
+    for c in calls:
+        if c.error and "not valid JSON" in c.error:
+            c.error = why
+    return calls
+
+
+_THINK = re.compile(r"<think>.*?</think>\s*", re.DOTALL)
+_HARMONY_CALL = re.compile(r"to=functions\.([A-Za-z0-9_.:-]+)[^<]*?(?:<\|constrain\|>\s*\w+\s*)?<\|message\|>(.*?)(?:<\|call\|>|<\|end\|>|$)",
+                           re.DOTALL)
+_HARMONY_FINAL = re.compile(r"<\|channel\|>\s*final\s*<\|message\|>(.*?)(?:<\|return\|>|<\|end\|>|$)", re.DOTALL)
+
+
+def clean_reply(content: str) -> str:
+    """A reply without the model's private reasoning: <think> blocks (Qwen, DeepSeek) and the analysis channel of
+    the harmony format (gpt-oss) when the server left them in."""
+    text = _THINK.sub("", content or "")
+    if "<|channel|>" in text or "<|message|>" in text:
+        m = _HARMONY_FINAL.search(text)
+        if m:
+            return m.group(1).strip()
+        text = re.sub(r"<\|channel\|>\s*analysis\s*<\|message\|>.*?(?:<\|end\|>|$)", "", text, flags=re.DOTALL)
+        text = re.sub(r"<\|start\|>\s*assistant|<\|channel\|>\s*(?:commentary|final|analysis)", "", text)
+        text = re.sub(r"<\|[a-z_]+\|>", " ", text)
+        text = re.sub(r"^\s*(analysis|commentary|final)\b", "", text)
+    if "</think>" in text:                      # a template that opened <think> before the reply began
+        text = text.split("</think>", 1)[1]
+    return text.strip()
+
+
+def harmony_calls(content: str) -> tuple[str, list[ToolCall]]:
+    """Tool calls gpt-oss wrote in its own (harmony) format, when the server did not turn them into tool_calls:
+    `<|channel|>commentary to=functions.NAME <|constrain|>json<|message|>{...}<|call|>`."""
+    if "to=functions." not in (content or ""):
+        return content, []
+    calls = []
+    for m in _HARMONY_CALL.finditer(content):
+        args, err = _args(m.group(2).strip())
+        calls.append(ToolCall("h" + uuid.uuid4().hex[:8], m.group(1), args, err))
+    return (clean_reply(_HARMONY_CALL.sub("", content)), calls) if calls else (content, [])
+
+
 def text_tool_calls(content: str) -> tuple[str, list[ToolCall]]:
-    """Recover tool calls a model wrote as text (<tool_call>{...}</tool_call>)."""
+    """Recover tool calls a model wrote as text (<tool_call>{...}</tool_call>, or gpt-oss harmony)."""
+    content, hc = harmony_calls(content)
+    if hc:
+        return content, hc
     calls = []
     for m in _TEXT_CALL.finditer(content or ""):
         try:
@@ -173,19 +247,49 @@ class Cortex:
     def health(self) -> bool:
         return True
 
+    def context_window(self) -> int:
+        """Tokens the model can hold at once (prompt + reply)."""
+        return known_window(self.model_id) or int(DEFAULT_WINDOW)
+
     def chat(self, messages: list[dict], tools: list[dict] | None = None,
              max_tokens: int = MAX_TOKENS, temperature: float = TEMPERATURE) -> CortexReply:
-        return self._chat(messages, tools, max_tokens, temperature)
+        from .attachments import has_images, strip_images
+        try:
+            return self._chat(messages, tools, max_tokens, temperature)
+        except CortexError as e:
+            said = str(e).lower()
+            if not has_images(messages) or (e.down and not any(w in said for w in ("image", "mmproj", "multimodal", "vision"))):
+                raise
+            # a model without vision refused the attached images: answer from the text, told they were there
+            return self._chat(strip_images(messages), tools, max_tokens, temperature)
 
     def _chat(self, messages, tools, max_tokens, temperature) -> CortexReply:
         raise NotImplementedError
+
+
+def _parts(content) -> list[dict]:
+    if isinstance(content, list):
+        return list(content)
+    return [{"type": "text", "text": content}] if content else []
+
+
+def _join(a, b):
+    """Two message contents as one: text stays text; with an image either side, a list of parts."""
+    if isinstance(a, list) or isinstance(b, list):
+        return _parts(a) + [{"type": "text", "text": "\n\n"}] + _parts(b)
+    return (a or "") + "\n\n" + (b or "")
+
+
+def _data_url(url: str) -> tuple[str, str]:
+    head, _, data = url.partition(",")
+    return (head[5:].split(";")[0] or "image/png"), data
 
 
 def _merge_roles(messages: list[dict]) -> list[dict]:
     out: list[dict] = []
     for m in messages:
         if out and out[-1]["role"] == m["role"] and m["role"] != "system":
-            out[-1] = {"role": m["role"], "content": (out[-1]["content"] or "") + "\n\n" + (m["content"] or "")}
+            out[-1] = {"role": m["role"], "content": _join(out[-1]["content"], m["content"])}
         else:
             out.append({"role": m["role"], "content": m.get("content") or ""})
     return out
@@ -216,7 +320,7 @@ def prompted(messages: list[dict], tools: list[dict]) -> list[dict]:
                             for c in m["tool_calls"])
             out.append({"role": "assistant", "content": (content + calls).strip()})
         elif role == "tool":
-            out.append({"role": "user", "content": "Tool result:\n" + content})
+            out.append({"role": "user", "content": "Tool result:\n" + (content if isinstance(content, str) else str(content))})
         else:
             out.append({"role": role, "content": content})
     if not seen_system:
@@ -272,6 +376,21 @@ class OpenAICortex(Cortex):
                 continue
         return False
 
+    def context_window(self) -> int:
+        """llama-server says its own (per slot) at /props; others by model name."""
+        if getattr(self, "_window", None):
+            return self._window
+        n = 0
+        if self.local_kwargs:
+            try:
+                d = self._http.get(self._path("/props"), timeout=3).json()
+                g = d.get("default_generation_settings") or {}
+                n = int(g.get("n_ctx") or d.get("n_ctx") or 0)
+            except Exception:
+                n = 0
+        self._window = n or known_window(self.model_id) or int(DEFAULT_WINDOW)
+        return self._window
+
     def _chat(self, messages, tools, max_tokens, temperature) -> CortexReply:
         import httpx
         if tools and self.tool_mode == "prompted":
@@ -286,7 +405,7 @@ class OpenAICortex(Cortex):
         if self.seed is not None:
             p["seed"] = self.seed
         if self.local_kwargs:
-            p["chat_template_kwargs"] = {"enable_thinking": False}
+            p["chat_template_kwargs"] = {"enable_thinking": False, "reasoning_effort": REASONING_EFFORT}
         last = None
         for _ in range(2):
             try:
@@ -301,7 +420,8 @@ class OpenAICortex(Cortex):
         if r.status_code >= 400:
             raise CortexError(f"cortex at {self.url} refused ({r.status_code}): {r.text[:200]}")
         data = r.json()
-        msg = (data.get("choices") or [{}])[0].get("message") or {}
+        choice = (data.get("choices") or [{}])[0]
+        msg = choice.get("message") or {}
         calls = []
         for c in msg.get("tool_calls") or []:
             fn = c.get("function") or {}
@@ -311,6 +431,13 @@ class OpenAICortex(Cortex):
         content = msg.get("content") or ""
         if not calls:
             content, calls = text_tool_calls(content)
+        content = clean_reply(content)
+        if not content and not calls and msg.get("reasoning_content") and choice.get("finish_reason") == "length":
+            content = "(the model spent its whole reply budget thinking; raise ALPHA_AC_MAX_TOKENS or lower its reasoning)"
+            if not calls and choice.get("finish_reason") == "length" and "<tool_call>" in content:
+                calls = [ToolCall("c" + uuid.uuid4().hex[:8], _cut_name(content), {}, "arguments are not valid JSON: cut off")]
+        if choice.get("finish_reason") == "length":
+            cut_off(calls, p["max_tokens"])
         u = data.get("usage") or {}
         return CortexReply(content, calls, Usage(int(u.get("prompt_tokens") or 0),
                                                  int(u.get("completion_tokens") or 0), 1))
@@ -339,7 +466,17 @@ def _to_anthropic(messages: list[dict]) -> tuple[str, list[dict]]:
                 blocks.append({"type": "tool_use", "id": c.get("id"), "name": fn.get("name"), "input": args})
             out.append({"role": "assistant", "content": blocks})
             continue
-        out.append({"role": "assistant" if role == "assistant" else "user", "content": m.get("content") or ""})
+        c = m.get("content") or ""
+        if isinstance(c, list):
+            blocks = []
+            for part in c:
+                if part.get("type") == "image_url":
+                    mime, data = _data_url(part["image_url"]["url"])
+                    blocks.append({"type": "image", "source": {"type": "base64", "media_type": mime, "data": data}})
+                elif part.get("text"):
+                    blocks.append({"type": "text", "text": part["text"]})
+            c = blocks
+        out.append({"role": "assistant" if role == "assistant" else "user", "content": c})
     return system, out
 
 
@@ -421,7 +558,18 @@ class GoogleCortex(Cortex):
                     parts.append({"functionCall": {"name": fn.get("name"), "args": _args(fn.get("arguments"))[0]}})
                 contents.append({"role": "model", "parts": parts or [{"text": ""}]})
             else:
-                contents.append({"role": "user", "parts": [{"text": m.get("content") or ""}]})
+                c = m.get("content") or ""
+                if isinstance(c, list):
+                    parts = []
+                    for part in c:
+                        if part.get("type") == "image_url":
+                            mime, data = _data_url(part["image_url"]["url"])
+                            parts.append({"inline_data": {"mime_type": mime, "data": data}})
+                        elif part.get("text"):
+                            parts.append({"text": part["text"]})
+                    contents.append({"role": "user", "parts": parts or [{"text": ""}]})
+                else:
+                    contents.append({"role": "user", "parts": [{"text": c}]})
         body: dict = {"contents": contents,
                       "generationConfig": {"maxOutputTokens": max_tokens, "temperature": temperature}}
         if system:

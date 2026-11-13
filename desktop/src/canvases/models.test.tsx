@@ -43,7 +43,7 @@ describe("models page", () => {
     await within(insp).findByText("KV cache at 32k");
     await waitFor(() => expect(within(insp).getByLabelText("Memory estimate").textContent).toContain("4.0 GB"));
     const save = spyOnCall("models.settings");
-    fireEvent.click(within(insp).getByRole("button", { name: "Save" }));
+    fireEvent.change(within(insp).getByLabelText("Context length"), { target: { value: "32768" } });   // saved as it changes
     await waitFor(() => expect(save).toHaveBeenCalledWith({ path: expect.stringContaining("DeepSeek"), patch: expect.objectContaining({ context: 32768 }) }));
     fireEvent.click(within(insp).getByRole("button", { name: "More settings" }));
     expect(within(insp).getByLabelText("Port")).toBeTruthy();
@@ -56,11 +56,70 @@ describe("models page", () => {
     fireEvent.change(screen.getByLabelText("Search Hugging Face"), { target: { value: "qwen" } });
     fireEvent.click(screen.getByRole("button", { name: "Search" }));
     fireEvent.click(await screen.findByText("Qwen3.5-9B-GGUF"));
-    expect(await screen.findByText("vision projector")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Download Qwen3.5-9B-Q8_0.gguf" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Open in My models" }));
+    const detail = await screen.findByRole("dialog", { name: "unsloth/Qwen3.5-9B-GGUF" });
+    expect(await within(detail).findByText("vision projector")).toBeTruthy();
+    fireEvent.click(within(detail).getByRole("button", { name: "Download Qwen3.5-9B-Q8_0.gguf" }));
+    // the download goes through the bubble's download manager
+    expect(await screen.findByRole("dialog", { name: "Downloads" })).toBeTruthy();
+    fireEvent.click(await within(detail).findByRole("button", { name: "Open in My models" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "unsloth/Qwen3.5-9B-GGUF" })).toBeNull());
     const list = await screen.findByRole("list", { name: "Models on this computer" });
     await waitFor(() => expect(within(list).getAllByRole("listitem")).toHaveLength(3));
+  });
+
+  it("the store opens on what's trending, filters, and marks the build that fits the GPU", async () => {
+    await openModels();
+    const search = spyOnCall("models.search");
+    fireEvent.click(screen.getByRole("button", { name: "Discover" }));
+    const list = await screen.findByRole("list", { name: "Hugging Face models" });
+    await waitFor(() => expect(within(list).getAllByRole("listitem")).toHaveLength(2));
+    expect(search).toHaveBeenCalledWith(expect.objectContaining({ sort: "trending" }));
+    fireEvent.click(screen.getByRole("button", { name: "Sees images" }));
+    await waitFor(() => expect(within(list).getAllByRole("listitem")).toHaveLength(1));
+    fireEvent.click(screen.getByRole("tab", { name: "Most liked" }));
+    await waitFor(() => expect(search).toHaveBeenCalledWith(expect.objectContaining({ sort: "likes", vision: true })));
+    fireEvent.click(within(list).getByText("Qwen3.5-9B-GGUF"));
+    const detail = await screen.findByRole("dialog", { name: "unsloth/Qwen3.5-9B-GGUF" });
+    expect(await within(detail).findByText("★ Best for your GPU")).toBeTruthy();
+    expect(await within(detail).findByText("apache-2.0")).toBeTruthy();
+    // the card shows by itself, as rendered Markdown: headings, tables, code
+    const card = within(detail).getByRole("region", { name: "Model card" });
+    expect(await within(card).findByRole("heading", { name: "A nine-billion parameter model" })).toBeTruthy();
+    expect(within(card).getByRole("table")).toBeTruthy();
+    expect(within(card).getByRole("img", { name: "Qwen banner" }).getAttribute("src")).toBe("https://huggingface.co/unsloth/Qwen3.5-9B-GGUF/resolve/main/banner.png");
+    expect(card.querySelector("pre code")?.textContent).toContain("llama-server -m");
+    fireEvent.keyDown(window, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "unsloth/Qwen3.5-9B-GGUF" })).toBeNull());
+  });
+
+  it("a download can be paused and resumed", async () => {
+    await openModels();
+    fireEvent.click(screen.getByRole("button", { name: "Discover" }));
+    fireEvent.click(await screen.findByText("Qwen3.5-9B-GGUF"));
+    const pause = spyOnCall("models.pause");
+    const { client } = await import("@/test/harness");
+    const real = client.call.bind(client);
+    vi.spyOn(client, "call").mockImplementation(((m: string, p: unknown) => (m === "models.download"
+      ? real(m as never, p as never).then(d => real("models.pause" as never, { id: (d as { id: string }).id } as never))
+      : real(m as never, p as never))) as never);
+    fireEvent.click(await screen.findByRole("button", { name: "Download Qwen3.5-9B-Q8_0.gguf" }));
+    const panel = await screen.findByRole("dialog", { name: "Downloads" });
+    fireEvent.click(await within(panel).findByRole("button", { name: "Resume Qwen3.5-9B-Q8_0.gguf" }));
+    expect(pause).toHaveBeenCalled();
+    expect(await screen.findByRole("button", { name: "Open in My models" })).toBeTruthy();
+    expect(await within(panel).findByRole("button", { name: "Show Qwen3.5-9B-Q8_0.gguf in Models" })).toBeTruthy();
+  });
+
+  it("a Hugging Face token goes to the credential store, never shown back", async () => {
+    await openModels();
+    fireEvent.click(screen.getByRole("button", { name: "Discover" }));
+    const set = spyOnCall("settings.set");
+    fireEvent.click(await screen.findByRole("button", { name: "Add Hugging Face token" }));
+    fireEvent.change(screen.getByLabelText("Hugging Face token"), { target: { value: "hf_example" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(set).toHaveBeenCalledWith({ key: "apiKey.huggingface", value: "hf_example" }));
+    expect(await screen.findByRole("status", { name: "Hugging Face token connected" })).toBeTruthy();
+    expect(screen.queryByDisplayValue("hf_example")).toBeNull();
   });
 
   it("the server log shows llama-server's output", async () => {
@@ -82,6 +141,13 @@ describe("models page", () => {
     const load = await screen.findAllByRole("button", { name: /Load a model/ });
     fireEvent.click(load[0]);
     expect(useUi.getState().route.view).toBe("models");
+  });
+
+  it("refreshes by itself when the window comes back", async () => {
+    await openModels();
+    const list = spyOnCall("models.list");
+    await act(async () => { window.dispatchEvent(new Event("focus")); });
+    await waitFor(() => expect(list).toHaveBeenCalled());
   });
 
   it("sizes say where a run lands", () => {

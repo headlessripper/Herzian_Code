@@ -1,3 +1,5 @@
+import { useTick } from "@/lib/refresh";
+import { usePersisted } from "@/lib/persist";
 import "@xyflow/react/dist/base.css";
 import { Background, type Edge, Handle, type Node, type NodeProps, Position, ReactFlow } from "@xyflow/react";
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -64,8 +66,53 @@ function EntryCard({ e, by }: { e: SharedEntry; by: string }) {
 type AgentNode = Node<{ a: Agent; selected: boolean; onSelect: () => void }, "agent">;
 type EntryNode = Node<{ e: SharedEntry; by: string }, "entry">;
 
-/** The resting ground, in its own popup (like the tool library): finished specialists as cards, each one wakeable. */
-function RestingGround({ resting, onWake, onClose }: { resting: Agent[]; onWake: (a: Agent) => void; onClose: () => void }) {
+const TOOL_CHOICES = ["read_file", "list_files", "grep", "glob", "outline", "write_file", "edit_file", "run_command", "run_tests", "web_search", "browse"];
+
+/** Make or change one of the person's own agents: a name, what it is for, its instructions, the tools it may use. */
+function AgentEditor({ onSaved, onCancel }: { onSaved: () => void; onCancel: () => void }) {
+  const c = useBackend();
+  const [role, setRole] = useState("");
+  const [description, setDescription] = useState("");
+  const [prompt, setPrompt] = useState("");
+  const [tools, setTools] = useState<string[]>(["read_file", "list_files", "grep"]);
+  const [maxSteps, setMaxSteps] = useState(40);
+  const [err, setErr] = useState<string | null>(null);
+  const save = async () => {
+    try {
+      await c.call("agents.save", { agent: { role: role.trim(), description: description.trim(), prompt: prompt.trim() || undefined, tools, maxSteps } });
+      onSaved();
+    } catch (e) { setErr(e instanceof Error ? e.message : String(e)); }
+  };
+  return (
+    <form className="card add-form" style={{ gridColumn: "1 / -1" }} onSubmit={e => { e.preventDefault(); void save(); }}>
+      <label>Name<input className="field" aria-label="Agent name" placeholder="Security reviewer" value={role} onChange={e => setRole(e.target.value)} /></label>
+      <label>What it is for<input className="field" aria-label="What the agent is for" placeholder="Reads a diff and lists security problems" value={description} onChange={e => setDescription(e.target.value)} /></label>
+      <label>Instructions<textarea className="field" rows={3} aria-label="Agent instructions" placeholder="How it should work and what it should hand back." value={prompt} onChange={e => setPrompt(e.target.value)} /></label>
+      <fieldset className="row wrap" style={{ gap: 6, border: 0, padding: 0 }} aria-label="Tools it may use">
+        {TOOL_CHOICES.map(t => (
+          <label key={t} className={tools.includes(t) ? "chip on" : "chip"} style={{ cursor: "pointer" }}>
+            <input type="checkbox" className="sr-only" checked={tools.includes(t)} onChange={() => setTools(x => x.includes(t) ? x.filter(y => y !== t) : [...x, t])} />
+            <span className="mono" style={{ fontSize: 11.5 }}>{t}</span>
+          </label>
+        ))}
+      </fieldset>
+      <label className="row" style={{ gap: 8 }}>Step budget<input className="field" type="number" min={5} max={400} style={{ width: 90 }} aria-label="Step budget" value={maxSteps} onChange={e => setMaxSteps(Number(e.target.value) || 40)} /></label>
+      {err && <span className="tag r">{err}</span>}
+      <div className="row" style={{ justifyContent: "flex-end", gap: 8 }}>
+        <button type="button" className="btn sm ghost" onClick={onCancel}>Cancel</button>
+        <button type="submit" className="btn sm pri" disabled={!role.trim()}>Save agent</button>
+      </div>
+    </form>
+  );
+}
+
+/** The resting ground, in its own popup: every agent that can be sent out (presets, your own, plugins'), each deployable with a job. */
+function RestingGround({ resting, onWake, onDeploy, onDelete, onClose, onChanged, err }: {
+  resting: Agent[]; onWake: (a: Agent) => void; onDeploy: (a: Agent, objective: string) => void; onDelete: (a: Agent) => void;
+  onClose: () => void; onChanged: () => void; err?: string | null;
+}) {
+  const [jobs, setJobs] = useState<Record<string, string>>({});
+  const [making, setMaking] = useState(false);
   useEffect(() => {
     useUi.setState(s => ({ modals: s.modals + 1 }));
     const esc = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
@@ -79,18 +126,33 @@ function RestingGround({ resting, onWake, onClose }: { resting: Agent[]; onWake:
         <div className="tl-head">
           <div className="col" style={{ gap: 4 }}>
             <b style={{ fontSize: 20, fontWeight: 600 }}>Resting ground</b>
-            <span className="muted" style={{ fontSize: 13 }}>Finished specialists keep what they confirmed. Alpha wakes one for similar work, or you can.</span>
+            <span className="muted" style={{ fontSize: 13 }}>Every agent Alpha can send out. Give one a job and deploy it, or make your own.</span>
           </div>
-          <button type="button" className="ib" style={{ marginLeft: "auto" }} aria-label="Close" onClick={onClose}><Icon name="x" /></button>
+          <button type="button" className="btn sm" style={{ marginLeft: "auto" }} onClick={() => setMaking(m => !m)} aria-expanded={making}><Icon name="plus" size={13} /> New agent</button>
+          <button type="button" className="ib" aria-label="Close" onClick={onClose}><Icon name="x" /></button>
         </div>
+        {err && <div className="tag r" role="alert" style={{ margin: "0 20px", whiteSpace: "normal" }}>{err}</div>}
         <div className="tl-grid rg-grid">
-          {resting.map(a => (
-            <div key={a.id} className="col rg-card" style={{ gap: 8 }}>
-              <AgentCard a={a} width="100%" />
-              <button type="button" className="btn sm" aria-label={`Wake ${a.role}`} onClick={() => onWake(a)}><Icon name="zap" size={13} /> Wake</button>
-            </div>
-          ))}
-          {resting.length === 0 && <div className="placeholder" style={{ gridColumn: "1 / -1" }}>No one is resting. Specialists come here when their job is done.</div>}
+          {making && <AgentEditor onSaved={() => { setMaking(false); onChanged(); }} onCancel={() => setMaking(false)} />}
+          {resting.map(a => {
+            const job = jobs[a.id] ?? "";
+            return (
+              <div key={a.id} className="col rg-card" style={{ gap: 8 }}>
+                <AgentCard a={a} width="100%" />
+                {a.kind && a.kind !== "preset" && <span className="tag l" style={{ alignSelf: "flex-start" }}>{a.kind === "custom" ? "yours" : "from a plugin"}</span>}
+                <input className="field" aria-label={`Job for ${a.role}`} placeholder="What should it do? (blank: its last job)" value={job}
+                  onChange={e => setJobs(j => ({ ...j, [a.id]: e.target.value }))}
+                  onKeyDown={e => { if (e.key === "Enter" && job.trim()) onDeploy(a, job.trim()); }} />
+                <div className="row" style={{ gap: 6 }}>
+                  <button type="button" className="btn sm pri grow" aria-label={job.trim() ? `Deploy ${a.role}` : `Wake ${a.role}`}
+                    onClick={() => (job.trim() ? onDeploy(a, job.trim()) : onWake(a))}>
+                    <Icon name="zap" size={13} /> {job.trim() ? "Deploy" : "Wake"}</button>
+                  {a.kind === "custom" && <button type="button" className="btn sm ghost" aria-label={`Delete ${a.role}`} onClick={() => onDelete(a)}><Icon name="trash" size={13} /></button>}
+                </div>
+              </div>
+            );
+          })}
+          {resting.length === 0 && !making && <div className="placeholder" style={{ gridColumn: "1 / -1" }}>No agents yet. Make one with New agent.</div>}
         </div>
       </div>
     </>
@@ -122,23 +184,38 @@ export function AgentsCanvas({ sessionId }: { sessionId: string }) {
   const theme = useAppearance(s => s.a.theme);
   const light = useMemo(() => themeIsLight(), [theme]);   // the board follows the theme (it was always dark)
   const [g, setG] = useState<AgentGraph | null>(null);
-  const [tab, setTab] = useState<Tab>("The team");
+  const [tab, setTab] = usePersisted<Tab>("agents.tab", "The team", t => (TABS as readonly string[]).includes(t));
   const [restOpen, setRestOpen] = useState(false);
   const closeRest = useCallback(() => setRestOpen(false), []);
   const [sel, setSel] = useState<string | null>(null);
   const [stopping, setStopping] = useState<Agent | null>(null);
+  const tick = useTick();
 
+  const [err, setErr] = useState<string | null>(null);
+  const reload = useCallback(() => { if (sessionId) void c.call("agents.graph", { sessionId }).then(setG).catch(() => {}); }, [c, sessionId]);
   useEffect(() => {
-    if (sessionId) void c.call("agents.graph", { sessionId }).then(setG).catch(() => {});
+    reload();
     return c.onEvent(e => { if (e.type === "agents" && e.sessionId === sessionId) setG(e.graph); });
-  }, [c, sessionId]);
+  }, [c, sessionId, tick, reload]);
+  const deploy = (a: Agent, objective: string) => {
+    setErr(null);
+    void c.call("agents.deploy", { sessionId, agentId: a.id, objective })
+      .then(r => { setRestOpen(false); setSel(r.id); setTab("The team"); reload(); })
+      .catch(e => setErr(e instanceof Error ? e.message : String(e)));
+  };
+  const remove = (a: Agent) => void c.call("agents.delete", { id: a.id }).then(reload).catch(() => {});
 
   const agents = g?.agents ?? [];
   const alpha = agents.find(a => a.id === "alpha");
   const team = agents.filter(a => a.id !== "alpha" && a.state !== "resting");
   const resting = agents.filter(a => a.state === "resting");
   const selected = agents.find(a => a.id === sel) ?? team.find(a => a.state === "running") ?? alpha;
-  const wake = (a: Agent) => void c.call("agents.wake", { sessionId, agentId: a.id });
+  const wake = (a: Agent) => {
+    setErr(null);
+    void c.call("agents.wake", { sessionId, agentId: a.id })
+      .then(r => { setRestOpen(false); if (r && "id" in r && r.id) setSel(String(r.id)); setTab("The team"); reload(); })
+      .catch(e => setErr(e instanceof Error ? e.message : String(e)));
+  };
 
   const { nodes, edges } = useMemo(() => {
     const nodes: Node[] = [], edges: Edge[] = [];
@@ -186,6 +263,21 @@ export function AgentsCanvas({ sessionId }: { sessionId: string }) {
           <button className="btn sm danger" type="button" onClick={() => setStopping(selected)}><Icon name="stop" size={13} /> Stop</button>
         )}
       </div>
+      {err && <span className="tag r" style={{ whiteSpace: "normal" }}>{err}</span>}
+      {selected.kind === "run" && (
+        <>
+          <div className="label" style={{ marginTop: 6 }}>Its job</div>
+          <div className="muted" style={{ fontSize: 12.5 }}>{selected.objective}</div>
+          {!!selected.log?.length && <>
+            <div className="label" style={{ marginTop: 6 }}>What it did</div>
+            <ol className="agent-log mono">{selected.log.map((l, i) => <li key={i}>{l}</li>)}</ol>
+          </>}
+          {selected.result && <>
+            <div className="label" style={{ marginTop: 6 }}>What it found</div>
+            <div className="card agent-result">{selected.result}</div>
+          </>}
+        </>
+      )}
       <div className="label" style={{ marginTop: 6 }}>Shared state &middot; this job</div>
       <div className="list">
         {shared.map(e => (
@@ -203,8 +295,11 @@ export function AgentsCanvas({ sessionId }: { sessionId: string }) {
 
   return (
     <CanvasFrame title="Agents" sessionId={sessionId} tabs={TABS} tab={tab} onTab={setTab} inspector={inspector} selection={sel}
-      extra={<button type="button" className="pill" aria-label={`Open the resting ground (${resting.length} resting)`} onClick={() => setRestOpen(true)}>
-        <Icon name="moon" size={14} /><span className="rg-word">Resting ground</span>{resting.length > 0 && <span className="n">{resting.length}</span>}</button>}
+      extra={<>
+        <button type="button" className="pill" disabled={!sessionId} onClick={() => setRestOpen(true)}><Icon name="zap" size={14} /> Deploy an agent</button>
+        <button type="button" className="pill" aria-label={`Open the resting ground (${resting.length} resting)`} onClick={() => setRestOpen(true)}>
+          <Icon name="moon" size={14} /><span className="rg-word">Resting ground</span>{resting.length > 0 && <span className="n">{resting.length}</span>}</button>
+      </>}
       legend={[[{ background: "var(--acc)" }, "Alpha"], [{ background: "var(--mind)" }, "running"], [{ background: "var(--wait)" }, "waiting"], [{ border: "1.5px dashed var(--text-2)" }, "unverified"]]}>
       <div className="board">
         <ReactFlow nodes={nodes} edges={edges} nodeTypes={NODE_TYPES} fitView fitViewOptions={{ padding: 0.15, maxZoom: 1 }}
@@ -212,7 +307,8 @@ export function AgentsCanvas({ sessionId }: { sessionId: string }) {
           <Background gap={18} size={1} color="var(--hover)" />
         </ReactFlow>
       </div>
-      {restOpen && <RestingGround resting={resting} onWake={a => { wake(a); setRestOpen(false); }} onClose={closeRest} />}
+      {restOpen && <RestingGround resting={resting} onWake={wake} err={err} onDeploy={deploy} onDelete={remove}
+        onClose={closeRest} onChanged={reload} />}
       {stopping && (
         <Confirm title={`Stop ${stopping.role}?`} confirmLabel="Stop" danger onCancel={() => setStopping(null)}
           onConfirm={() => { const a = stopping; setStopping(null); void c.call("agents.stop", { sessionId, agentId: a.id }); }}

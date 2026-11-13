@@ -1,3 +1,4 @@
+import { useTick } from "@/lib/refresh";
 import { useEffect, useState } from "react";
 import type { CortexRef } from "@/contract/types";
 import { useBackend } from "@/rpc/BackendProvider";
@@ -8,7 +9,8 @@ import { Rows, Sec } from "../Rows";
 export function CodeTab() {
   const c = useBackend();
   const [cortexes, setCortexes] = useState<CortexRef[]>([]);
-  useEffect(() => { void c.call("cortex.list", {}).then(setCortexes).catch(() => {}); }, [c]);
+  const tick = useTick();
+  useEffect(() => { void c.call("cortex.list", {}).then(setCortexes).catch(() => {}); }, [c, tick]);
   return (
     <>
       <Sec title="Cortex">

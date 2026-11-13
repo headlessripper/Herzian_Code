@@ -19,7 +19,8 @@ from ..contract import new_id, now
 from ..core.internal import CortexInternal, NoInternal
 from ..core.process import Mind
 from ..instruments import keys
-from ..instruments.agents import PRESET_AGENTS, SUBAGENTS_MAX, empty_agents
+from ..instruments.agents import (AGENT_MAX_STEPS, PRESET_AGENTS, READ, SUBAGENTS_MAX, AgentProfile, SubagentPool,
+                                  empty_agents, tools_from)
 from ..instruments.cortex import PRESETS, CortexError, OpenAICortex, make_cortex
 from ..instruments.mcp import MCPClient, MCPServerConfig
 from ..instruments.permissions import MODES, Folder
@@ -29,11 +30,14 @@ from ..organs.store import load_json, save_json
 from .engine import Engine
 from .forge import Forge
 from .policy import best_cortex
-from .plugins import BY_ID as PLUGINS_BY_ID, PLUGINS
+from . import providers as PROV
+from .plugins import PluginStore, marketplace, skill_index, MARKETPLACES
 from .remote import Remote
+from .devserver import DevServer
 from .runner import Runner, clean as run_settings
 from .session import Session
 
+CLONE_TIMEOUT_S = setting("ALPHA_AC_CLONE_TIMEOUT_S", 600.0, "Seconds a git clone from This PC may take.")
 GIT_TIMEOUT_S = setting("ALPHA_AC_GIT_TIMEOUT_S", 60.0, "Seconds a git or gh command from the app may take.")
 CORTEX_PROBE_S = setting("ALPHA_AC_CORTEX_PROBE_S", 1.0, "Seconds to wait for a local model server to answer a health check.")
 SLEEP_AT = setting("ALPHA_AC_SLEEP_AT", "2:00", "When Alpha sleeps if Settings name no time (local, H:MM).")
@@ -60,7 +64,8 @@ CORTEX_PROBE_CACHE_S = setting("ALPHA_AC_CORTEX_PROBE_CACHE_S", 10.0, "Seconds a
 
 REMOTE = {"anthropic": "Anthropic (Claude)", "google": "Google (Gemini)"}
 DEFAULT_SETTINGS = {"defaultCortex": "llama-server", "defaultMode": "default", "subagentsMax": SUBAGENTS_MAX,
-                    "learning": True, "quarantineLessons": False, "notifications": True}
+                    "learning": True, "quarantineLessons": False, "notifications": True,
+                    "code.fullAccessHome": True, "code.anywhere": True}
 
 
 def _size_mb(root: str) -> int:
@@ -104,11 +109,15 @@ class Backend:
         self._load_sessions()
         self.engine = Engine(self.home, self.mind.lessons.embedder)
         self.forge = Forge(self)
+        self.plugins = PluginStore(self.home)
+        self.custom_agents: list[dict] = load_json(self._p("agents.json"), [])
+        self._agent_emit: dict[str, float] = {}
         self.specialists: dict = load_json(self._p("specialists.json"), {})
         self.sleep_log: dict = load_json(self._p("sleep.json"), {})
         self._closing = threading.Event()
         self.remote = Remote(self)
-        self.runner = Runner(self.home, self.emit, on_running=self._runner_up)
+        self.runner = Runner(self.home, self._runner_emit, on_running=self._runner_up, token=self._hf_token)
+        self.dev = DevServer(self, self.home)
         if self.settings.get("code.remoteControl"):
             self._remote(True)
 
@@ -147,6 +156,32 @@ class Backend:
                          "lessons": len(self.mind.lessons.all()), "remote": self.remote.running()}
         return snap
 
+    def m_projects_clone(self, url, into=""):
+        """Clone a git repository (GitHub URL, owner/name, or any git URL or local repo) into a folder; returns its path.
+        `into` is the parent folder (default: the person's Documents)."""
+        url = str(url or "").strip()
+        if re.fullmatch(r"[\w.-]+/[\w.-]+", url):                       # owner/name -> GitHub
+            url = f"https://github.com/{url}.git"
+        ok = re.match(r"^(https?://|git@|ssh://|file://)[^\s;&|`$<>]+$", url) or (os.path.isdir(url) and os.path.isdir(os.path.join(url, ".git")))
+        if not ok:
+            raise RpcError(-32602, "That is not a git URL (try https://github.com/owner/name or owner/name).")
+        parent = str(into or "").strip() or os.path.join(os.path.expanduser("~"), "Documents")
+        name = re.sub(r"\.git$", "", url.rstrip("/\\").replace("\\", "/").split("/")[-1].split(":")[-1]) or "repo"
+        dest = os.path.join(parent, name)
+        if os.path.exists(dest) and os.listdir(dest):
+            raise RpcError(-32000, f"{dest} already exists; pick another folder.")
+        os.makedirs(parent, exist_ok=True)
+        try:
+            r = subprocess.run(["git", "clone", "--", url, dest], capture_output=True, text=True, timeout=float(CLONE_TIMEOUT_S),
+                               creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        except FileNotFoundError:
+            raise RpcError(-32000, "git is not installed on this PC (get it from git-scm.com).")
+        except subprocess.TimeoutExpired:
+            raise RpcError(-32000, "The clone took too long and was stopped.")
+        if r.returncode != 0:
+            raise RpcError(-32000, (r.stderr or r.stdout or "git clone failed").strip().splitlines()[-1])
+        return {"path": dest, "name": name}
+
     def m_projects_overview(self):
         by: dict[str, dict] = {}
         for s in self.sessions.values():
@@ -184,30 +219,55 @@ class Backend:
             removed += 1
         return {"removed": removed}
 
+    # ---- plugins (Claude Code format: skills, agents, commands, MCP servers) -------------------------
     def m_plugins_list(self):
-        have = {c.get("plugin") for c in self.connectors}
-        return [{"id": p["id"], "name": p["name"], "description": p["description"], "installed": p["id"] in have,
-                 "skills": [s["name"] for s in p["skills"]], "servers": [s["name"] for s in p["servers"]]}
-                for p in PLUGINS]
+        return self.plugins.listing()
 
-    def m_plugins_install(self, id):
-        p = PLUGINS_BY_ID.get(id)
-        if p is None:
-            raise RpcError(-32004, f"no plugin {id}")
-        if any(c.get("plugin") == id for c in self.connectors):
-            return {}
-        for s in p["skills"]:
-            v = self.m_skills_create(s["name"], s["description"], s["instructions"])
-            next(c for c in self.connectors if c["id"] == v["id"])["plugin"] = id
-        for srv in p["servers"]:
-            c = self.add_connector(srv["name"], srv["command"], [os.path.expanduser(a) for a in srv["args"]])
-            c["plugin"] = id
-            threading.Thread(target=self._probe_connector, args=(c,), daemon=True).start()
+    def m_plugins_marketplaces(self):
+        return [m.strip() for m in str(MARKETPLACES).split(",") if m.strip()]
+
+    def m_plugins_browse(self, repo):
+        try:
+            return marketplace(str(repo))
+        except Exception as e:
+            raise RpcError(-32000, f"could not read the marketplace {repo}: {e}")
+
+    def _plugin_servers(self, pid: str) -> None:
+        """Add a plugin's MCP servers as connectors (tagged with the plugin) and start them once."""
+        for p, _ in self.plugins.installed():
+            if p.id != pid:
+                continue
+            for srv in p.servers:
+                if any(c.get("plugin") == pid and c["name"] == srv["name"] for c in self.connectors):
+                    continue
+                c = self.add_connector(srv["name"], srv["command"], srv["args"], srv["env"], srv.get("url", ""),
+                                       srv.get("headers"))
+                c["plugin"] = pid
+                threading.Thread(target=self._probe_connector, args=(c,), daemon=True).start()
+
+    def m_plugins_install(self, id=None, source=None):
+        try:
+            p = self.plugins.install(str(source or id or ""))
+        except Exception as e:
+            raise RpcError(-32000, f"could not install: {e}")
+        self._plugin_servers(p.id)
+        save_json(self._p("connectors.json"), self.connectors)
+        self.emit({"type": "connectors.changed"})
+        return p.view()
+
+    def m_plugins_toggle(self, id, enabled):
+        self.plugins.toggle(id, enabled)
+        for c in self.connectors:
+            if c.get("plugin") == id:
+                c["enabled"] = bool(enabled)
+                if not enabled and c["id"] in self._mcp:
+                    self._mcp.pop(c["id"]).stop()
         save_json(self._p("connectors.json"), self.connectors)
         self.emit({"type": "connectors.changed"})
         return {}
 
     def m_plugins_remove(self, id):
+        self.plugins.remove(id)
         for c in [c for c in self.connectors if c.get("plugin") == id]:
             if c["id"] in self._mcp:
                 self._mcp.pop(c["id"]).stop()
@@ -215,6 +275,22 @@ class Backend:
         save_json(self._p("connectors.json"), self.connectors)
         self.emit({"type": "connectors.changed"})
         return {}
+
+    def m_skills_list(self):
+        rows = [{"name": s.name, "description": s.description, "plugin": s.plugin, "kind": s.kind}
+                for k, s in self.plugins.skills().items() if ":" not in k]
+        rows += [{"name": c["name"], "description": c.get("perm", ""), "plugin": "", "kind": "skill"}
+                 for c in self.connectors if c.get("kind") == "skill" and c.get("enabled")]
+        return rows
+
+    def m_skills_read(self, name):
+        s = self.plugins.skills().get(name)
+        if s is not None:
+            return {"name": s.name, "text": s.body()}
+        c = next((c for c in self.connectors if c.get("kind") == "skill" and c["name"] == name), None)
+        if c is None:
+            raise RpcError(-32004, f"no skill {name}")
+        return {"name": name, "text": c.get("instructions", "")}
 
     def emit(self, event: dict, session_id: str | None = None) -> None:
         self._emit(event, session_id)
@@ -265,6 +341,31 @@ class Backend:
             raise RpcError(-32000, (r.stderr or r.stdout).strip() or f"git {args[0]} failed")
         return r.stdout.strip()
 
+    # ---- where Alpha may work ------------------------------------------------------------
+    @staticmethod
+    def user_folder() -> str:
+        return os.environ.get("USERPROFILE") or os.path.expanduser("~")
+
+    @staticmethod
+    def drives() -> list[str]:
+        if os.name != "nt":
+            return ["/"]
+        import string
+        return [f"{d}:\\" for d in string.ascii_uppercase if os.path.exists(f"{d}:\\")]
+
+    def grant(self, gate, project: str, workdir: str | None = None) -> None:
+        """The session's folders: its project (and worktree); the person's user folder, whole, without asking
+        (Settings > Code > Full access in my user folder); and every drive, asked first (Work anywhere)."""
+        folders = [Folder(project, "run")] + ([Folder(workdir, "run")] if workdir and workdir != project else [])
+        free = [project] + ([workdir] if workdir else [])
+        if self.settings.get("code.fullAccessHome", True):
+            folders.append(Folder(self.user_folder(), "run"))
+            free.append(self.user_folder())
+        if self.settings.get("code.anywhere", True):
+            folders += [Folder(d, "run") for d in self.drives()]
+        gate.set_folders(folders)
+        gate.set_free(free if self.settings.get("code.fullAccessHome", True) else [])
+
     def _session(self, sid: str) -> Session:
         s = self.sessions.get(sid)
         if s is None:
@@ -296,26 +397,91 @@ class Backend:
 
     def cortex_ref(self, cid: str, up: dict | None = None) -> dict:
         provider, _, model = cid.partition(":")
+        inf = PROV.info(provider)
+        model = model or ("" if provider == "llama-server" else str(self.settings.get(f"model.{provider}") or inf.get("default") or ""))
+        base = {"provider": provider, "model": model, "setup": inf.get("setup", []), "keyUrl": inf.get("keyUrl", ""),
+                "keyHint": inf.get("keyHint", ""), "suggest": inf.get("suggest", []), "action": inf.get("action", "")}
+        full = f"{provider}:{model}" if model else provider
         if provider in PRESETS:
             p = PRESETS[provider]
             local = bool(p.get("local"))
-            alive = (up[provider] if up and provider in up else self._local_up(provider)) if local else keys.has_key(provider)
-            return {"id": cid, "label": p["label"] + (f" · {model}" if model else ""),
-                    "where": "local" if local else "remote",
-                    "available": alive, "detail": self._cortex_url(provider) or "your endpoint"}
+            has = False if local else self._has_key(provider)
+            alive = (up[provider] if up and provider in up else self._local_up(provider)) if local else has
+            where = "local" if local else inf.get("where", "remote")
+            ref = {**base, "id": full, "label": inf.get("label") or p["label"], "where": where, "available": alive,
+                   "hasKey": has, "detail": (model or "") if not local else (self._cortex_url(provider) or "your endpoint"),
+                   "url": self._cortex_url(provider), "needsKey": not local}
+            if local and provider == "llama-server" and alive:
+                running = os.path.basename(str(self.runner.status().get("model") or ""))
+                if running:
+                    ref["detail"] = running
+            if not alive:
+                ref["note"] = "not running" if local else "needs an API key"
+            if where == "frontier" and self.settings.get("code.frontier") is False:
+                ref["available"], ref["note"] = False, "Frontier cortex is off in Settings"
+            return ref
         if provider in REMOTE:
             on = self.settings.get("code.frontier") is not False
-            ref = {"id": cid, "label": REMOTE[provider] + (f" · {model}" if model else ""), "where": "frontier",
-                   "available": on and keys.has_key(provider)}
+            has = self._has_key(provider)
+            ref = {**base, "id": full, "label": REMOTE[provider], "where": "frontier", "available": on and has,
+                   "hasKey": has, "detail": model, "needsKey": True}
             if not on:
                 ref["note"] = "Frontier cortex is off in Settings"
-            elif not ref["available"]:
-                ref["note"] = "add an API key in Settings"
+            elif not has:
+                ref["note"] = "needs an API key"
             return ref
         return {"id": cid, "label": cid, "where": "remote", "available": False}
 
+    @staticmethod
+    def _has_key(provider: str) -> bool:
+        try:
+            return keys.has_key(provider)
+        except Exception:
+            return False
+
+    def m_cortex_models(self, provider):
+        """The models a provider has, asked of it with the person's key."""
+        provider = str(provider)
+        key = "" if PRESETS.get(provider, {}).get("local") else (keys.get_key(provider) or "")
+        if provider == "google":
+            from ..instruments.cortex import GOOGLE_URL
+            url = GOOGLE_URL
+        else:
+            url = self._cortex_url(provider) if provider in PRESETS else ""
+        if provider == "llama-server" and not url.rstrip("/").endswith("/v1"):
+            url = url.rstrip("/") + "/v1"
+        if not key and not PRESETS.get(provider, {}).get("local") and provider not in ("openrouter",):
+            return {"models": [], "error": "add the API key first"}
+        try:
+            return {"models": PROV.models(provider, key, url)}
+        except Exception as e:
+            return {"models": [], "error": f"could not list {provider}'s models: {e}"}
+
+    def m_cortex_setModel(self, provider, model):
+        self.m_settings_set(f"model.{provider}", str(model or "").strip())
+        return self.cortex_ref(str(provider))
+
+    def m_cortex_setKey(self, provider, key):
+        self.m_settings_set(f"apiKey.{provider}", str(key or "").strip())
+        return self.cortex_ref(str(provider))
+
+    def m_cortex_setUrl(self, provider, url):
+        self.m_settings_set(f"url.{provider}", str(url or "").strip())
+        self._probes.clear()
+        return self.cortex_ref(str(provider))
+
+    def m_cortex_test(self, cortexId):
+        """A tiny call to check a cortex answers (a few tokens)."""
+        try:
+            r = self.cortex(str(cortexId)).chat([{"role": "user", "content": "Reply with the single word: ready"}], max_tokens=256)
+            return {"ok": True, "reply": (r.content or "").strip()[:80]}
+        except Exception as e:
+            return {"ok": False, "error": str(e)[:300]}
+
     def cortex(self, cid: str):
         provider, _, model = cid.partition(":")
+        if not model and provider != "llama-server":
+            model = str(self.settings.get(f"model.{provider}") or PROV.info(provider).get("default") or "")
         key = "" if PRESETS.get(provider, {}).get("local") else keys.get_key(provider)
         url = self.settings.get(f"url.{provider}") or None
         return make_cortex(provider, model or None, key, url)
@@ -361,11 +527,13 @@ class Backend:
             cl = self._mcp.get(c["id"])
             try:
                 if cl is None:
-                    cl = self._mcp[c["id"]] = MCPClient(MCPServerConfig(c["id"], c["name"], c["command"],
-                                                                        c.get("args", []), c.get("env", {}))).start()
+                    cl = self._mcp[c["id"]] = MCPClient(self._mcp_cfg(c)).start()
+                    c["tools"] = [t["name"] for t in cl.tools]
+                    c.pop("note", None)
                 out += cl.as_tools()
             except Exception as e:
                 c["note"] = f"failed to start: {e}"
+                self.emit({"type": "connectors.changed"})
         return out
 
     # ---- the methods ------------------------------------------------------------------------
@@ -390,6 +558,7 @@ class Backend:
         self._clock = threading.Thread(target=self._sleep_clock, name="alpha-sleep", daemon=True)
         self._clock.start()
         self.runner.boot()
+        self.dev.boot()
 
     # ---- Alpha's mind: one pathway (see engine.py), its sleep and its morning summary ----------
     def memory_person(self, s) -> str | None:
@@ -457,9 +626,24 @@ class Backend:
     def m_session_get(self, id):
         return self._session(id).full()
 
-    def m_session_create(self, objective, project, cortexId, mode, constraints=None):
-        if not os.path.isdir(project):
-            raise RpcError(-32602, f"{project} is not a folder")
+    def resolve_project(self, project: str) -> str:
+        """A full path, or a folder name the person knows it by (a past session's project, or a folder in their
+        user folder, Documents or Desktop)."""
+        p = os.path.expandvars(os.path.expanduser(str(project).strip().strip('"')))
+        if os.path.isdir(p):
+            return os.path.abspath(p)
+        name = os.path.basename(p.rstrip("\\/"))
+        for s in sorted(self.sessions.values(), key=lambda s: -s.updated):
+            if os.path.basename(s.project.rstrip("\\/")).lower() == name.lower() and os.path.isdir(s.project):
+                return s.project
+        home = self.user_folder()
+        for base in (home, os.path.join(home, "Documents"), os.path.join(home, "Desktop"), os.path.join(home, "OneDrive", "Documents")):
+            if os.path.isdir(os.path.join(base, name)):
+                return os.path.join(base, name)
+        raise RpcError(-32602, f"{project} is not a folder")
+
+    def m_session_create(self, objective, project, cortexId, mode, constraints=None, attachments=None):
+        project = self.resolve_project(project)
         if mode not in MODES:
             raise RpcError(-32602, f"unknown permission mode {mode!r}; one of {', '.join(MODES)}")
         if mode == "bypass" and self.settings.get("code.allowBypass") is False:
@@ -475,7 +659,11 @@ class Backend:
         self.sessions[s.id] = s
         s.save()
         if objective.strip():
-            s._turn({"kind": "user", "id": new_id("t"), "text": objective})
+            turn = {"kind": "user", "id": new_id("t"), "text": objective}
+            if attachments:
+                turn["attachments"] = list(attachments)
+                s.attachments = list(attachments)
+            s._turn(turn)
             s.start()
         self.emit({"type": "session.summary", "summary": s.summary()})
         return {"id": s.id}
@@ -490,7 +678,7 @@ class Backend:
         os.makedirs(os.path.dirname(path), exist_ok=True)
         self.git(s.project, "worktree", "add", "-q", "-b", f"{prefix}/{s.id}", path, "HEAD", check=True)
         s.workdir = path
-        s.gate.set_folders([Folder(path, "run")])
+        self.grant(s.gate, s.project, path)
 
     def m_project_constraints(self, project):
         proj = os.path.basename(os.path.abspath(project))
@@ -531,10 +719,34 @@ class Backend:
 
     def m_session_send(self, id, text, attachments=None, person=None):
         s = self._session(id)
-        if attachments:
-            text += "\n\nAttached: " + ", ".join(attachments)
-        s.send(text, person)
+        s.send(text, person, list(attachments or []))
         return {}
+
+    # ---- attachments (instruments/attachments.py): what the person gives Alpha to see ----------
+    def m_attachments_put(self, name, data):
+        """A pasted or dropped file without a path on disk, saved so it can be attached like any other."""
+        from ..instruments.attachments import kind, preview, save_upload
+        path = self._run(save_upload, self.home, str(name or ""), str(data or ""))
+        k = kind(path)
+        return {"path": path, "name": os.path.basename(path), "kind": k, "size": os.path.getsize(path),
+                "thumb": (preview(path) or "") if k == "image" else ""}
+
+    def m_picture_give(self, sessionId, id, path=""):
+        """The screenshot or photo the person sent for Alpha's ask (path "" declines)."""
+        return {"ok": self._session(sessionId).give_picture(str(id), str(path or ""))}
+
+    def m_attachments_info(self, paths):
+        """Kind, size and (for images) a thumbnail of each attachment, for the composer's chips."""
+        from ..instruments.attachments import kind, preview
+        out = []
+        for p in paths or []:
+            if not os.path.exists(p):
+                out.append({"path": p, "name": os.path.basename(p), "kind": "missing", "size": 0, "thumb": ""})
+                continue
+            k = kind(p)
+            out.append({"path": p, "name": os.path.basename(p.rstrip("\\/")) or p, "kind": k,
+                        "size": os.path.getsize(p) if k != "folder" else 0, "thumb": preview(p) if k == "image" else ""})
+        return out
 
     def m_session_pause(self, id):
         s = self._session(id)
@@ -614,7 +826,7 @@ class Backend:
         local = [p for p, v in PRESETS.items() if v.get("local")]
         with ThreadPoolExecutor(len(local) or 1) as ex:          # probe the local servers at once, not in turn
             up = dict(zip(local, ex.map(self._local_up, local)))
-        return [self.cortex_ref(i, up) for i in list(PRESETS) + list(REMOTE)]
+        return [self.cortex_ref(i, up) for i in list(dict.fromkeys(list(PRESETS) + list(REMOTE)))]
 
     def default_cortex(self) -> str:
         return self.settings.get("code.defaultCortex") or self.settings.get("defaultCortex") or "llama-server"
@@ -667,14 +879,83 @@ class Backend:
     def m_terminal_history(self, sessionId):
         return list(self._session(sessionId).term)
 
+    @staticmethod
+    def _touched(s) -> dict:
+        t = dict(getattr(s, "touched", None) or {})
+        if s.proc is not None:
+            t.update({k: v for k, v in s.proc.ws.touched.items() if k not in t})
+        return t
+
+    def _touched_diff(self, s) -> list[dict]:
+        """What Alpha changed, from its own record of each file before its first edit (works without git)."""
+        import difflib
+        out = []
+        for rel, before in sorted(self._touched(s).items()):
+            p = os.path.join(s.workdir, rel)
+            try:
+                now = open(p, encoding="utf-8", errors="replace").read() if os.path.isfile(p) else None
+            except OSError:
+                now = None
+            if now == before:
+                continue
+            status = "A" if before is None else "D" if now is None else "M"
+            f = {"path": rel, "status": status, "add": 0, "del": 0, "hunks": []}
+            hunk = None
+            for line in difflib.unified_diff((before or "").splitlines(), (now or "").splitlines(), lineterm="", n=3):
+                if line.startswith(("---", "+++")):
+                    continue
+                if line.startswith("@@"):
+                    hunk = {"id": f"{rel}#{len(f['hunks'])}", "header": line, "lines": [], "state": "pending"}
+                    f["hunks"].append(hunk)
+                elif hunk is not None and line[:1] in (" ", "+", "-"):
+                    hunk["lines"].append({"t": line[0], "s": line[1:]})
+                    f["add"] += line[0] == "+"
+                    f["del"] += line[0] == "-"
+            out.append(f)
+        return out
+
     def m_changes_list(self, sessionId):
         s = self._session(sessionId)
-        base = self.git(s.workdir, "rev-parse", "--short", "HEAD")
-        return {"files": self._diff(s.workdir), "pr": getattr(s, "pr", None), "repo": s.workdir, "base": base}
+        is_git = self.git(s.workdir, "rev-parse", "--is-inside-work-tree") == "true"
+        base = self.git(s.workdir, "rev-parse", "--short", "HEAD") if is_git else ""
+        files = self._diff(s.workdir) if is_git else []
+        have = {f["path"] for f in files}
+        files += [f for f in self._touched_diff(s) if f["path"] not in have]
+        return {"files": files, "pr": getattr(s, "pr", None), "repo": s.workdir, "base": base, "git": is_git}
+
+    def m_changes_init(self, sessionId):
+        """Make the session's folder a git repository, so its changes can be committed and pushed."""
+        s = self._session(sessionId)
+        self.git(s.workdir, "init", check=True)
+        self.emit({"type": "changes", "sessionId": s.id}, s.id)
+        return {}
+
+    def m_changes_file(self, sessionId, path):
+        """One changed file before and after (for the side-by-side view)."""
+        s = self._session(sessionId)
+        before = self._touched(s).get(path)
+        if before is None and self.git(s.workdir, "rev-parse", "--is-inside-work-tree") == "true":
+            before = self.git(s.workdir, "show", f"HEAD:{path}") or None
+        p = os.path.join(s.workdir, path)
+        after = open(p, encoding="utf-8", errors="replace").read() if os.path.isfile(p) else None
+        return {"path": path, "before": before, "after": after}
 
     def m_changes_hunk(self, sessionId, path, hunkId, action):
         s = self._session(sessionId)
         if action == "accept":
+            return {}
+        touched = self._touched(s)
+        if path in touched and self.git(s.workdir, "rev-parse", "--is-inside-work-tree") != "true":
+            p = os.path.join(s.workdir, path)                 # no git: put the file back as it was before Alpha
+            before = touched[path]
+            if before is None:
+                if os.path.isfile(p):
+                    os.remove(p)
+            else:
+                os.makedirs(os.path.dirname(p) or ".", exist_ok=True)
+                with open(p, "w", encoding="utf-8", newline="") as fh:
+                    fh.write(before)
+            self.emit({"type": "changes", "sessionId": s.id}, s.id)
             return {}
         f = next((f for f in self._diff(s.workdir) if f["path"] == path), None)
         h = next((h for h in (f or {}).get("hunks", []) if h["id"] == hunkId), None)
@@ -737,19 +1018,33 @@ class Backend:
 
     # background tasks
     def _tasks(self, sid: str | None = None) -> list[dict]:
+        """Everything running in the background: Alpha's own runs, background commands it started, agents and
+        subagents, and model downloads."""
         out = []
+        held = getattr(self, "awake_ids", set())
         for s in self.sessions.values():
-            if sid and s.id != sid or s.proc is None:
+            if sid and s.id != sid:
                 continue
-            for name, p in s.proc.ctx.background.items():
+            if s.status in ("running", "waiting"):
+                out.append({"id": f"{s.id}:alpha", "sessionId": s.id, "title": s.title, "kind": "session",
+                            "status": "running" if s.status == "running" else "waiting", "keepAwake": f"{s.id}:alpha" in held,
+                            "tail": [t.get("text", "")[-200:] for t in s.turns[-2:] if t.get("kind") == "alpha"],
+                            "detail": s.detail or f"step {s.step}", "started": s.started})
+            bg = s.proc.ctx.background if s.proc is not None else {}
+            for name, p in bg.items():
                 alive = getattr(p, "poll", lambda: 0)() is None
                 out.append({"id": f"{s.id}:{name}", "sessionId": s.id, "title": name, "kind": "server",
-                            "status": "running" if alive else "done", "keepAwake": False, "tail": [], "detail": ""})
-            pool = getattr(s.proc, "_pool", None)
+                            "status": "running" if alive else "done", "keepAwake": f"{s.id}:{name}" in held,
+                            "tail": list(getattr(p, "_alpha_tail", []))[-6:], "detail": str(getattr(p, "args", ""))[:120]})
+            pool = getattr(s, "pool", None)
             for r in (pool.runs.values() if pool else []):
-                out.append({"id": f"{s.id}:{r.id}", "sessionId": s.id, "title": r.objective[:60], "kind": "subagent",
+                out.append({"id": f"{s.id}:{r.id}", "sessionId": s.id, "title": r.objective[:80], "kind": "subagent",
                             "status": {"running": "running", "done": "done", "stopped": "stopped"}.get(r.state, "failed"),
-                            "keepAwake": False, "tail": [r.result[-200:]] if r.result else [], "detail": r.profile.role})
+                            "keepAwake": f"{s.id}:{r.id}" in held, "tail": (r.log[-4:] + ([r.result[-200:]] if r.result else [])),
+                            "detail": f"{r.profile.role} · step {r.step}/{r.profile.max_steps}"})
+        if not sid:
+            for d in getattr(self.runner, "downloads", lambda: [])() if callable(getattr(self.runner, "downloads", None)) else []:
+                out.append(d)
         return out
 
     def m_tasks_list(self, sessionId=None):
@@ -758,16 +1053,26 @@ class Backend:
     def m_tasks_stop(self, id):
         sid, _, name = id.partition(":")
         s = self._session(sid)
+        if name == "alpha":
+            s.stop()
+            return {}
         if s.proc is not None:
             p = s.proc.ctx.background.get(name)
             if p is not None:
                 p.terminate()
-            pool = getattr(s.proc, "_pool", None)
-            if pool:
-                pool.stop(name)
+        if getattr(s, "pool", None):
+            s.pool.stop(name)
+        self.emit({"type": "tasks.changed"})
         return {}
 
     def m_tasks_keepAwake(self, id, on):
+        """Mark one task to hold the PC awake while it runs (the desktop app holds the lock; this keeps the flag)."""
+        held = self.__dict__.setdefault("awake_ids", set())
+        if on:
+            held.add(id)
+        else:
+            held.discard(id)
+        self.emit({"type": "tasks.changed"})
         return {}
 
     # the side thread
@@ -783,36 +1088,129 @@ class Backend:
         return {}
 
     # agents
+    def agent_profiles(self) -> list[AgentProfile]:
+        """Every agent Alpha can deploy: the presets, the person's own, and those plugins bring."""
+        custom = [AgentProfile(a["id"], a.get("role") or a["id"], a.get("description", ""), a.get("tools") or list(READ),
+                               int(a.get("maxSteps") or AGENT_MAX_STEPS), a.get("cortex") or None,
+                               a.get("prompt") or f"You are {a.get('role') or a['id']}, one of Alpha's agents. {a.get('description', '')}")
+                  for a in self.custom_agents]
+        plug = [AgentProfile(d.id, d.name, d.description, tools_from(d.tools),
+                             prompt=d.instructions or f"You are {d.name}. {d.description}") for d in self.plugins.agents()]
+        return list(PRESET_AGENTS) + custom + plug
+
+    def _agent_kind(self, aid: str) -> str:
+        if any(a["id"] == aid for a in self.custom_agents):
+            return "custom"
+        if ":" in aid:
+            return "plugin"
+        return "preset"
+
+    def session_pool(self, s) -> SubagentPool:
+        if getattr(s, "pool", None) is None:
+            s.pool = SubagentPool(int(self.settings.get("code.subagentsMax") or SUBAGENTS_MAX))
+        return s.pool
+
+    def agent_step(self, s, run) -> None:
+        """An agent took a step: the Agents canvas and the bubble's Tasks follow it live (at most 4 updates a second)."""
+        t = time.time()
+        if run.state == "running" and t - self._agent_emit.get(s.id, 0) < 0.25:
+            return
+        self._agent_emit[s.id] = t
+        try:
+            self.emit({"type": "agents", "sessionId": s.id, "graph": self.m_agents_graph(s.id)}, s.id)
+        except Exception:
+            pass
+        self.emit({"type": "tasks.changed"})
+        if run.state in ("done", "failed"):
+            s.add_record("finding" if run.state == "done" else "failure",
+                         f"{run.profile.role}: {(run.result or '')[:400]}", run.id, "unverified")
+
     def m_agents_graph(self, sessionId):
         s = self._session(sessionId)
         agents = [{"id": "alpha", "role": "Alpha", "cortex": s.cortex_id, "objective": s.objective_text[:120],
-                   "step": s.step, "maxSteps": 0, "track": [0, 0],
+                   "step": s.step, "maxSteps": s.limits.get("max_steps", 0), "track": [0, 0],
                    "state": {"running": "running", "waiting": "waiting", "done": "done", "failed": "failed"}.get(s.status, "resting"),
-                   "tools": [], "jobs": 0}]
-        pool = getattr(s.proc, "_pool", None) if s.proc else None
+                   "tools": [], "jobs": 0, "kind": "alpha"}]
+        pool = getattr(s, "pool", None)
+        jobs: dict[str, int] = {}
         for r in (pool.runs.values() if pool else []):
-            agents.append({"id": r.id, "role": r.profile.role, "cortex": s.cortex_id, "objective": r.objective[:120],
-                           "step": r.step, "maxSteps": r.profile.max_steps, "track": [0, 0],
+            jobs[r.profile.id] = jobs.get(r.profile.id, 0) + 1
+            agents.append({"id": r.id, "role": r.profile.role, "cortex": r.profile.cortex or s.cortex_id,
+                           "objective": r.objective[:200], "step": r.step, "maxSteps": r.profile.max_steps,
+                           "track": [r.step, r.profile.max_steps],
                            "state": {"running": "running", "done": "done", "stopped": "resting"}.get(r.state, "failed"),
-                           "spawnedBy": "alpha", "tools": r.profile.tools})
-        for a in PRESET_AGENTS + empty_agents():
+                           "spawnedBy": r.spawned_by, "tools": r.profile.tools, "result": (r.result or "")[:1200],
+                           "log": r.log[-12:], "profile": r.profile.id, "kind": "run"})
+        for a in self.agent_profiles():
             agents.append({"id": a.id, "role": a.role, "cortex": a.cortex or s.cortex_id, "objective": a.description,
-                           "step": 0, "maxSteps": a.max_steps, "track": [0, 0], "state": "resting", "tools": a.tools})
+                           "step": 0, "maxSteps": a.max_steps, "track": [0, 0], "state": "resting", "tools": a.tools,
+                           "jobs": jobs.get(a.id, 0), "kind": self._agent_kind(a.id)})
         entries = [{**e, "writtenBy": e["by"], "readBy": ["alpha"]} for e in s.record]
         return {"agents": agents, "entries": entries}
+
+    def m_agents_deploy(self, sessionId, agentId, objective):
+        """The person sends one of Alpha's agents to do something, in the session's folder, now."""
+        from ..instruments.tools import ToolContext, Workspace
+        s = self._session(sessionId)
+        objective = (objective or "").strip()
+        if not objective:
+            raise RpcError(-32602, "say what the agent should do")
+        prof = next((a for a in self.agent_profiles() if a.id == agentId), None)
+        if prof is None:
+            raise RpcError(-32004, f"no agent {agentId}")
+        ctx = s.proc.ctx if s.proc is not None and s.thread is not None and s.thread.is_alive() else \
+            ToolContext(Workspace(s.workdir), s.gate, s._ask)
+        try:
+            cortex = self.cortex(prof.cortex or s.cortex_id)
+            run, _ = self.session_pool(s).spawn(objective, cortex, ctx, profile=prof,
+                                                on_step=lambda r: self.agent_step(s, r), spawned_by="you")
+        except (RuntimeError, CortexError) as e:
+            raise RpcError(-32000, str(e))
+        self.agent_step(s, run)
+        return {"id": run.id}
 
     def m_agents_stop(self, sessionId, agentId):
         s = self._session(sessionId)
         if agentId == "alpha":
             s.stop()
-        elif s.proc is not None and getattr(s.proc, "_pool", None):
-            s.proc._pool.stop(agentId)
+        elif getattr(s, "pool", None):
+            s.pool.stop(agentId)
         return {}
 
-    def m_agents_wake(self, sessionId, agentId):
+    def m_agents_wake(self, sessionId, agentId, objective=None):
         s = self._session(sessionId)
         if agentId == "alpha":
             s.start()
+            return {}
+        pool = getattr(s, "pool", None)
+        last = next((r for r in reversed(list(pool.runs.values())) if r.profile.id == agentId), None) if pool else None
+        job = (objective or "").strip() or (last.objective if last else "")
+        if not job:          # woken with no job and none before: it does what it is for, on this project
+            prof = next((a for a in self.agent_profiles() if a.id == agentId), None)
+            if prof is None:
+                raise RpcError(-32004, f"no agent {agentId}")
+            job = (f"You were woken on this project ({s.objective_text[:200]}). As its {prof.role}: {prof.description} "
+                   "Look over the project, do what your role is for where it is clearly worth it, and report what you found and did.")
+        return self.m_agents_deploy(sessionId, agentId, job)
+
+    def m_agents_list(self):
+        return [{"id": a.id, "role": a.role, "description": a.description, "tools": a.tools, "maxSteps": a.max_steps,
+                 "cortex": a.cortex or "", "prompt": a.prompt, "kind": self._agent_kind(a.id)} for a in self.agent_profiles()]
+
+    def m_agents_save(self, agent):
+        a = dict(agent or {})
+        role = str(a.get("role") or "").strip()
+        if not role:
+            raise RpcError(-32602, "an agent needs a name")
+        a["id"] = a.get("id") if a.get("id") and self._agent_kind(a["id"]) == "custom" else "my-" + re.sub(r"[^a-z0-9]+", "-", role.lower()).strip("-")
+        a["tools"] = [t for t in (a.get("tools") or []) if isinstance(t, str)] or list(READ)
+        self.custom_agents = [x for x in self.custom_agents if x["id"] != a["id"]] + [a]
+        save_json(self._p("agents.json"), self.custom_agents)
+        return a
+
+    def m_agents_delete(self, id):
+        self.custom_agents = [x for x in self.custom_agents if x["id"] != id]
+        save_json(self._p("agents.json"), self.custom_agents)
         return {}
 
     # tools
@@ -1033,11 +1431,36 @@ class Backend:
     def m_models_autostart(self, on=None):
         return self.runner.autostart(on)
 
-    def m_models_search(self, query):
-        return self._run(self.runner.search, query)
+    def _runner_emit(self, ev: dict) -> None:
+        """The runner's events, and each model download again as a download for the bubble's download manager."""
+        self.emit(ev)
+        if ev.get("type") == "models.download":
+            self.emit({"type": "download", "download": model_download(ev["download"])})
+
+    @staticmethod
+    def _hf_token() -> str:
+        """The person's Hugging Face token, from the OS credential store (never a file)."""
+        try:
+            return keys.get_key("huggingface") or ""
+        except Exception:
+            return ""
+
+    def m_models_search(self, query="", sort="downloads", vision=False, author=""):
+        return self._run(self.runner.search, str(query or ""), str(sort or "downloads"), bool(vision), str(author or ""))
+
+    def m_models_card(self, repo):
+        return self._run(self.runner.card, repo)
 
     def m_models_files(self, repo):
-        return self._run(self.runner.files, repo)
+        from . import sysinfo
+        vram = max([g.get("vramMb", 0) for g in sysinfo.gpus()] or [0])
+        return self._run(self.runner.files, repo, vram)
+
+    def m_models_pause(self, id):
+        return self._run(self.runner.pause, id)
+
+    def m_models_resume(self, id):
+        return self._run(self.runner.resume, id)
 
     def m_models_download(self, repo, file):
         return self._run(self.runner.download, repo, file)
@@ -1051,7 +1474,7 @@ class Backend:
 
     # downloads
     def m_downloads_list(self):
-        return self.downloads
+        return self.downloads + [model_download(d) for d in self.runner.store.list() if d["state"] != "cancelled"]
 
     def m_downloads_answer(self, id, allow):
         for d in self.downloads:
@@ -1060,12 +1483,46 @@ class Backend:
                 self.emit({"type": "download", "download": d})
         return {}
 
+    # ---- the developer server (devserver.py): Alpha's OpenAI-compatible API and web chat --------------
+    def m_dev_status(self):
+        return self.dev.status()
+
+    def m_dev_configure(self, patch):
+        return self._run(self.dev.configure, dict(patch or {}))
+
+    def m_dev_keyCreate(self, name=""):
+        return self._run(self.dev.key_create, name)
+
+    def m_dev_keyRevoke(self, id):
+        return self._run(self.dev.key_revoke, id)
+
+    def m_dev_passcode(self, value=""):
+        return self._run(self.dev.set_passcode, str(value or ""))
+
+    def m_dev_logs(self, since=0):
+        return self.dev.logs(int(since))
+
+    def m_dev_tunnel(self, on):
+        return self._run(self.dev.set_tunnel, bool(on))
+
+    # Settings > Environment (envtab.py): Alpha's tunables, changed into the person's own overrides file
+    def m_env_list(self):
+        from . import envtab
+        return envtab.listing()
+
+    def m_env_set(self, key, value=None):
+        from . import envtab
+        return self._run(envtab.change, key, value)
+
     # settings, identity, connectors
     def m_settings_get(self):
         out = dict(self.settings)
-        for p in list(PRESETS) + list(REMOTE):
+        for p in dict.fromkeys([q for q in list(PRESETS) + list(REMOTE) if not PRESETS.get(q, {}).get("local")] + ["huggingface"]):
             if not PRESETS.get(p, {}).get("local"):
-                out[f"hasKey.{p}"] = keys.has_key(p)
+                try:
+                    out[f"hasKey.{p}"] = keys.has_key(p)
+                except Exception:
+                    out[f"hasKey.{p}"] = False
         return out
 
     def m_settings_set(self, key, value):
@@ -1080,6 +1537,9 @@ class Backend:
         self.settings[key] = value
         if key == "code.remoteControl":
             self._remote(bool(value))
+        if key in ("code.fullAccessHome", "code.anywhere"):
+            for s in self.sessions.values():
+                self.grant(s.gate, s.project, s.workdir)
         save_json(self._p("settings.json"), {k: v for k, v in self.settings.items() if not k.startswith("hasKey.")})
         self.emit({"type": "settings.changed", "key": key, "value": value})
         return self.m_settings_get()
@@ -1098,6 +1558,8 @@ class Backend:
     def _connector_view(c: dict) -> dict:
         return {"id": c["id"], "name": c["name"], "kind": c.get("kind", "mcp"), "enabled": c.get("enabled", True),
                 "tools": c.get("tools", []), "perms": c.get("perm", "run"),
+                "command": c.get("url") or " ".join([c.get("command", ""), *c.get("args", [])]).strip(),
+                "plugin": c.get("plugin", ""),
                 **({"note": c["note"]} if c.get("note") else {})}
 
     def m_connectors_toggle(self, id, enabled):
@@ -1109,9 +1571,16 @@ class Backend:
         save_json(self._p("connectors.json"), self.connectors)
         return {}
 
-    def add_connector(self, name: str, command: str, args: list[str] | None = None, env: dict | None = None) -> dict:
+    @staticmethod
+    def _mcp_cfg(c: dict) -> MCPServerConfig:
+        return MCPServerConfig(c["id"], c["name"], c.get("command", ""), c.get("args", []), c.get("env", {}),
+                               url=c.get("url", ""), headers=c.get("headers") or {})
+
+    def add_connector(self, name: str, command: str, args: list[str] | None = None, env: dict | None = None,
+                      url: str = "", headers: dict | None = None) -> dict:
         c = {"id": new_id("mcp"), "name": name, "kind": "mcp", "command": command, "args": args or [],
-             "env": env or {}, "enabled": True, "perm": "run", "note": "starting…"}
+             "env": env or {}, "url": url or "", "headers": headers or {}, "enabled": True, "perm": "run",
+             "note": "starting…"}
         self.connectors.append(c)
         save_json(self._p("connectors.json"), self.connectors)
         return c
@@ -1119,8 +1588,10 @@ class Backend:
     def _probe_connector(self, c: dict) -> None:
         """Start a newly added MCP server once, so the list shows its tools (or why it failed)."""
         try:
-            cl = self._mcp.get(c["id"]) or MCPClient(MCPServerConfig(c["id"], c["name"], c["command"],
-                                                                     c.get("args", []), c.get("env", {}))).start()
+            old = self._mcp.pop(c["id"], None)
+            if old is not None:
+                old.stop()
+            cl = MCPClient(self._mcp_cfg(c)).start()
             self._mcp[c["id"]] = cl
             c["tools"] = [t["name"] for t in cl.tools]
             c.pop("note", None)
@@ -1129,11 +1600,16 @@ class Backend:
         save_json(self._p("connectors.json"), self.connectors)
         self.emit({"type": "connectors.changed"})
 
-    def m_connectors_add(self, name, command, args=None, env=None):
-        name, command = (name or "").strip(), (command or "").strip()
-        if not name or not command:
-            raise RpcError(-32602, "an MCP server needs a name and a command")
-        c = self.add_connector(name, command, [str(a) for a in (args or [])], {str(k): str(v) for k, v in (env or {}).items()})
+    def m_connectors_add(self, name, command="", args=None, env=None, url="", headers=None):
+        name, command, url = (name or "").strip(), (command or "").strip(), (url or "").strip()
+        if not name or not (command or url):
+            raise RpcError(-32602, "an MCP server needs a name and a command (or a URL)")
+        if command and not args and " " in command:            # "npx -y @x/server" typed as one line
+            import shlex
+            parts = shlex.split(command, posix=os.name != "nt")
+            command, args = parts[0], parts[1:]
+        c = self.add_connector(name, command, [str(a) for a in (args or [])], {str(k): str(v) for k, v in (env or {}).items()},
+                               url, {str(k): str(v) for k, v in (headers or {}).items()})
         threading.Thread(target=self._probe_connector, args=(c,), daemon=True).start()
         return self._connector_view(c)
 
@@ -1160,17 +1636,38 @@ class Backend:
         self.emit({"type": "connectors.changed"})
         return self._connector_view(c)
 
+    def m_connectors_restart(self, id):
+        c = next((x for x in self.connectors if x["id"] == id), None)
+        if c is None:
+            raise RpcError(-32004, f"no connector {id}")
+        c["note"] = "starting…"
+        threading.Thread(target=self._probe_connector, args=(c,), daemon=True).start()
+        return self._connector_view(c)
+
     def skill_guidance(self) -> str:
-        """The enabled skills, as the cortex reads them at the start of a session."""
-        on = [c for c in self.connectors if c.get("kind") == "skill" and c.get("enabled") and c.get("instructions")]
-        return "" if not on else "Skills the person gave you (follow them when they apply):\n" + "\n".join(
-            f"- {c['name']} ({c.get('perm', '')}): {c['instructions']}" for c in on)
+        """The skills index the cortex reads at the start of a session: names and when to use each, never their
+        full text (use_skill loads that when one applies)."""
+        own = [c for c in self.connectors if c.get("kind") == "skill" and c.get("enabled") and c.get("instructions")]
+        return skill_index(self.plugins.skills(), own)
+
+    def skill_map(self) -> dict:
+        """name -> a function returning the skill's full text, for use_skill."""
+        out = {k: s.body for k, s in self.plugins.skills().items()}
+        for c in self.connectors:
+            if c.get("kind") == "skill" and c.get("enabled") and c.get("instructions"):
+                out[c["name"]] = (lambda t=c["instructions"]: t)
+        return out
+
+    def skill_files(self) -> dict:
+        """skill name -> its folder, for read_skill_file."""
+        return {k: os.path.dirname(s.path) for k, s in self.plugins.skills().items() if s.kind == "skill"}
 
     def m_events_subscribe(self, sessionId=None):
         return {}            # handled by the connection (server/app.py)
 
     def shutdown(self) -> None:
         self._closing.set()
+        self.dev.close()
         self.runner.close()
         self.engine.close()
         for s in self.sessions.values():
@@ -1178,3 +1675,13 @@ class Backend:
         for c in self._mcp.values():
             c.stop()
         self.remote.stop()
+
+
+def model_download(d: dict) -> dict:
+    """A model download (store.py) as the bubble's download manager shows it."""
+    state = {"error": "failed", "verifying": "running"}.get(d["state"], d["state"])
+    return {"id": d["id"], "name": d["file"].split("/")[-1], "source": f"Hugging Face · {d['repo']}",
+            "why": "a model for Alpha's runner", "sizeBytes": int(d.get("totalMb") or 0) * 2**20,
+            "doneBytes": int(d.get("doneMb") or 0) * 2**20, "state": state, "kind": "model",
+            "speedMbS": d.get("speedMbS") or 0.0, "etaS": d.get("etaS"), "note": d.get("note") or "",
+            "error": d.get("error") or "", "verifying": d["state"] == "verifying", "path": d.get("path") or ""}

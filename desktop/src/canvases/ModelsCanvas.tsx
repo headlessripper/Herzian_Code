@@ -1,7 +1,11 @@
+import { useTick } from "@/lib/refresh";
+import { useAutosave, usePersisted } from "@/lib/persist";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { HfFile, HfRepo, LocalModel, ModelDownload, ModelsOverview, RunEstimate, RunSettings, RunStatus } from "@/contract/types";
+import type { HfCard, HfFile, HfRepo, HfSort, LocalModel, ModelDownload, ModelsOverview, RunEstimate, RunSettings, RunStatus } from "@/contract/types";
 import { Icon } from "@/lib/icons";
-import { pickFolder } from "@/native/tauri";
+import { Markdown } from "@/lib/markdown";
+import { openUrl, pickFolder } from "@/native/tauri";
+import { useUi } from "@/store/ui";
 import { Confirm } from "@/overlays/Confirm";
 import { useBackend } from "@/rpc/BackendProvider";
 import { CanvasFrame } from "./CanvasFrame";
@@ -39,12 +43,13 @@ function StatusPill({ st }: { st: RunStatus }) {
 export function ModelsCanvas({ sessionId }: { sessionId: string }) {
   const c = useBackend();
   const [o, setO] = useState<ModelsOverview | null>(null);
-  const [tab, setTab] = useState<Tab>("My models");
-  const [sel, setSel] = useState<string | null>(null);
+  const [tab, setTab] = usePersisted<Tab>("models.tab", "My models", t => (TABS as readonly string[]).includes(t));
+  const [sel, setSel] = usePersisted<string | null>("models.selected", null);
   const [err, setErr] = useState<string | null>(null);
   const [del, setDel] = useState<LocalModel | null>(null);
   const load = useCallback(() => void c.call("models.list", {}).then(setO).catch(e => setErr(String(e?.message ?? e))), [c]);
-  useEffect(load, [load]);
+  const tick = useTick();
+  useEffect(load, [load, tick]);
   useEffect(() => c.onEvent(e => {
     if (e.type === "models.status") setO(x => (x ? { ...x, status: e.status } : x));
     if (e.type === "models.download") {
@@ -202,6 +207,17 @@ function Num({ label, value, onChange, min = 0, max, hint, step }: { label: stri
   );
 }
 
+/** A number that may be left blank (then the model's own default applies). */
+function Opt({ label, value, onChange, step, hint }: { label: string; value: number | null | undefined; onChange: (n: number | null) => void; step?: number; hint?: string }) {
+  return (
+    <label className="rf">
+      <span className="rf-l">{label}{hint && <span className="dim"> · {hint}</span>}</span>
+      <input className="field" type="number" aria-label={label} step={step} placeholder="model default" value={value ?? ""}
+        onChange={e => onChange(e.target.value === "" ? null : Number(e.target.value))} />
+    </label>
+  );
+}
+
 function Pick<T extends string>({ label, value, options, onChange, hint }: { label: string; value: T; options: readonly (T | [T, string])[]; onChange: (v: T) => void; hint?: string }) {
   return (
     <label className="rf">
@@ -228,10 +244,9 @@ function RunForm({ m, st, vram, onStart, onStop, onSaved, onDelete }: {
     return () => clearTimeout(t);
   }, [c, m.path, s]);
   const running = st.model === m.path && (st.state === "running" || st.state === "loading");
-  const dirty = JSON.stringify(s) !== JSON.stringify(m.settings);
-  const save = async () => {
-    try { await c.call("models.settings", { path: m.path, patch: s }); setSaved("Saved"); onSaved(); } catch (e) { setSaved(e instanceof Error ? e.message : String(e)); }
-  };
+  // Saved as you change it: a model always runs as it was last set.
+  useAutosave(s, x => void c.call("models.settings", { path: m.path, patch: x })
+    .then(() => { setSaved("Saved"); onSaved(); }, e => setSaved(e instanceof Error ? e.message : String(e))), 600);
   const reset = async () => { const d = await c.call("models.settings", { path: m.path, reset: true }); setS(d); setSaved("Back to defaults"); onSaved(); };
   const f = est ? fit(est.totalMb, vram) : null;
   const ctxOpts = useMemo(() => CTX.filter(x => !m.trainedContext || x <= m.trainedContext), [m.trainedContext]);
@@ -286,6 +301,15 @@ function RunForm({ m, st, vram, onStart, onStop, onSaved, onDelete }: {
           <Num label="Port" value={s.port} min={1} max={65535} onChange={n => set("port", n)} />
           <Pick label="Load mode" value={s.loadMode} options={[["auto", "Auto"], ["mmap", "Memory-map"], ["mlock", "Lock in RAM"], ["mmap+mlock", "Memory-map + lock"], ["none", "Plain read"]] as const} onChange={v => set("loadMode", v)} />
           <Pick label="Thinking" value={s.reasoning} options={[["deepseek", "Separate the thinking"], ["auto", "Model default"], ["none", "Leave it in the reply"]] as const} onChange={v => set("reasoning", v)} />
+          {m.experts > 0 && <Num label="MoE layers on CPU" value={s.cpuMoe ?? 0} max={m.layers || undefined}
+            hint="keeps experts in RAM so big MoE models fit the GPU" onChange={n => set("cpuMoe", Math.max(0, n))} />}
+          <Opt label="Top-k" value={s.topK} step={1} onChange={v => set("topK", v)} />
+          <Opt label="Top-p" value={s.topP} step={0.05} onChange={v => set("topP", v)} />
+          <Opt label="Min-p" value={s.minP} step={0.01} onChange={v => set("minP", v)} />
+          <Opt label="Repeat penalty" value={s.repeatPenalty} step={0.05} onChange={v => set("repeatPenalty", v)} />
+          <Opt label="Seed" value={s.seed} step={1} onChange={v => set("seed", v)} />
+          <Opt label="RoPE context stretch" value={s.ropeScale} step={0.5} hint="2 = twice the trained context (YaRN)" onChange={v => set("ropeScale", v)} />
+          <label className="row mdl-toggle rf"><input type="checkbox" checked={s.kvOffload !== false} onChange={e => set("kvOffload", e.target.checked)} /><span>KV cache on the GPU</span></label>
           <label className="row mdl-toggle rf"><input type="checkbox" checked={s.fit} onChange={e => set("fit", e.target.checked)} /><span>Fit unset options to memory</span></label>
           {m.vision && <label className="row mdl-toggle rf"><input type="checkbox" checked={s.vision} onChange={e => set("vision", e.target.checked)} /><span>Load the vision projector</span></label>}
           <label className="rf wide">
@@ -301,7 +325,6 @@ function RunForm({ m, st, vram, onStart, onStop, onSaved, onDelete }: {
               <button type="button" className="btn sm" onClick={onStop}><Icon name="stop" size={14} /> Eject</button>
             </>
           : <button type="button" className="btn sm pri" onClick={() => onStart(s)}><Icon name="play" size={14} /> Load model</button>}
-        <button type="button" className="btn sm" disabled={!dirty} onClick={() => void save()}>Save</button>
         <button type="button" className="btn sm ghost" onClick={() => void reset()}>Reset</button>
         {onDelete && <button type="button" className="btn sm ghost" style={{ marginLeft: "auto", color: "var(--bad)" }} onClick={onDelete}><Icon name="trash" size={14} /> Delete</button>}
       </div>
@@ -311,83 +334,212 @@ function RunForm({ m, st, vram, onStart, onStop, onSaved, onDelete }: {
   );
 }
 
+const SORTS: [HfSort, string][] = [["trending", "Trending"], ["downloads", "Most downloaded"], ["likes", "Most liked"], ["newest", "Newest"]];
+const count = (n: number) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${Math.round(n / 1e3)}k` : String(n));
+export const eta = (s?: number | null) => (s == null ? "" : s < 60 ? `${s}s left` : s < 3600 ? `${Math.round(s / 60)} min left` : `${(s / 3600).toFixed(1)} h left`);
+
+/** The person's Hugging Face token: kept in the OS credential store, opens gated models and lifts rate limits. */
+function HfToken() {
+  const c = useBackend();
+  const [has, setHas] = useState<boolean | null>(null);
+  const [v, setV] = useState("");
+  const [open, setOpen] = useState(false);
+  const tick = useTick();
+  useEffect(() => { void c.call("settings.get", {}).then(x => setHas(!!x["hasKey.huggingface"])).catch(() => setHas(false)); }, [c, tick]);
+  const save = (value: string) => void c.call("settings.set", { key: "apiKey.huggingface", value }).then(() => { setHas(!!value); setV(""); setOpen(false); }).catch(() => {});
+  if (has && !open) return (
+    <span className="row" style={{ gap: 8 }}>
+      <span className="tag g" role="status" aria-label="Hugging Face token connected"><Icon name="check" size={12} /> Hugging Face token</span>
+      <button type="button" className="btn sm ghost" onClick={() => save("")}>Remove</button>
+    </span>
+  );
+  if (!open) return <button type="button" className="btn sm ghost" onClick={() => setOpen(true)}>Add Hugging Face token</button>;
+  return (
+    <form className="row" style={{ gap: 6 }} onSubmit={e => { e.preventDefault(); if (v.trim()) save(v.trim()); }}>
+      <input className="field" type="password" aria-label="Hugging Face token" placeholder="hf_… (read access is enough)" value={v} onChange={e => setV(e.target.value)} style={{ width: 230 }} autoFocus />
+      <button type="submit" className="btn sm pri" disabled={!v.trim()}>Save</button>
+      <button type="button" className="btn sm ghost" onClick={() => setOpen(false)}>Cancel</button>
+    </form>
+  );
+}
+
+/** Discover: Alpha's model store. Browse Hugging Face by what's trending, popular, loved or new, as a grid of cards; open one
+ * for its details in an overlay: the model card on the left, every quantization (the one that fits this GPU marked) on the
+ * right. Downloads go through the bubble's download manager, with pause, resume, auto-reconnect and a checksum. */
 function Discover({ vram, downloads, act, onLocal }: { vram: number; downloads: ModelDownload[]; act: (f: () => Promise<unknown>) => Promise<void>; onLocal: () => void }) {
   const c = useBackend();
-  const [q, setQ] = useState("");
+  const [q, setQ] = usePersisted("models.query", "");
+  const [sort, setSort] = usePersisted<HfSort>("models.sort", "trending", x => SORTS.some(([k]) => k === x));
+  const [vision, setVision] = usePersisted("models.vision", false);
+  const [fits, setFits] = usePersisted("models.fits", false);
   const [repos, setRepos] = useState<HfRepo[] | null>(null);
-  const [repo, setRepo] = useState<string | null>(null);
-  const [files, setFiles] = useState<HfFile[] | null>(null);
+  const [repo, setRepo] = usePersisted<string | null>("models.repo", null);
   const [busy, setBusy] = useState(false);
-  const search = (query: string) => { setBusy(true); void act(() => c.call("models.search", { query }).then(setRepos)).finally(() => setBusy(false)); };
-  const open = (r: string) => { setRepo(r); setFiles(null); void act(() => c.call("models.files", { repo: r }).then(setFiles)); };
-  const live = downloads.filter(d => d.state === "running" || d.state === "error");
-  const done = downloads.filter(d => d.state === "done");
+  const run = (query: string) => {
+    setBusy(true);
+    void act(() => c.call("models.search", { query, sort, vision }).then(setRepos)).finally(() => setBusy(false));
+  };
+  useEffect(() => { run(q.trim()); }, [sort, vision]);   // eslint-disable-line react-hooks/exhaustive-deps
+  const active = downloads.filter(d => d.state === "running" || d.state === "paused" || d.state === "verifying").length;
   return (
-    <div className="col models-col">
-      <form className="row" style={{ gap: 8 }} onSubmit={e => { e.preventDefault(); search(q.trim()); }}>
+    <div className="col models-col mdl-store">
+      <form className="row" style={{ gap: 8 }} onSubmit={e => { e.preventDefault(); run(q.trim()); }}>
         <span className="field row grow" style={{ gap: 8, alignItems: "center" }}>
           <Icon name="search" size={15} />
           <input aria-label="Search Hugging Face" placeholder="Search Hugging Face for GGUF models: qwen, llama, gemma, coder…" value={q} onChange={e => setQ(e.target.value)}
             style={{ border: 0, outline: 0, background: "transparent", color: "inherit", font: "inherit", flex: 1 }} />
         </span>
-        <button type="submit" className="btn sm pri" disabled={busy}>{busy ? "Searching…" : "Search"}</button>
+        <button type="submit" className="btn sm pri" aria-label="Search" disabled={busy}>{busy ? "Searching…" : "Search"}</button>
       </form>
-      {(live.length > 0 || done.length > 0) && (
-        <div className="col" style={{ gap: 8 }}>
-          <span className="label">Downloads</span>
-          {[...live, ...done].map(d => (
-            <div key={d.id} className="mdl-dl">
-              <Icon name={d.state === "done" ? "check" : "download"} size={15} />
-              <span className="col grow" style={{ gap: 4, minWidth: 0 }}>
-                <span className="row" style={{ gap: 8 }}><b style={{ fontSize: 13 }}>{d.file}</b><span className="dim mono" style={{ fontSize: 11.5 }}>{d.repo}</span></span>
-                {d.state === "running" && <div className="bar"><i style={{ width: `${Math.round((d.doneMb / Math.max(1, d.totalMb)) * 100)}%` }} /></div>}
-                <span className="muted" style={{ fontSize: 12 }}>{d.state === "error" ? d.error : d.state === "done" ? "Downloaded" : `${gb(d.doneMb)} of ${gb(d.totalMb)}`}</span>
+      <div className="row wrap" style={{ gap: 6, alignItems: "center" }}>
+        <span role="tablist" aria-label="Sort models" className="row wrap" style={{ gap: 6 }}>
+          {SORTS.map(([k, label]) => (
+            <button key={k} type="button" role="tab" aria-selected={sort === k} className={`btn sm${sort === k ? " pri" : " ghost"}`} onClick={() => setSort(k)}>{label}</button>
+          ))}
+        </span>
+        <button type="button" aria-pressed={vision} className={`btn sm${vision ? " pri" : " ghost"}`} onClick={() => setVision(!vision)}>Sees images</button>
+        <button type="button" aria-pressed={fits} className={`btn sm${fits ? " pri" : " ghost"}`} onClick={() => setFits(!fits)} disabled={!vram}>Fits my GPU</button>
+        <span className="grow" />
+        {active > 0 && (
+          <button type="button" className="btn sm ghost" onClick={() => useUi.getState().set({ panel: "downloads" })}>
+            <Icon name="download" size={14} /> {active} downloading
+          </button>
+        )}
+        <HfToken />
+      </div>
+      <div className="mdl-grid" role="list" aria-label="Hugging Face models">
+        {repos == null && <div className="muted" style={{ fontSize: 13 }}>Reading Hugging Face…</div>}
+        {repos?.length === 0 && <div className="muted">No GGUF models match.</div>}
+        {repos?.map(r => {
+          const [org, name] = r.repo.split("/");
+          return (
+            <button key={r.repo} role="listitem" type="button" className={`mdl-repo${repo === r.repo ? " on" : ""}`} onClick={() => setRepo(r.repo)}>
+              <span className="row" style={{ gap: 8, width: "100%", alignItems: "flex-start" }}>
+                <span className="mdl-avatar" aria-hidden>{(name ?? org).slice(0, 1).toUpperCase()}</span>
+                <span className="col grow" style={{ gap: 2, minWidth: 0 }}>
+                  <b className="mdl-repo-name">{name}</b>
+                  <span className="dim mono" style={{ fontSize: 11.5 }}>{org}</span>
+                </span>
+                {r.params && <span className="cx">{r.params}</span>}
               </span>
-              {d.state === "running" && <button type="button" className="btn sm ghost" aria-label={`Cancel ${d.file}`} onClick={() => void act(() => c.call("models.cancel", { id: d.id }))}>Cancel</button>}
-              {d.state === "done" && <button type="button" className="btn sm" onClick={onLocal}>Open in My models</button>}
-            </div>
-          ))}
-        </div>
-      )}
-      <div className="mdl-discover">
-        <div className="col" style={{ gap: 6, minWidth: 0 }}>
-          {repos == null && <div className="muted" style={{ fontSize: 13 }}>Search for a model family to see the GGUF builds people publish. Bigger files are smarter and slower; Q4_K_M is a good default.</div>}
-          {repos?.length === 0 && <div className="muted">No GGUF models match.</div>}
-          {repos?.map(r => (
-            <button key={r.repo} type="button" className={`mdl-repo${repo === r.repo ? " on" : ""}`} onClick={() => open(r.repo)}>
-              <b>{r.repo.split("/")[1]}</b>
-              <span className="dim mono" style={{ fontSize: 11.5 }}>{r.repo.split("/")[0]}</span>
-              <span className="muted" style={{ fontSize: 11.5 }}>{r.downloads.toLocaleString()} downloads · {r.likes} likes</span>
+              <span className="row wrap" style={{ gap: 6 }}>
+                {r.vision && <span className="tag g">vision</span>}
+                {r.gated && <span className="tag a">gated</span>}
+                {r.task && !r.vision && <span className="cx">{r.task}</span>}
+              </span>
+              <span className="muted mdl-repo-stats">↓ {count(r.downloads)} · ♥ {count(r.likes)}{r.updated ? ` · ${r.updated.slice(0, 10)}` : ""}</span>
             </button>
-          ))}
-        </div>
-        {repo && (
-          <div className="col" style={{ gap: 6, minWidth: 0 }}>
-            <span className="label">{repo}</span>
+          );
+        })}
+      </div>
+      {repo && <ModelDetail repo={repo} vram={vram} fits={fits} downloads={downloads} act={act} onClose={() => setRepo(null)}
+        onLocal={() => { setRepo(null); onLocal(); }} />}
+    </div>
+  );
+}
+
+/** One Hugging Face model, in its own overlay: the rendered model card on the left, its builds to download on the right. */
+function ModelDetail({ repo, vram, fits, downloads, act, onClose, onLocal }: {
+  repo: string; vram: number; fits: boolean; downloads: ModelDownload[]; act: (f: () => Promise<unknown>) => Promise<void>;
+  onClose: () => void; onLocal: () => void;
+}) {
+  const c = useBackend();
+  const [card, setCard] = useState<HfCard | null>(null);
+  const [cardErr, setCardErr] = useState(false);
+  const [files, setFiles] = useState<HfFile[] | null>(null);
+  useEffect(() => {
+    setCard(null); setFiles(null); setCardErr(false);
+    void c.call("models.card", { repo }).then(setCard).catch(() => setCardErr(true));
+    void act(() => c.call("models.files", { repo }).then(setFiles));
+  }, [repo]);   // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    useUi.setState(s => ({ modals: s.modals + 1 }));      // the browser webview steps aside while this is up
+    return () => useUi.setState(s => ({ modals: Math.max(0, s.modals - 1) }));
+  }, []);
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  }, [onClose]);
+  const shownFiles = files?.filter(f => !fits || f.mmproj || f.sizeMb + 1024 <= vram);
+  const web = `https://huggingface.co/${repo}`;
+  const download = (file: string) => void act(() => c.call("models.download", { repo, file }).then(() => useUi.getState().set({ panel: "downloads" })));
+  return (
+    <>
+      <div className="scrim" onClick={onClose} />
+      <div className="modal mdl-detail" role="dialog" aria-modal="true" aria-label={repo}>
+        <header className="mdl-detail-head">
+          <span className="mdl-avatar lg" aria-hidden>{(repo.split("/")[1] ?? repo).slice(0, 1).toUpperCase()}</span>
+          <span className="col grow" style={{ gap: 4, minWidth: 0 }}>
+            <span className="row wrap" style={{ gap: 8, alignItems: "center" }}>
+              <b className="mdl-detail-title">{repo.split("/")[1]}</b>
+              <span className="dim mono" style={{ fontSize: 12 }}>{repo.split("/")[0]}</span>
+            </span>
+            <span className="row wrap" style={{ gap: 6 }}>
+              {card?.license && <span className="cx">{card.license}</span>}
+              {card?.gated && <span className="tag a">gated: accept its terms on Hugging Face</span>}
+              {card && <span className="cx">↓ {count(card.downloads)} · ♥ {count(card.likes)}</span>}
+            </span>
+          </span>
+          <button type="button" className="btn sm ghost" onClick={() => void openUrl(web)}><Icon name="external" size={14} /> Hugging Face</button>
+          <button type="button" className="btn sm ghost icon" aria-label="Close" onClick={onClose}><Icon name="x" size={16} /></button>
+        </header>
+        <div className="mdl-detail-body">
+          <section className="mdl-detail-card" aria-label="Model card">
+            {card == null && !cardErr && <span className="muted">Reading the model card…</span>}
+            {cardErr && <span className="muted">This model has no card on Hugging Face.</span>}
+            {card && (card.readme
+              ? <Markdown text={card.readme} base={`${web}/blob/main/`} imgBase={`${web}/resolve/main/`} onLink={u => void openUrl(u)} />
+              : <span className="muted">This model has no card on Hugging Face.</span>)}
+          </section>
+          <aside className="mdl-detail-side" aria-label="Downloads for this model">
+            {card && (
+              <div className="mdl-facts">
+                {card.paramsB != null && <span><i>Parameters</i><b>{card.paramsB}B</b></span>}
+                {card.arch && <span><i>Architecture</i><b>{card.arch}</b></span>}
+                {card.context > 0 && <span><i>Trained context</i><b>{k(card.context)}</b></span>}
+                {card.base && <span><i>Based on</i><b title={card.base}>{card.base}</b></span>}
+              </div>
+            )}
+            <span className="label">Builds{vram ? ` · your GPU has ${gb(vram)}` : ""}</span>
             {files == null && <span className="muted">Reading the repository…</span>}
-            {files?.length === 0 && <span className="muted">No GGUF files in this repository.</span>}
-            {files?.map(f => {
+            {shownFiles?.length === 0 && <span className="muted">{fits ? "Nothing here fits your GPU." : "No GGUF files in this repository."}</span>}
+            {shownFiles?.map(f => {
               const ft = fit(f.sizeMb + 1024, vram);
               const got = downloads.find(d => d.repo === repo && d.file === f.file && d.state !== "cancelled" && d.state !== "error");
+              const have = f.local || got?.state === "done";
+              const pct = got ? Math.round((got.doneMb / Math.max(1, got.totalMb)) * 100) : 0;
+              const name = f.file.split("/").pop()!;
               return (
-                <div key={f.file} className="mdl-file-row">
-                  <span className="col grow" style={{ gap: 3, minWidth: 0 }}>
-                    <span className="mono" style={{ fontSize: 12.5, overflow: "hidden", textOverflow: "ellipsis" }} title={f.file}>{f.file.split("/").pop()}</span>
-                    <span className="row wrap" style={{ gap: 6 }}>
-                      {f.quant && <span className="cx">{f.quant}</span>}
-                      <span className="cx">{gb(f.sizeMb)}{f.parts.length > 1 ? ` in ${f.parts.length} parts` : ""}</span>
-                      {f.mmproj ? <span className="tag g">vision projector</span> : <span className={`tag ${ft.tone}`}>{ft.text}</span>}
-                    </span>
+                <div key={f.file} className={`mdl-build${f.best ? " best" : ""}`} role="group" aria-label={name}>
+                  <span className="row" style={{ gap: 8, minWidth: 0 }}>
+                    <b className="mdl-build-quant">{f.quant || (f.mmproj ? "projector" : "GGUF")}</b>
+                    <span className="grow" />
+                    <span className="mono dim" style={{ fontSize: 12 }}>{gb(f.sizeMb)}{f.parts.length > 1 ? ` · ${f.parts.length} parts` : ""}</span>
                   </span>
-                  <button type="button" className="btn sm" aria-label={`Download ${f.file}`} disabled={!!got}
-                    onClick={() => void act(() => c.call("models.download", { repo, file: f.file }))}><Icon name="download" size={14} /> {got ? (got.state === "done" ? "Downloaded" : "Downloading") : "Download"}</button>
+                  <span className="mono mdl-build-file" title={f.file}>{name}</span>
+                  <span className="row wrap" style={{ gap: 6 }}>
+                    {f.best && <span className="tag g" title="The largest build that leaves room for the context on your GPU">★ Best for your GPU</span>}
+                    {f.mmproj ? <span className="tag g">vision projector</span> : <span className={`tag ${ft.tone}`}>{ft.text}</span>}
+                  </span>
+                  {got && got.state !== "done" && (
+                    <span className="col" style={{ gap: 4 }}>
+                      <div className={`bar${got.state === "paused" ? " paused" : ""}`}><i style={{ width: `${pct}%` }} /></div>
+                      <span className="muted" style={{ fontSize: 11.5 }}>{got.state === "paused" ? `Paused at ${pct}%` : got.state === "verifying" ? "Checking the file…" : `${pct}%${got.speedMbS ? ` · ${got.speedMbS} MB/s` : ""}${got.etaS != null ? ` · ${eta(got.etaS)}` : ""}`}</span>
+                    </span>
+                  )}
+                  {have
+                    ? <button type="button" className="btn sm" onClick={onLocal}><Icon name="check" size={14} /> Open in My models</button>
+                    : got
+                      ? <button type="button" className="btn sm ghost" onClick={() => useUi.getState().set({ panel: "downloads" })}><Icon name="download" size={14} /> In downloads</button>
+                      : <button type="button" className={`btn sm${f.best ? " pri" : ""}`} aria-label={`Download ${f.file}`} onClick={() => download(f.file)}><Icon name="download" size={14} /> Download</button>}
                 </div>
               );
             })}
-          </div>
-        )}
+          </aside>
+        </div>
       </div>
-    </div>
+    </>
   );
 }
 

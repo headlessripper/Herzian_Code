@@ -59,13 +59,13 @@ pub fn run() {
     })
     .invoke_handler(tauri::generate_handler![
       folders::folders_list, folders::folders_add, folders::folders_set_access, folders::folders_remove, folders::folders_pin,
-      fs::fs_tree, fs::fs_read, fs::fs_reveal, fs::fs_export,
+      fs::fs_tree, fs::fs_read, fs::fs_write, fs::fs_reveal, fs::fs_export,
       pty::pty_open, pty::pty_write, pty::pty_resize, pty::pty_close,
       browser::browser_open, browser::browser_navigate, browser::browser_bounds, browser::browser_history, browser::browser_hide, browser::browser_close,
       hw::bridge_hardware, awake::bridge_keep_awake,
       downloads::download_start, downloads::download_cancel, downloads::download_reveal, downloads::download_open,
-      shot::shot_targets, shot::shot_capture, shot::shot_save, notify::notify_send,
-      sidecar::sidecar_status,
+      shot::shot_targets, shot::shot_capture, shot::shot_save, shot::shot_bytes, notify::notify_send,
+      sidecar::sidecar_status, sidecar::sidecar_restart,
     ])
     .build(tauri::generate_context!())
     .expect("error while building Alpha Code")

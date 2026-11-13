@@ -31,3 +31,15 @@ test("a pane in its own window has its controls", async () => {
     await waitFor(() => expect(win.minimize).toHaveBeenCalled());
   } finally { window.history.replaceState(null, "", "/"); }
 });
+
+test("the bubble keeps the window's controls in a Window sub-bubble of their own", async () => {
+  renderApp();
+  await screen.findAllByText("CSV importer: quoted newlines");
+  const bubble = screen.getByRole("button", { name: /Alpha Code bubble/ });
+  fireEvent.keyDown(bubble, { key: "Enter" });
+  const sub = await screen.findByRole("button", { name: "Window" });
+  expect(screen.queryByRole("button", { name: "Minimize" })).toBeNull();
+  fireEvent.click(sub);
+  fireEvent.click(await screen.findByRole("button", { name: "Minimize" }));
+  await waitFor(() => expect(win.minimize).toHaveBeenCalled());
+});

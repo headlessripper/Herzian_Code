@@ -1,12 +1,13 @@
 import { create } from "zustand";
 import { env } from "@/lib/env";
+import { readPersisted, writePersisted } from "@/lib/persist";
 
 export type Route =
   | { view: "session"; id: string }
   | { view: "new" }
   | { view: "agents" | "memory" | "tools" | "models"; sessionId: string };
 export type PaneId = "terminal" | "changes" | "browser" | "files" | "tasks" | "sidechat";
-export type SettingsTab = "code" | "notifications" | "capabilities" | "alpha" | "customize" | "appearance";
+export type SettingsTab = "code" | "notifications" | "capabilities" | "alpha" | "customize" | "developer" | "environment" | "appearance";
 export type BubblePanel = "pc" | "downloads" | "bridge" | "tasks";
 /** The side panels Nate can fold away: the sessions list, the pane dock, a canvas inspector. */
 export type Collapsible = "sidebar" | "dock" | "inspector";
@@ -21,10 +22,12 @@ interface UiState {
   activePane: PaneId;
   split: PaneId | null;
   settingsTab: SettingsTab | null;
-  overlay: "screenshot" | "cortex" | "help" | "tools" | null;
+  overlay: "screenshot" | "camera" | "cortex" | "help" | "tools" | null;
   /** Alpha asked for a screenshot: which session, and in its words. */
-  shotAsk: { sessionId: string; text: string } | null;
+  shotAsk: { sessionId: string; text: string; pictureId?: string } | null;
   panel: BubblePanel | null;
+  /** The bubble's fan is out: the browser webview (a native layer above the page) steps aside for it. */
+  bubbleOpen: boolean;
   attachments: string[];
   /** Open modal dialogs; the browser webview hides while any is up so it never covers one. */
   modals: number;
@@ -36,6 +39,8 @@ interface UiState {
   narrow: Record<Collapsible, boolean>;
   /** Whose memory the Memory canvas shows: everything, or what Alpha knows about Nate. */
   memoryScope: "all" | "me";
+  /** The dock fills the session's whole work area (the conversation hides until it is restored). */
+  dockMax: boolean;
   go(r: Route): void;
   set(p: Partial<Omit<UiState, "go" | "set" | "toggle" | "fit">>): void;
   /** Fold or unfold a side panel (flip when `value` is left out); remembered across launches. */
@@ -54,9 +59,11 @@ export const initialUi = {
   overlay: null,
   shotAsk: null,
   panel: null,
+  bubbleOpen: false,
   attachments: [] as string[],
   modals: 0,
   memoryScope: "all" as "all" | "me",
+  dockMax: false,
   collapsed: { sidebar: false, dock: false, inspector: false } as Record<Collapsible, boolean>,
   pinned: {} as Partial<Record<Collapsible, boolean>>,
   narrow: { sidebar: false, dock: false, inspector: false } as Record<Collapsible, boolean>,
@@ -77,8 +84,17 @@ function savePinned(p: Partial<Record<Collapsible, boolean>>) {
 const resolve = (pinned: Partial<Record<Collapsible, boolean>>, narrow: Record<Collapsible, boolean>) =>
   Object.fromEntries(PANELS.map(p => [p, pinned[p] ?? narrow[p]])) as Record<Collapsible, boolean>;
 
+/** What the window was showing when the app last closed: the page, the panes and the memory scope. */
+type Kept = Pick<UiState, "route" | "dock" | "activePane" | "split" | "memoryScope">;
+const KEPT: (keyof Kept)[] = ["route", "dock", "activePane", "split", "memoryScope"];
+function kept(): Partial<Kept> {
+  const k = readPersisted<Partial<Kept>>("ui", {});
+  return k && typeof k === "object" && (!k.route || typeof k.route.view === "string") ? k : {};
+}
+
 export const useUi = create<UiState>((set, get) => ({
   ...initialUi,
+  ...kept(),
   pinned: loadPinned(),
   collapsed: resolve(loadPinned(), initialUi.narrow),
   go: r => set({ route: r, autoRouted: true }),
@@ -104,3 +120,8 @@ export const useUi = create<UiState>((set, get) => ({
 export function routeSessionId(r: Route): string | null {
   return r.view === "session" ? r.id : r.view === "new" ? null : r.sessionId;
 }
+
+// Saved as it changes, so the app opens where it was left.
+useUi.subscribe((s, prev) => {
+  if (KEPT.some(k => s[k] !== prev[k])) writePersisted("ui", Object.fromEntries(KEPT.map(k => [k, s[k]])));
+});

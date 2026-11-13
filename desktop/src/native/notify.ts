@@ -69,8 +69,9 @@ export function useNotifications() {
       if (e.type !== "notify") return;
       const settings: Settings = { ...DEFAULTS, ...useSettings.getState().values };
       if (e.screenshot && settings["bridge.screenshots"] !== false && settings["bridge.screenshots"] !== "off") {
-        useUi.getState().set({ overlay: "screenshot", shotAsk: { sessionId: e.sessionId, text: e.body } });
+        useUi.getState().set({ overlay: "screenshot", shotAsk: { sessionId: e.sessionId, text: e.body, pictureId: e.pictureId } });
       }
+      if (e.camera) useUi.getState().set({ overlay: "camera", shotAsk: { sessionId: e.sessionId, text: e.body, pictureId: e.pictureId } });
       if (shouldNotify(e, { focused: document.hasFocus(), settings })) {
         playChime(settings["notify.sound"] ?? "Soft chime");
         pending = e.sessionId;

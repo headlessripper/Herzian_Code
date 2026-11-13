@@ -4,6 +4,7 @@ import { useBackend } from "@/rpc/BackendProvider";
 import { useSessions } from "@/store/sessions";
 import { useUi } from "@/store/ui";
 import { answerAsk } from "./answer";
+import { AttachmentList } from "./Attachments";
 import { Rich, TurnAsk, TurnDecision, TurnLearned, TurnShell, TurnTool } from "./Turns";
 
 type Block = { kind: "user"; turn: Extract<Turn, { kind: "user" }> } | { kind: "alpha"; step: number; turns: Turn[] };
@@ -74,7 +75,10 @@ export function Conversation({ session, footer, onScrolled }: { session: Session
       onScroll={e => { const el = e.currentTarget; stuck.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40; onScrolled?.(el.scrollTop > 24); }}>
       {blocks(session.turns).map((b, i) => b.kind === "user" ? (
         <TurnShell key={b.turn.id} className="turn-user" onFork={() => void fork(b.turn.id)}>
-          <div className="mu">{b.turn.text}</div>
+          <div className="mu">
+            {b.turn.attachments?.length ? <AttachmentList paths={b.turn.attachments} label="Attached" /> : null}
+            {b.turn.text}
+          </div>
         </TurnShell>
       ) : (
         <TurnShell key={b.turns[0].id} className="turn-alpha" onFork={() => void fork(b.turns[b.turns.length - 1].id)}>

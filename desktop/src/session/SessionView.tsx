@@ -16,6 +16,7 @@ export function SessionView({ id }: { id: string }) {
   const c = useBackend();
   const s = useSessions(st => st.open[id]);
   const setUi = useUi(st => st.set);
+  const dockMax = useUi(st => st.dockMax);
   const [record, setRecord] = useState(false);
   const [landing, setLanding] = useState(false);
   const [scrolled, setScrolled] = useState(false);              // the chat is scrolled: the mission folds to one line
@@ -42,7 +43,7 @@ export function SessionView({ id }: { id: string }) {
     <>
       <TopBar session={s} onLand={() => setLanding(true)} />
       <div className="row work" style={{ flex: 1, minHeight: 0, alignItems: "stretch", gap: 0 }}>
-        <main className="col session-main" style={{ flex: 1, minHeight: 0, position: "relative" }}>
+        <main className="col session-main" style={{ flex: 1, minHeight: 0, position: "relative", display: dockMax ? "none" : undefined }}>
           <MissionBar sessionId={id} m={s.mission} done={done} onOpen={() => setRecord(r => !r)}
             compact={folded ?? scrolled} onFold={setFolded} />
           <Conversation session={s} footer={doneActions} onScrolled={setScrolled} />

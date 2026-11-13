@@ -4,12 +4,14 @@ import { env } from "@/lib/env";
 import { Icon } from "@/lib/icons";
 import { bridgeHardware } from "@/native/hw";
 import { foldersAdd, foldersList, foldersRemove, foldersSetAccess, type Access, type Folder } from "@/native/folders";
-import { DesktopOnly } from "@/native/tauri";
+import { DesktopOnly, pickFolder } from "@/native/tauri";
+import { writePersisted } from "@/lib/persist";
 import { Confirm } from "@/overlays/Confirm";
 import { useBackend } from "@/rpc/BackendProvider";
 import { useSessions } from "@/store/sessions";
 import { useUi } from "@/store/ui";
 import { ago, usePoll } from "./live";
+import { MachineView } from "./MachineView";
 import { PanelFrame } from "./PanelFrame";
 
 const RANK: Record<Access, number> = { read: 0, edit: 1, run: 2 };
@@ -30,7 +32,26 @@ export function ThisPcPanel({ side, top, onClose }: { side: "left" | "right"; to
   const [asking, setAsking] = useState<Folder | null>(null);
   const [pruning, setPruning] = useState(false);
   const [note, setNote] = useState("");
-  const [tab, setTab] = useState<"projects" | "folders">("projects");
+  const [tab, setTab] = useState<"projects" | "folders" | "machine">("projects");
+  // Clone: a URL (or owner/name), the folder it goes in, then git clone; the new folder is added with Edit access.
+  const [cloning, setCloning] = useState(false);
+  const [url, setUrl] = useState("");
+  const [into, setInto] = useState("");
+  const [cloneBusy, setCloneBusy] = useState(false);
+  const [cloneErr, setCloneErr] = useState("");
+  const clone = async () => {
+    if (!url.trim()) return;
+    setCloneBusy(true); setCloneErr("");
+    try {
+      const r = await c.call("projects.clone", { url: url.trim(), ...(into ? { into } : {}) });
+      try { setFolders(await foldersAdd(r.path, "edit")); } catch (e) { fail(e); }
+      writePersisted("new.project", r.path);
+      setCloning(false); setUrl(""); setNote(`Cloned ${r.name} into ${r.path}`);
+      go({ view: "new" }); onClose();
+    } catch (e) {
+      setCloneErr(e instanceof Error ? e.message : String(e));
+    } finally { setCloneBusy(false); }
+  };
 
   const fail = useCallback((e: unknown) => { if (e instanceof DesktopOnly) setDesktopOnly(true); }, []);
   useEffect(() => {
@@ -62,6 +83,7 @@ export function ThisPcPanel({ side, top, onClose }: { side: "left" | "right"; to
       <nav className="seg sm" aria-label="This PC view">
         <button type="button" className={tab === "projects" ? "on" : ""} aria-pressed={tab === "projects"} onClick={() => setTab("projects")}>Projects</button>
         <button type="button" className={tab === "folders" ? "on" : ""} aria-pressed={tab === "folders"} onClick={() => setTab("folders")}>Folders &amp; access</button>
+        <button type="button" className={tab === "machine" ? "on" : ""} aria-pressed={tab === "machine"} onClick={() => setTab("machine")}>This machine</button>
       </nav>
 
       {tab === "projects" && (
@@ -109,6 +131,8 @@ export function ThisPcPanel({ side, top, onClose }: { side: "left" | "right"; to
         </>
       )}
 
+      {tab === "machine" && <MachineView />}
+
       {tab === "folders" && (
         <>
           {desktopOnly && <div className="muted" style={{ fontSize: 12.5 }}>Folders open in the desktop app only.</div>}
@@ -130,8 +154,20 @@ export function ThisPcPanel({ side, top, onClose }: { side: "left" | "right"; to
 
       <div className="row">
         <button className="btn sm" type="button" onClick={() => foldersAdd("", "read").then(f => { setFolders(f); setTab("folders"); }).catch(fail)}><Icon name="folder" size={14} /> Open a folder</button>
-        <button className="btn sm" type="button" onClick={() => { go({ view: "new" }); onClose(); }}><Icon name="github" size={14} /> Clone</button>
+        <button className="btn sm" type="button" aria-expanded={cloning} onClick={() => setCloning(v => !v)}><Icon name="github" size={14} /> Clone</button>
       </div>
+      {cloning && (
+        <form className="clone-form col" aria-label="Clone a repository" onSubmit={e => { e.preventDefault(); void clone(); }}>
+          <input className="field" autoFocus aria-label="Repository URL" placeholder="https://github.com/owner/name or owner/name" value={url}
+            onChange={e => setUrl(e.target.value)} spellCheck={false} />
+          <div className="row" style={{ gap: 6 }}>
+            <span className="mono dim ellipsis" style={{ flex: 1, fontSize: 12 }} title={into || "Documents"}>into {into || "Documents"}</span>
+            <button type="button" className="btn sm ghost" onClick={() => void pickFolder().then(p => { if (p) setInto(p); }).catch(fail)}>Choose folder</button>
+            <button type="submit" className="btn sm pri" disabled={!url.trim() || cloneBusy}>{cloneBusy ? "Cloning…" : "Clone"}</button>
+          </div>
+          {cloneErr && <div className="tag r" role="alert">{cloneErr}</div>}
+        </form>
+      )}
       {asking && (
         <Confirm title={`Let Alpha run commands in ${base(asking.path)}?`} confirmLabel="Allow running"
           onCancel={() => setAsking(null)}

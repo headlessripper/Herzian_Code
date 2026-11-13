@@ -13,7 +13,7 @@ use serde::Serialize;
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager, State, Window};
 
-use crate::folders::{check_in, Access, Folder, Folders};
+use crate::folders::{check_in, Access, Folder};
 
 const GIT_BASH: &str = "C:\\Program Files\\Git\\bin\\bash.exe";
 /// Bytes per read from a PTY.
@@ -141,9 +141,12 @@ pub fn spawn(
 static NEXT: AtomicU64 = AtomicU64::new(1);
 
 #[tauri::command]
-pub fn pty_open(app: AppHandle, window: Window, state: State<'_, Ptys>, cwd: String, shell: String, cols: u16, rows: u16,
+pub async fn pty_open(app: AppHandle, window: Window, state: State<'_, Ptys>, cwd: String, shell: String, cols: u16, rows: u16,
   on_event: Channel<PtyEvent>) -> Result<String, String> {
-  let folders = app.state::<Folders>().0.lock().map_err(|e| e.to_string())?.clone();
+  let folders = crate::folders::terminal_roots(&app);
+  // A folder that is gone, relative or a project name opens the terminal in the person's home instead of failing.
+  let home = app.path().home_dir().ok().map(|h| h.to_string_lossy().into_owned()).unwrap_or_default();
+  let cwd = if !cwd.is_empty() && std::path::Path::new(&cwd).is_absolute() && std::path::Path::new(&cwd).is_dir() { cwd } else { home };
   let id = format!("t{}", NEXT.fetch_add(1, Ordering::SeqCst));
   // Output goes over a channel the window made before calling: an event emitted before its listener
   // attached would be dropped, and ConPTY waits on the reply to its first cursor query.
@@ -163,17 +166,17 @@ fn with<R>(state: &State<'_, Ptys>, id: &str, f: impl FnOnce(&mut PtyEntry) -> R
 }
 
 #[tauri::command]
-pub fn pty_write(state: State<'_, Ptys>, id: String, data: String) -> Result<(), String> {
+pub async fn pty_write(state: State<'_, Ptys>, id: String, data: String) -> Result<(), String> {
   with(&state, &id, |e| e.write(&data))
 }
 
 #[tauri::command]
-pub fn pty_resize(state: State<'_, Ptys>, id: String, cols: u16, rows: u16) -> Result<(), String> {
+pub async fn pty_resize(state: State<'_, Ptys>, id: String, cols: u16, rows: u16) -> Result<(), String> {
   with(&state, &id, |e| e.resize(cols, rows))
 }
 
 #[tauri::command]
-pub fn pty_close(state: State<'_, Ptys>, id: String) -> Result<(), String> {
+pub async fn pty_close(state: State<'_, Ptys>, id: String) -> Result<(), String> {
   let e = state.0.lock().map_err(|e| e.to_string())?.remove(&id);
   if let Some(e) = e {
     e.close();

@@ -43,7 +43,7 @@ export function Banner() {
 
   if (state === "open" && stage === "ready") return null;
   if (state === "open") return <BootOverlay title="Booting Alpha" detail={stage ? `${stage[0].toUpperCase()}${stage.slice(1)}…` : "Waking up…"} />;
-  if (side?.error) return <BootOverlay failed title="Alpha couldn't start" detail={`Alpha's backend could not start: ${side.error}.` + (side.log ? ` Log: ${side.log}` : "")} />;
-  if (side?.managed && !side.running) return <BootOverlay title="Booting Alpha" detail="Starting Alpha's backend…" />;
+  if (side?.error) return <BootOverlay failed title="Alpha couldn't start" detail={`AlphaVectis (Alpha's mind) could not start: ${side.error}.` + (side.log ? ` Log: ${side.log}` : "")} />;
+  if (side?.managed && !side.running) return <BootOverlay title="Booting Alpha" detail="Starting AlphaVectis…" />;
   return <BootOverlay title="Booting Alpha" detail="Alpha Code isn't running. Retrying…" />;
 }

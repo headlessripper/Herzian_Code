@@ -1,3 +1,4 @@
+import { useTick } from "@/lib/refresh";
 import { useEffect } from "react";
 import { useBackend } from "@/rpc/BackendProvider";
 import { applyEvent } from "@/store/events";
@@ -37,6 +38,13 @@ export function useLive() {
     });
     return () => { offEvents(); offState(); };
   }, [c]);
+
+  const tick = useTick();
+  useEffect(() => {
+    if (!tick) return;
+    useSessions.getState().load(c).catch(() => {});
+    if (useSettings.getState().loaded) useSettings.getState().refresh(c).catch(() => {});
+  }, [c, tick]);
 
   useEffect(() => {
     const id = routeSessionId(route);

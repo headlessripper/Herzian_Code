@@ -1,13 +1,14 @@
 import { useState } from "react";
 import type { BgTask } from "@/contract/types";
 import { Icon, type IconName } from "@/lib/icons";
+import { useSetting } from "@/bubble/useSetting";
 import { useBackend } from "@/rpc/BackendProvider";
 import { useSessions } from "@/store/sessions";
-import { tasksFor, useTasks } from "@/store/tasks";
+import { tasksFor, useLiveTasks, useTasks } from "@/store/tasks";
 import { useUi } from "@/store/ui";
 
-const ICON: Record<BgTask["kind"], IconName> = { server: "terminal", tests: "terminal", watcher: "eye", subagent: "workflow", download: "download", scheduled: "moon" };
-const DOT: Record<BgTask["status"], string> = { running: "run", done: "done", failed: "fail", stopped: "", scheduled: "" };
+const ICON: Record<BgTask["kind"], IconName> = { session: "sparkles", server: "terminal", tests: "terminal", watcher: "eye", subagent: "workflow", download: "download", scheduled: "moon" };
+const DOT: Record<BgTask["status"], string> = { running: "run", waiting: "wait", done: "done", failed: "fail", stopped: "", scheduled: "" };
 
 /** "step 6 of 30" or "3.1 of 4.7 GB" -> percent. */
 function pct(detail: string) {
@@ -51,15 +52,18 @@ function TaskRow({ t }: { t: BgTask }) {
 /** Tasks.dc.html: background work for this session, each with its live tail, Stop, and keep-awake. */
 export function TasksPane({ sessionId }: { sessionId: string }) {
   const c = useBackend();
+  useLiveTasks(c, sessionId);
   const all = useTasks(s => s.byId);
-  const tasks = tasksFor(all, sessionId);
+  const tasks = tasksFor(all, sessionId).filter(t => t.kind !== "session");
   // Other sessions held up on Nate (a push to approve, a question) sit here too, with a way to answer.
   const waiting = useSessions(s => s.list).filter(s => s.id !== sessionId && !s.archived && s.status === "waiting");
   const go = useUi(s => s.go);
   const now = tasks.filter(t => t.status !== "scheduled");
   const later = tasks.filter(t => t.status === "scheduled");
   const running = now.filter(t => t.status === "running");
-  const allAwake = running.length > 0 && running.every(t => t.keepAwake);
+  // The same switch as the Bridge's "Keep this PC awake": the app holds the PC awake while any work runs.
+  const [awake, setAwake] = useSetting<boolean>("bridge.keepAwake", true);
+  const busy = useSessions(s => s.list.some(x => !x.archived && x.status === "running")) || running.length > 0;
 
   return (
     <>
@@ -89,9 +93,9 @@ export function TasksPane({ sessionId }: { sessionId: string }) {
         <div className="row">
           <span className="ic" style={{ color: "var(--acc)" }}><Icon name="coffee" size={18} /></span>
           <div className="col grow"><span style={{ fontSize: 13.5 }}>Keep this PC awake while tasks run</span>
-            <span className="muted" style={{ fontSize: 12 }}>through the Bridge; the screen may still turn off</span></div>
-          <button className={allAwake ? "switch on" : "switch"} type="button" role="switch" aria-checked={allAwake} aria-label="Keep awake" disabled={running.length === 0}
-            onClick={() => running.forEach(t => void c.call("tasks.keepAwake", { id: t.id, on: !allAwake }))} />
+            <span className="muted" style={{ fontSize: 12 }}>{awake ? (busy ? "holding it awake now; the screen may still turn off" : "on; it holds the PC awake when work starts") : "off; the PC may sleep mid-task"}</span></div>
+          <button className={awake ? "switch on" : "switch"} type="button" role="switch" aria-checked={awake} aria-label="Keep awake"
+            onClick={() => void setAwake(!awake)} />
         </div>
       </div>
     </>

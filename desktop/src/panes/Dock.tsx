@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { EdgeGrip } from "@/shell/EdgeGrip";
 import { Icon, type IconName } from "@/lib/icons";
-import { openPaneWindow } from "@/native/windows";
+import { openPaneWindow, openWebWindow } from "@/native/windows";
+import { useSessions } from "@/store/sessions";
 import { useBackend } from "@/rpc/BackendProvider";
 import { tasksFor, useTasks } from "@/store/tasks";
 import { PANES, type PaneId, useUi } from "@/store/ui";
@@ -33,7 +34,9 @@ export function Pane({ pane, sessionId }: { pane: PaneId; sessionId: string }) {
 /** The dock beside the conversation: tabs in the board's order, one pane (or two, split). */
 export function Dock({ sessionId }: { sessionId: string }) {
   const c = useBackend();
-  const { dock, activePane, split, set, toggle } = useUi();
+  const { dock, activePane, split, set, toggle, dockMax } = useUi();
+  const browsing = useSessions(s => s.open[sessionId]?.browsing?.url ?? "");
+  const popOut = (p: PaneId) => void (p === "browser" ? openWebWindow(browsing || "https://duckduckgo.com", sessionId) : openPaneWindow(p, sessionId));
   const folded = useUi(s => s.collapsed.dock);
   const running = useTasks(s => tasksFor(s.byId, sessionId).filter(t => t.status === "running").length);
   const [changed, setChanged] = useState(0);
@@ -75,8 +78,8 @@ export function Dock({ sessionId }: { sessionId: string }) {
   }
 
   return (
-    <aside className="dock" aria-label="Panes" style={{ width: "clamp(300px, 36%, 560px)", flex: "none" }}>
-      <EdgeGrip panel="dock" edge="left" />
+    <aside className={dockMax ? "dock dock-max" : "dock"} aria-label="Panes" style={dockMax ? { flex: 1, width: "auto" } : { width: "clamp(300px, 36%, 560px)", flex: "none" }}>
+      {!dockMax && <EdgeGrip panel="dock" edge="left" />}
       <div className="dock-tabs row" style={{ gap: 6 }}>
         <nav className="seg" aria-label="Panes">
           {tabs.map(p => {
@@ -86,13 +89,19 @@ export function Dock({ sessionId }: { sessionId: string }) {
               <button key={p} type="button" className={on ? "on" : ""} aria-label={label} aria-current={on ? "page" : undefined} title={label}
                 onClick={() => set({ activePane: p, split: split === p ? null : split })}
                 onContextMenu={e => { e.preventDefault(); setMenu({ pane: p, x: e.clientX, y: e.clientY }); }}>
-                <Icon name={icon} size={14} />{(on || p === "terminal" || p === "changes") && label}
+                <Icon name={icon} size={15} />
                 {badge[p] ? <span className="n">{badge[p]}</span> : null}
               </button>
             );
           })}
         </nav>
-        <button type="button" className="ib sm" aria-label="Collapse panes" title="Collapse panes" onClick={() => toggle("dock", true)}><Icon name="panelRightClose" /></button>
+        <span className="dock-acts row">
+        <button type="button" className="ib sm" aria-label={`Open ${PANE_META[activePane][0]} in its own window`} title="Open in its own window"
+          onClick={() => popOut(activePane)}><Icon name="external" size={14} /></button>
+        <button type="button" className="ib sm" aria-label={dockMax ? "Restore panes" : "Maximize panes"} aria-pressed={dockMax} title={dockMax ? "Restore" : "Maximize"}
+          onClick={() => set({ dockMax: !dockMax })}><Icon name={dockMax ? "restore" : "maximize"} size={14} /></button>
+        {!dockMax && <button type="button" className="ib sm" aria-label="Collapse panes" title="Collapse panes" onClick={() => toggle("dock", true)}><Icon name="panelRightClose" size={15} /></button>}
+        </span>
       </div>
       <Pane pane={activePane} sessionId={sessionId} />
       {split && split !== activePane && (
@@ -108,8 +117,8 @@ export function Dock({ sessionId }: { sessionId: string }) {
         <div className="menu" role="menu" style={{ left: menu.x, top: menu.y }} onClick={e => e.stopPropagation()}>
           <button type="button" role="menuitem" disabled={menu.pane === activePane} onClick={() => { set({ split: menu.pane }); setMenu(null); }}>Split</button>
           {/* The browser's page is a child of the main window; it cannot follow the pane into another one. */}
-          <button type="button" role="menuitem" disabled={menu.pane === "browser"} title={menu.pane === "browser" ? "The browser stays in the main window" : undefined}
-            onClick={() => { void openPaneWindow(menu.pane, sessionId); setMenu(null); }}>Open in its own window</button>
+          <button type="button" role="menuitem" onClick={() => { popOut(menu.pane); setMenu(null); }}>Open in its own window</button>
+          <button type="button" role="menuitem" onClick={() => { set({ activePane: menu.pane, dockMax: !dockMax }); setMenu(null); }}>{dockMax ? "Restore" : "Maximize"}</button>
         </div>
       )}
     </aside>

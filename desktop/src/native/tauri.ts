@@ -30,3 +30,22 @@ export async function pickFiles(): Promise<string[]> {
   const r = await open({ multiple: true });
   return r == null ? [] : Array.isArray(r) ? r : [r];
 }
+
+/** Open a web link in the person's browser (a new tab outside the app). */
+export async function openUrl(url: string): Promise<void> {
+  if (!isTauri()) { window.open(url, "_blank", "noopener,noreferrer"); return; }
+  const { openUrl: open } = await import("@tauri-apps/plugin-opener");
+  await open(url);
+}
+
+/** Files dropped on the window, as paths (Tauri hands the paths; a browser cannot). Returns the unlisten. */
+export async function onFileDrop(cb: (e: { type: "over" | "drop" | "leave"; paths: string[] }) => void): Promise<() => void> {
+  if (!isTauri()) return () => {};
+  const { getCurrentWebview } = await import("@tauri-apps/api/webview");
+  return getCurrentWebview().onDragDropEvent(ev => {
+    const p = ev.payload;
+    if (p.type === "over" || p.type === "enter") cb({ type: "over", paths: "paths" in p ? p.paths : [] });
+    else if (p.type === "drop") cb({ type: "drop", paths: p.paths });
+    else cb({ type: "leave", paths: [] });
+  });
+}

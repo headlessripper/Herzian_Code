@@ -45,8 +45,9 @@ def test_a_plugin_installs_its_skills_and_comes_off_again(tmp_path):
     assert any(p["id"] == "test-first" and not p["installed"] for p in b.m_plugins_list())
     b.m_plugins_install("test-first")
     assert next(p for p in b.m_plugins_list() if p["id"] == "test-first")["installed"]
-    assert "failing test" in b.skill_guidance().lower() or "fails" in b.skill_guidance()
+    assert "test-first" in b.skill_guidance()                      # the index names it ...
+    assert "fails" in b.skill_map()["test-first"]()                 # ... use_skill loads its full text
     b.m_plugins_remove("test-first")
-    assert b.skill_guidance() == ""
+    assert "test-first" not in b.skill_guidance()
     with pytest.raises(RpcError):
         b.m_plugins_install("nope")

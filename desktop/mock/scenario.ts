@@ -1,5 +1,5 @@
 // The approved boards' own data, verbatim: the boards' text is the fixture.
-import type { RunSettings, LocalModel, ModelFolder, HfRepo, HfFile,
+import type { RunSettings, LocalModel, ModelFolder, HfRepo, HfCard, HfFile, EnvItem, DevStatus,
   AgentGraph, BgTask, Connector, CortexRef, Download, FileChange, Identity, Mission, Proposal, RecordEntry, Session,
   SessionSummary, Settings, SideMessage, ToolNode, Turn,
 } from "../src/contract/types";
@@ -10,7 +10,13 @@ export const CORTEXES: CortexRef[] = [
   { id: "qwen2.5-coder:7b", label: "qwen2.5-coder:7b", where: "local", detail: "Ollama \u00b7 this PC", contextK: 32, tokPerSec: 41, record: "code 37/42", sizeGb: 4.7, fitsGpu: true, available: true },
   { id: "qwen3.5-9b", label: "Qwen3.5-9B", where: "remote", detail: "llama-server \u00b7 Headless-X7:8080", contextK: 64, tokPerSec: 28, record: "planning 12/14", note: "best record on planning in this project", available: true },
   { id: "qwen3:8b", label: "qwen3:8b", where: "local", detail: "Ollama \u00b7 this PC", contextK: 32, tokPerSec: 38, record: "investigation 18/21", note: "the Investigator uses it now", sizeGb: 5.2, fitsGpu: true, available: true },
-  { id: "claude-opus-5-5", label: "Claude Opus 5.5", where: "frontier", detail: "frontier", contextK: 200, note: "after deployment on Aretlyx", costPerMTok: 15, available: false },
+  { id: "anthropic:claude-opus-5-5", label: "Claude Opus 5.5", provider: "anthropic", model: "claude-opus-5-5", where: "frontier", detail: "claude-opus-5-5", contextK: 200, note: "needs an API key", costPerMTok: 15, available: false,
+    needsKey: true, hasKey: false, keyUrl: "https://console.anthropic.com/settings/keys", keyHint: "sk-ant-…",
+    suggest: ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"],
+    setup: ["console.anthropic.com: sign in, add credits under Billing.", "Settings > API Keys > Create Key, copy it, paste it here."] },
+  { id: "openrouter:anthropic/claude-sonnet-5-5", label: "OpenRouter", provider: "openrouter", model: "anthropic/claude-sonnet-5-5", where: "remote", detail: "anthropic/claude-sonnet-5-5", note: "needs an API key", available: false,
+    needsKey: true, hasKey: false, keyUrl: "https://openrouter.ai/settings/keys", keyHint: "sk-or-…",
+    setup: ["openrouter.ai: sign in and buy credits.", "Keys > Create key, paste it here.", "Pick any of its models below."] },
 ];
 
 const summary = (id: string, title: string, status: SessionSummary["status"], pinned: boolean, elapsed: string, group: SessionSummary["group"], project = "Alpha_Project", detail?: string): SessionSummary =>
@@ -246,6 +252,8 @@ export function settingsDefaults(): Settings {
     "code.routeSpecialists": true,
     "code.permissionMode": "default",
     "code.worktree": true,
+    "code.fullAccessHome": true,
+    "code.anywhere": true,
     "code.branchPrefix": "alpha-code",
     "code.budgets": ["200 steps", "60 min", "$0.50"],
     "code.autoArchive": true,
@@ -357,11 +365,33 @@ export const MODEL_FOLDERS: ModelFolder[] = [
   { path: "C:/Users/nateg/.lmstudio/models", builtin: true, exists: false, own: false },
 ];
 export const HF_REPOS: HfRepo[] = [
-  { repo: "unsloth/Qwen3.5-9B-GGUF", downloads: 912000, likes: 410, updated: "2026-10-02" },
-  { repo: "bartowski/Llama-3.3-8B-Instruct-GGUF", downloads: 388000, likes: 220, updated: "2026-09-12" },
+  { repo: "unsloth/Qwen3.5-9B-GGUF", downloads: 912000, likes: 410, updated: "2026-10-02", vision: true, params: "9B", task: "image-text-to-text" },
+  { repo: "bartowski/Llama-3.3-8B-Instruct-GGUF", downloads: 388000, likes: 220, updated: "2026-09-12", params: "8B", task: "text-generation" },
 ];
+export const HF_CARD: HfCard = {
+  repo: "", author: "unsloth", license: "apache-2.0", gated: false, downloads: 912000, likes: 410, updated: "2026-10-02",
+  task: "image-text-to-text", tags: ["gguf", "qwen"], arch: "qwen35", context: 262144, paramsB: 9.2, base: "Qwen/Qwen3.5-9B",
+  readme: "# A nine-billion parameter model\nGood at **code** and *reasoning*; reads images with its [projector](mmproj-F16.gguf).\n\n<img src=\"banner.png\" alt=\"Qwen banner\" width=\"400\"/>\n\n## Quick start\n\n```bash\nllama-server -m Qwen3.5-9B-Q4_K_M.gguf --mmproj mmproj-F16.gguf -c 32768\n```\n\n## Benchmarks\n\n| Benchmark | Score |\n|:--|--:|\n| HumanEval | 84.1 |\n| MMLU | 79.3 |\n\n> Use a temperature of 0.6 for thinking mode.\n\n- Runs on 8 GB GPUs at Q4\n- 262k trained context\n  - 32k is a good default\n", url: "",
+};
 export const HF_FILES: HfFile[] = [
-  { file: "Qwen3.5-9B-Q4_K_M.gguf", sizeMb: 5420, parts: ["Qwen3.5-9B-Q4_K_M.gguf"], quant: "Q4_K_M", mmproj: false },
+  { file: "Qwen3.5-9B-Q4_K_M.gguf", sizeMb: 5420, parts: ["Qwen3.5-9B-Q4_K_M.gguf"], quant: "Q4_K_M", mmproj: false, best: true },
   { file: "Qwen3.5-9B-Q8_0.gguf", sizeMb: 9100, parts: ["Qwen3.5-9B-Q8_0.gguf"], quant: "Q8_0", mmproj: false },
   { file: "mmproj-F16.gguf", sizeMb: 880, parts: ["mmproj-F16.gguf"], quant: "F16", mmproj: true },
 ];
+
+export const ENV_ITEMS: EnvItem[] = [
+  { key: "ALPHA_AC_RUN_CONTEXT", doc: "Context length a model runs with unless its settings say otherwise.", group: "Alpha Code · server", module: "Alpha_Code.server.runner",
+    type: "int", default: "8192", value: "8192", source: "default", secret: false, set: null },
+  { key: "ALPHA_AC_HF_VERIFY", doc: "Check each downloaded model against Hugging Face's SHA-256 before using it.", group: "Alpha Code · server", module: "Alpha_Code.server.store",
+    type: "bool", default: "true", value: "true", source: "default", secret: false, set: null },
+  { key: "ALPHA_LLM_TEMPERATURE", doc: "Sampling temperature of the cortex.", group: "Core", module: "Core.llm",
+    type: "float", default: "0.7", value: "0.6", source: ".env", secret: false, set: null },
+  { key: "ALPHA_LLM_API_KEY", doc: "Key for a remote cortex.", group: "Core", module: "Core.llm",
+    type: "str", default: "", value: "", source: "this machine", secret: true, set: true },
+];
+export const DEV_STATUS: DevStatus = {
+  running: false, error: "", since: null,
+  config: { enabled: false, lan: false, port: 7850, requireKey: true, webui: false, domain: "", cors: "*", remember: true, rate: 120 },
+  local: "http://127.0.0.1:7850", lan: [], domain: "", tunnel: "", tunnelError: "", tunnelAvailable: true, passcode: false, keys: [],
+  model: "Qwen3.5-9B-Q4_K_M", requests: 0,
+};

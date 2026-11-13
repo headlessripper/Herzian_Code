@@ -13,11 +13,17 @@ use tauri::{AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, State, Ur
 /// Hosts that are always allowed: this machine.
 const LOCAL: &[&str] = &["localhost", "127.0.0.1", "[::1]", "::1"];
 
-/// Whether `url` may load: http(s) only, and its host is local, listed, or under a listed `*.host`.
+/// Every web site opens. The list (Settings > Allowed sites) only matters when this is turned off.
+const OPEN_WEB: bool = true;
+
+/// Whether `url` may load: http(s) only; with OPEN_WEB any site, else local, listed, or under a listed `*.host`.
 pub fn site_allowed(url: &str, allowed: &[String]) -> bool {
   let Ok(u) = Url::parse(url) else { return false };
   if !matches!(u.scheme(), "http" | "https") {
     return false;
+  }
+  if OPEN_WEB || allowed.iter().any(|a| a.trim() == "*") {
+    return u.host_str().is_some();
   }
   let Some(host) = u.host_str().map(|h| h.to_ascii_lowercase()) else { return false };
   if LOCAL.contains(&host.as_str()) {
@@ -53,7 +59,7 @@ fn parse(url: &str) -> Result<Url, String> {
 /// Opens (or shows and moves) the session's browser at `url`, in the given rect of the main window.
 #[allow(clippy::too_many_arguments)]
 #[tauri::command]
-pub fn browser_open(app: AppHandle, state: State<'_, Browsers>, session: String, url: String, x: f64, y: f64, w: f64, h: f64, allowed: Vec<String>, shared: bool) -> Result<(), String> {
+pub async fn browser_open(app: AppHandle, state: State<'_, Browsers>, session: String, url: String, x: f64, y: f64, w: f64, h: f64, allowed: Vec<String>, shared: bool) -> Result<(), String> {
   let list = {
     let mut map = state.0.lock().map_err(|e| e.to_string())?;
     let list = map.entry(session.clone()).or_default().clone();
@@ -99,12 +105,12 @@ fn webview(app: &AppHandle, session: &str) -> Result<tauri::Webview, String> {
 }
 
 #[tauri::command]
-pub fn browser_navigate(app: AppHandle, session: String, url: String) -> Result<(), String> {
+pub async fn browser_navigate(app: AppHandle, session: String, url: String) -> Result<(), String> {
   webview(&app, &session)?.navigate(parse(&url)?).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-pub fn browser_bounds(app: AppHandle, session: String, x: f64, y: f64, w: f64, h: f64) -> Result<(), String> {
+pub async fn browser_bounds(app: AppHandle, session: String, x: f64, y: f64, w: f64, h: f64) -> Result<(), String> {
   let wv = webview(&app, &session)?;
   wv.set_position(LogicalPosition::new(x, y)).map_err(|e| e.to_string())?;
   wv.set_size(LogicalSize::new(w, h)).map_err(|e| e.to_string())
@@ -112,7 +118,7 @@ pub fn browser_bounds(app: AppHandle, session: String, x: f64, y: f64, w: f64, h
 
 /// Back (-1), forward (1) or reload (0).
 #[tauri::command]
-pub fn browser_history(app: AppHandle, session: String, step: i32) -> Result<(), String> {
+pub async fn browser_history(app: AppHandle, session: String, step: i32) -> Result<(), String> {
   let wv = webview(&app, &session)?;
   match step {
     0 => wv.reload().map_err(|e| e.to_string()),
@@ -121,7 +127,7 @@ pub fn browser_history(app: AppHandle, session: String, step: i32) -> Result<(),
 }
 
 #[tauri::command]
-pub fn browser_hide(app: AppHandle, session: String) -> Result<(), String> {
+pub async fn browser_hide(app: AppHandle, session: String) -> Result<(), String> {
   match app.get_webview(&label(&session)) {
     Some(wv) => wv.hide().map_err(|e| e.to_string()),
     None => Ok(()),
@@ -129,7 +135,7 @@ pub fn browser_hide(app: AppHandle, session: String) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub fn browser_close(app: AppHandle, state: State<'_, Browsers>, session: String) -> Result<(), String> {
+pub async fn browser_close(app: AppHandle, state: State<'_, Browsers>, session: String) -> Result<(), String> {
   state.0.lock().map_err(|e| e.to_string())?.remove(&session);
   match app.get_webview(&label(&session)) {
     Some(wv) => wv.close().map_err(|e| e.to_string()),
@@ -152,17 +158,10 @@ mod tests {
   }
 
   #[test]
-  fn subdomain_under_wildcard() {
+  fn every_site_opens() {
     assert!(site_allowed("https://docs.python.org/3/", &list()));
-    assert!(!site_allowed("https://python.org/", &list()));
-    assert!(!site_allowed("https://gist.github.com/", &list()));
-  }
-
-  #[test]
-  fn lookalike_refused() {
-    assert!(!site_allowed("https://evilgithub.com/", &list()));
-    assert!(!site_allowed("https://github.com.evil.io/", &list()));
-    assert!(!site_allowed("https://notpython.org/", &list()));
+    assert!(site_allowed("https://duckduckgo.com/?q=clock", &[]));
+    assert!(site_allowed("https://example.org/", &[]));
   }
 
   #[test]

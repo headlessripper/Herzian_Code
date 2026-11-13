@@ -37,6 +37,8 @@ impl Downloads {
 pub enum DownloadEvent {
   Started { total: Option<u64>, path: String },
   Progress { received: u64 },
+  /// The connection dropped; the download picks up again from `received` (an HTTP Range request).
+  Retrying { received: u64, attempt: u32 },
   Finished { path: String, received: u64 },
 }
 
@@ -62,6 +64,14 @@ fn free_path(dir: &Path, name: &str) -> PathBuf {
 
 /// How often progress is reported; one per chunk floods the page.
 const PROGRESS_MS: u64 = 120;
+/// Times a download picks up again after the connection drops, and the longest wait between tries.
+const RETRIES: u32 = 50;
+const RETRY_MAX_WAIT_S: u64 = 30;
+
+/// Seconds to wait before try `n` (1, 2, 4… up to RETRY_MAX_WAIT_S).
+fn backoff(n: u32) -> u64 {
+  (1u64 << n.min(6)).min(RETRY_MAX_WAIT_S * 2) / 2
+}
 
 #[tauri::command]
 pub async fn download_start(
@@ -95,32 +105,91 @@ pub async fn download_start(
   Ok(shown)
 }
 
+/// Downloads into `part`, resuming from the bytes already there whenever the connection drops,
+/// then renames it to `path`.
 async fn fetch(url: &str, path: &Path, part: &Path, cancel: &AtomicBool, on_event: &Channel<DownloadEvent>) -> Result<u64, String> {
-  let response = reqwest::get(url).await.map_err(|_| "The download could not start. Check your connection.".to_string())?;
-  if !response.status().is_success() {
-    return Err(format!("The server refused the download ({}).", response.status().as_u16()));
-  }
-  let _ = on_event.send(DownloadEvent::Started { total: response.content_length(), path: path.to_string_lossy().to_string() });
-  let mut file = tokio::fs::File::create(part).await.map_err(|_| "The file could not be written to Downloads.".to_string())?;
-  let mut stream = response.bytes_stream();
+  let client = reqwest::Client::new();
   let mut received: u64 = 0;
+  let mut started = false;
+  let mut attempt: u32 = 0;
+  loop {
+    match fetch_once(&client, url, path, part, cancel, on_event, &mut received, &mut started).await {
+      Ok(()) => break,
+      Err(Step::Fatal(e)) => return Err(e),
+      Err(Step::Dropped(e)) => {
+        attempt += 1;
+        if attempt > RETRIES {
+          return Err(e);
+        }
+        let _ = on_event.send(DownloadEvent::Retrying { received, attempt });
+        let end = Instant::now() + Duration::from_secs(backoff(attempt).max(1));
+        while Instant::now() < end {
+          if cancel.load(Ordering::Relaxed) {
+            return Err("cancelled".into());
+          }
+          tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+      }
+    }
+  }
+  tokio::fs::rename(part, path).await.map_err(|_| "The file could not be saved to Downloads.".to_string())?;
+  Ok(received)
+}
+
+enum Step {
+  /// Worth trying again from where it stopped (the connection dropped, a timeout, a 5xx).
+  Dropped(String),
+  Fatal(String),
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn fetch_once(client: &reqwest::Client, url: &str, path: &Path, part: &Path, cancel: &AtomicBool,
+                    on_event: &Channel<DownloadEvent>, received: &mut u64, started: &mut bool) -> Result<(), Step> {
+  let have = tokio::fs::metadata(part).await.map(|m| m.len()).unwrap_or(0);
+  let mut req = client.get(url);
+  if have > 0 {
+    req = req.header(reqwest::header::RANGE, format!("bytes={have}-"));
+  }
+  let response = req.send().await.map_err(|_| Step::Dropped("The download could not start. Check your connection.".into()))?;
+  let status = response.status();
+  if status.as_u16() == 416 && have > 0 {
+    *received = have;
+    return Ok(());
+  }
+  if status.is_server_error() || status.as_u16() == 429 || status.as_u16() == 408 {
+    return Err(Step::Dropped(format!("The server could not send the file ({}).", status.as_u16())));
+  }
+  if !status.is_success() {
+    return Err(Step::Fatal(format!("The server refused the download ({}).", status.as_u16())));
+  }
+  let resumed = have > 0 && status.as_u16() == 206;
+  *received = if resumed { have } else { 0 };
+  if !*started {
+    *started = true;
+    let total = response.content_length().map(|n| n + *received);
+    let _ = on_event.send(DownloadEvent::Started { total, path: path.to_string_lossy().to_string() });
+  }
+  let mut file = if resumed {
+    tokio::fs::OpenOptions::new().append(true).open(part).await
+  } else {
+    tokio::fs::File::create(part).await
+  }.map_err(|_| Step::Fatal("The file could not be written to Downloads.".into()))?;
+  let mut stream = response.bytes_stream();
   let mut last = Instant::now();
   while let Some(chunk) = stream.next().await {
     if cancel.load(Ordering::Relaxed) {
-      return Err("cancelled".into());
+      return Err(Step::Fatal("cancelled".into()));
     }
-    let chunk = chunk.map_err(|_| "The connection dropped during the download.".to_string())?;
-    file.write_all(&chunk).await.map_err(|_| "The file could not be written to Downloads.".to_string())?;
-    received += chunk.len() as u64;
+    let chunk = chunk.map_err(|_| Step::Dropped("The connection dropped during the download.".into()))?;
+    file.write_all(&chunk).await.map_err(|_| Step::Fatal("The file could not be written to Downloads.".into()))?;
+    *received += chunk.len() as u64;
     if last.elapsed() >= Duration::from_millis(PROGRESS_MS) {
       last = Instant::now();
-      let _ = on_event.send(DownloadEvent::Progress { received });
+      let _ = on_event.send(DownloadEvent::Progress { received: *received });
     }
   }
-  file.flush().await.map_err(|_| "The file could not be written to Downloads.".to_string())?;
-  drop(file);
-  tokio::fs::rename(part, path).await.map_err(|_| "The file could not be saved to Downloads.".to_string())?;
-  Ok(received)
+  file.flush().await.map_err(|_| Step::Fatal("The file could not be written to Downloads.".into()))?;
+  Ok(())
 }
 
 #[tauri::command]
@@ -150,6 +219,13 @@ pub async fn download_open(app: AppHandle, path: String) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn retries_wait_longer_each_time_up_to_a_cap() {
+    assert_eq!(backoff(1), 1);
+    assert_eq!(backoff(3), 4);
+    assert!(backoff(40) <= RETRY_MAX_WAIT_S);
+  }
 
   #[test]
   fn cancel_of_an_unknown_id_is_a_no_op() {

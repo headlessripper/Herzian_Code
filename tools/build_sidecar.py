@@ -2,7 +2,8 @@
 
     .venv/Scripts/python -m tools.build_sidecar
 
-Output: desktop/src-tauri/sidecar/alpha-sidecar/ (alpha-sidecar.exe + _internal/). Torch is left out: the MiniLM
+Output: desktop/src-tauri/sidecar/AlphaVectis/ (AlphaVectis.exe + _internal/), branded like Alpha Code (its icon, and
+Windows version info naming it AlphaVectis, the mind and harness of Alpha Code). Torch is left out: the MiniLM
 embedder runs in numpy (Memory_Drive.GraphMemory.embeddings.NumpyBertEmbedder), so the folder stays small.
 The shared .env and System_MSG/ go in; .env.local (this machine's values and API key) never does.
 """
@@ -25,6 +26,38 @@ LLAMA_OUT = os.path.join(ROOT, "desktop", "src-tauri", "llama")
 LLAMA_KEEP = ("llama-server.exe", "llama-server-impl.dll", "llama-common.dll", "llama.dll", "mtmd.dll", "libomp.dll",
               "cudart64_12.dll", "cublas64_12.dll", "cublasLt64_12.dll", "LICENSE-LLVM-OpenMP")
 WORK = os.path.join(ROOT, "build", "sidecar")
+NAME = "AlphaVectis"                      # the backend's name: Alpha's mind, organs and harness, behind Alpha Code
+ICON = os.path.join(ROOT, "desktop", "src-tauri", "icons", "icon.ico")
+
+
+def app_version() -> str:
+    import json
+    with open(os.path.join(ROOT, "desktop", "src-tauri", "tauri.conf.json"), encoding="utf-8") as f:
+        return str(json.load(f).get("version") or "0.1.0")
+
+
+def version_file() -> str:
+    """Windows version info, so Task Manager and Explorer show AlphaVectis as part of Alpha Code."""
+    v = app_version()
+    nums = tuple((list(map(int, v.split(".")[:3])) + [0, 0, 0])[:3]) + (0,)
+    text = f"""VSVersionInfo(
+  ffi=FixedFileInfo(filevers={nums}, prodvers={nums}, mask=0x3f, flags=0x0, OS=0x40004, fileType=0x1, subtype=0x0, date=(0, 0)),
+  kids=[StringFileInfo([StringTable('040904B0', [
+    StringStruct('CompanyName', 'Alpha'),
+    StringStruct('FileDescription', 'AlphaVectis - the mind of Alpha Code'),
+    StringStruct('FileVersion', '{v}'),
+    StringStruct('InternalName', 'AlphaVectis'),
+    StringStruct('OriginalFilename', 'AlphaVectis.exe'),
+    StringStruct('ProductName', 'Alpha Code'),
+    StringStruct('ProductVersion', '{v}'),
+    StringStruct('LegalCopyright', 'Alpha Code')])]),
+    VarFileInfo([VarStruct('Translation', [1033, 1200])])])
+"""
+    os.makedirs(WORK, exist_ok=True)
+    path = os.path.join(WORK, "AlphaVectis.version.txt")
+    with open(path, "w", encoding="utf-8", newline="\n") as f:
+        f.write(text)
+    return path
 PACKAGES = ["Alpha_Code", "Core", "Emotion_Drive", "Executive_Drive", "Language_Drive", "Memory_Drive",
             "Motivation_Drive", "Self_Drive", "websockets"]
 EXCLUDE = ["torch", "torchvision", "torchaudio", "transformers", "sentence_transformers", "llama_cpp", "tensorflow",
@@ -75,13 +108,16 @@ def main() -> int:
     model = model_stage()
     sep = ";" if os.name == "nt" else ":"
     args = [sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean", "--onedir", "--console",
-            "--name", "alpha-sidecar", "--distpath", OUT, "--workpath", os.path.join(WORK, "work"),
+            "--name", NAME, "--icon", ICON, "--version-file", version_file(), "--distpath", OUT, "--workpath", os.path.join(WORK, "work"),
             "--specpath", WORK, "--paths", ROOT,
             "--add-data", f"{os.path.join(ROOT, 'System_MSG')}{sep}System_MSG",
             "--add-data", f"{os.path.join(ROOT, '.env')}{sep}.",
+            "--add-data", f"{os.path.join(ROOT, 'Alpha_Code', 'plugins', 'bundled')}{sep}Alpha_Code/plugins/bundled",
             "--add-data", f"{model}{sep}models/{MODEL}"]
     for p in PACKAGES:
         args += ["--collect-submodules", p]
+    # the OS credential store (API keys, the Hugging Face token): keyring finds its Windows backend by entry point
+    args += ["--collect-submodules", "keyring", "--copy-metadata", "keyring", "--hidden-import", "keyring.backends.Windows"]
     for m in EXCLUDE:
         args += ["--exclude-module", m]
     for p in PACKAGES:
@@ -92,7 +128,7 @@ def main() -> int:
     r = subprocess.run(args, cwd=ROOT)
     if r.returncode:
         return r.returncode
-    exe = os.path.join(OUT, "alpha-sidecar", "alpha-sidecar.exe" if os.name == "nt" else "alpha-sidecar")
+    exe = os.path.join(OUT, NAME, NAME + ".exe" if os.name == "nt" else NAME)
     size = sum(os.path.getsize(os.path.join(d, f)) for d, _, fs in os.walk(os.path.dirname(exe)) for f in fs)
     print(f"built {exe} ({size / 1e6:.0f} MB)")
     return 0

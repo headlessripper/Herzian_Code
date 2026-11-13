@@ -21,7 +21,7 @@ test("frontier rows without a key are disabled and say why", async () => {
   const dlg = await openCortex();
   expect(await within(dlg).findByRole("radio", { name: /Claude Opus 5\.5/ })).toBeDisabled();
   expect(within(dlg).getByRole("radio", { name: /Qwen3\.5-9B/ })).toBeEnabled();
-  expect(within(dlg).getAllByText("add an API key in Settings").length).toBeGreaterThan(0);
+  expect(within(dlg).getAllByText("needs an API key").length).toBeGreaterThan(0);
 });
 
 test("switch calls cortex.switch and pill updates on mission event", async () => {
@@ -39,4 +39,15 @@ test("model that does not fit is tagged", async () => {
   const row = (name: RegExp) => within(dlg).getByRole("radio", { name }).closest("label") as HTMLElement;
   await waitFor(() => expect(within(row(/qwen3:8b/)).getByText("too big for this GPU")).toBeInTheDocument());
   expect(within(row(/qwen2\.5-coder:7b/)).getByText("fits this GPU")).toBeInTheDocument();
+});
+
+test("a frontier row is set up in place: key saved by the person, then it can be picked", async () => {
+  const dlg = await openCortex();
+  const setKey = spyOnCall("cortex.setKey");
+  fireEvent.click(await within(dlg).findByRole("button", { name: "Set up Claude Opus 5.5" }));
+  expect(within(dlg).getByText(/Create Key/)).toBeInTheDocument();
+  fireEvent.change(within(dlg).getByLabelText("Claude Opus 5.5 API key"), { target: { value: "test-key" } });
+  fireEvent.click(within(dlg).getByRole("button", { name: "Save key" }));
+  await waitFor(() => expect(setKey).toHaveBeenCalledWith({ provider: "anthropic", key: "test-key" }));
+  await waitFor(() => expect(within(dlg).getByRole("radio", { name: /Claude Opus 5\.5/ })).toBeEnabled());
 });

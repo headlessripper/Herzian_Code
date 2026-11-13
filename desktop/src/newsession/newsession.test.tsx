@@ -49,7 +49,8 @@ describe("new session", () => {
     fireEvent.click(await screen.findByRole("menuitem", { name: "newproj" }));
     fireEvent.change(screen.getByLabelText("Objective"), { target: { value: "First job" } });
     fireEvent.click(screen.getByRole("button", { name: "Start" }));
-    await waitFor(() => expect(create).toHaveBeenCalledWith(expect.objectContaining({ project: "newproj" })));
+    // The full path: a bare folder name is not a folder the backend can find ("Test_Folder is not a folder").
+    await waitFor(() => expect(create).toHaveBeenCalledWith(expect.objectContaining({ project: "C:\\code\\newproj" })));
   });
 
   it("starts with the default permission mode and cortex from Settings", async () => {

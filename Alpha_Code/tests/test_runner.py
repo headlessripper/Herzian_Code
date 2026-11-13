@@ -246,3 +246,12 @@ def test_a_relative_server_path_is_made_absolute(run, tmp_path, monkeypatch):
 def test_the_packaged_app_lists_no_repo_models_folder(run, tmp_path, monkeypatch):
     monkeypatch.setattr(sys, "frozen", True, raising=False)
     assert str(tmp_path / "repo_models") not in run.builtin_folders()
+
+
+def test_moe_offload_and_sampling_reach_llama_server():
+    from Alpha_Code.server.runner import clean, command
+    s = clean({"cpuMoe": 12, "topK": "40", "minP": 0.05, "kvOffload": False, "ropeScale": 2})
+    cmd = command(["llama-server"], "gpt-oss-20b.gguf", s)
+    assert cmd[cmd.index("--n-cpu-moe") + 1] == "12"
+    assert cmd[cmd.index("--top-k") + 1] == "40" and "--min-p" in cmd and "--top-p" not in cmd
+    assert "--no-kv-offload" in cmd and cmd[cmd.index("--rope-scale") + 1] == "2.0"

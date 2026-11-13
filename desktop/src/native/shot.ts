@@ -14,5 +14,11 @@ export async function shotSave(png: Uint8Array): Promise<string> {
   const { invoke: raw } = await import("@tauri-apps/api/core");
   return raw<string>("shot_save", png);
 }
-/** A capture's path as something an <img> can show (the asset protocol, scoped to the shots folder). */
-export const shotSrc = (path: string) => convertFileSrc(path);
+/** A capture as a same-origin blob URL. Read through IPC rather than the asset protocol, because an asset:// picture
+ *  taints a canvas, and then the cropped or marked region cannot be exported. */
+export async function shotSrc(path: string): Promise<string> {
+  if (!isTauri()) return convertFileSrc(path);
+  const { invoke: raw } = await import("@tauri-apps/api/core");
+  const bytes = await raw<ArrayBuffer>("shot_bytes", { path });
+  return URL.createObjectURL(new Blob([bytes], { type: "image/png" }));
+}

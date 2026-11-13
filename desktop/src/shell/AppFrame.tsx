@@ -8,6 +8,7 @@ import { NewSession } from "@/newsession/NewSession";
 import { useNotifications } from "@/native/notify";
 import { Confirm } from "@/overlays/Confirm";
 import { CortexModal } from "@/overlays/CortexModal";
+import { CameraOverlay } from "@/overlays/CameraOverlay";
 import { ScreenshotOverlay } from "@/overlays/ScreenshotOverlay";
 import { ToolLibrary } from "@/overlays/ToolLibrary";
 import { SessionView } from "@/session/SessionView";
@@ -19,6 +20,8 @@ import { Rail } from "./Rail";
 import { Sidebar } from "./Sidebar";
 import { Toasts } from "./Toasts";
 import { useLive } from "./useLive";
+import { useAutoRefresh } from "@/lib/refresh";
+import { useBackend } from "@/rpc/BackendProvider";
 
 // The 3D memory graph needs WebGL; load the memory canvas only when it is opened.
 const MemoryCanvas = lazy(() => import("@/canvases/MemoryCanvas").then(m => ({ default: m.MemoryCanvas })));
@@ -29,6 +32,7 @@ const SHORTCUTS: [string, string][] = [
 
 export function AppFrame() {
   useLive();
+  useAutoRefresh(useBackend());
   useNotifications();
   const route = useUi(s => s.route);
   const overlay = useUi(s => s.overlay);
@@ -87,6 +91,7 @@ export function AppFrame() {
       {settingsTab && <SettingsModal tab={settingsTab} />}
       <Toasts />
       {overlay === "screenshot" && <ScreenshotOverlay />}
+      {overlay === "camera" && <CameraOverlay />}
       {overlay === "tools" && <ToolLibrary />}
       {overlay === "cortex" && <CortexModal sessionId={routeSessionId(route) ?? ""} />}
       {overlay === "help" && (

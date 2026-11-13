@@ -1,150 +1,123 @@
 import { useEffect, useState } from "react";
-import type { CortexRef, MindState, SystemInfo } from "@/contract/types";
+import type { Connector, CortexRef, DevStatus, MindState, RunStatus, SystemInfo } from "@/contract/types";
 import { env } from "@/lib/env";
 import { Icon } from "@/lib/icons";
-import { fits } from "@/native/hw";
 import { Confirm } from "@/overlays/Confirm";
 import { useBackend } from "@/rpc/BackendProvider";
-import { ago, Gauge, gb, since, usePoll } from "./live";
+import { useUi } from "@/store/ui";
+import { ago, gb, usePoll } from "./live";
 import { PanelFrame } from "./PanelFrame";
 import { useSetting } from "./useSetting";
 
-/** "NVIDIA GeForce RTX 4060 Laptop GPU" -> "RTX 4060"; "13th Gen Intel(R) Core(TM) i7-13650HX" -> "i7-13650HX". */
-export function shortName(name: string): string {
-  const m = /(RTX|GTX|RX|Arc)\s?[A-Z]?\d{3,4}\w*(\s(Ti|XT|Super))?|i[3579]-\w+|Ryzen \d+ \w+|Core Ultra \d \w+|Apple M\d\w*( (Pro|Max|Ultra))?/i.exec(name);
-  return m ? m[0] : name.replace(/\((R|TM)\)/g, "").trim();
+export { shortName } from "./MachineView";
+
+/** One line of the bridge: a dot, what it is, its state, and the one thing to do about it. */
+function Link({ up, title, sub, act }: { up: boolean | null; title: string; sub?: React.ReactNode; act?: React.ReactNode }) {
+  return (
+    <div className="li" style={{ alignItems: "center" }} data-link={title}>
+      <span className={up == null ? "dot wait" : up ? "dot run" : "dot"} />
+      <div className="t"><div>{title}</div>{sub && <div className="ellipsis">{sub}</div>}</div>
+      {act}
+    </div>
+  );
 }
 
-const HISTORY = 30;
-
-/** Bubble.dc.html "Bridge": this computer, live (CPU, memory, GPU, disks, power, processes, tools), what runs Alpha's
- *  cortex here, and what Alpha may do on it. System settings are never Alpha's. */
+/** Bubble "Bridge": what joins Alpha to this PC, live. The mind it thinks with (cortex and model server), how you and
+ *  other apps reach it (this window, web chat, remote, MCP servers), Alpha's own feeling and memory, and what it may
+ *  do here. The machine itself (gauges, disks, programs) is in This PC. */
 export function BridgePanel({ side, top, onClose }: { side: "left" | "right"; top: number; onClose: () => void }) {
   const c = useBackend();
-  const { data: hw, history, error } = usePoll(() => c.call("system.info", {}), env.BRIDGE_POLL_MS, HISTORY);
-  const [models, setModels] = useState<CortexRef[]>([]);
+  const go = useUi(s => s.go);
+  const setUi = useUi(s => s.set);
+  const route = useUi(s => s.route);
+  const sid = route.view === "session" ? route.id : "sessionId" in route ? route.sessionId : "";
+  const { data: hw } = usePoll(() => c.call("system.info", {}), env.BRIDGE_POLL_MS, 2);
+  const [tab, setTab] = useState<"links" | "mind" | "rules">("links");
+  const [cortexes, setCortexes] = useState<CortexRef[]>([]);
+  const [current, setCurrent] = useState<string>("");
+  const [run, setRun] = useState<RunStatus | null>(null);
+  const [dev, setDev] = useState<DevStatus | null>(null);
+  const [mcp, setMcp] = useState<Connector[]>([]);
+  const [mind, setMind] = useState<MindState | null>(null);
+  const [sleeping, setSleeping] = useState(false);
   const [awake, setAwake] = useSetting<boolean>("bridge.keepAwake", true);
   const [battery, setBattery] = useSetting<boolean>("bridge.awakeOnBattery", false);
   const [shotsValue, setShotsValue] = useSetting<string | boolean>("bridge.screenshots", "ask");
+  const [web, setWeb] = useSetting<boolean>("capabilities.webLearning", true);
   const shots = shotsValue !== "off" && shotsValue !== false;
-  const setShots = (on: boolean) => setShotsValue(on ? "ask" : "off", true);
   const [askShots, setAskShots] = useState(false);
-  const [tab, setTab] = useState<"live" | "machine" | "mind" | "rules">("live");
-  const [mind, setMind] = useState<MindState | null>(null);
-  const [sleeping, setSleeping] = useState(false);
-  const loadMind = () => void c.call("alpha.mind", {}).then(setMind).catch(() => {});
+
+  useEffect(() => {
+    const load = () => {
+      void c.call("cortex.list", {}).then(setCortexes).catch(() => {});
+      void c.call("settings.get", {}).then(s => setCurrent(String(s["code.defaultCortex"] ?? s.defaultCortex ?? ""))).catch(() => {});
+      void c.call("models.status", {}).then(setRun).catch(() => {});
+      void c.call("dev.status", {}).then(setDev).catch(() => {});
+      void c.call("connectors.list", {}).then(l => setMcp(l.filter(x => x.kind === "mcp"))).catch(() => {});
+    };
+    load();
+    const t = setInterval(load, Math.max(3000, env.BRIDGE_POLL_MS));
+    return () => clearInterval(t);
+  }, [c]);
   useEffect(() => {
     if (tab !== "mind") return;
-    loadMind();
-    return c.onEvent(e => { if (e.type === "alpha.mind") loadMind(); });
+    const load = () => void c.call("alpha.mind", {}).then(setMind).catch(() => {});
+    load();
+    return c.onEvent(e => { if (e.type === "alpha.mind") load(); });
   }, [c, tab]);
   const sleepNow = async () => {
     setSleeping(true);
-    try { await c.call("alpha.sleep", {}); loadMind(); } finally { setSleeping(false); }
+    try { await c.call("alpha.sleep", {}); setMind(await c.call("alpha.mind", {})); } finally { setSleeping(false); }
   };
 
-  useEffect(() => {
-    void c.call("cortex.list", {}).then(l => setModels(l.filter(m => m.where === "local" && m.sizeGb != null))).catch(() => {});
-  }, [c]);
-
-  const gpu = hw?.gpus[0];
-  const memPct = hw?.memory.totalMb ? (100 * (hw.memory.usedMb ?? 0)) / hw.memory.totalMb : null;
-  const vramPct = gpu?.vramMb ? (100 * gpu.usedMb) / gpu.vramMb : null;
-  const series = (f: (h: SystemInfo) => number | null) => history.map(f);
-  const fitting = gpu ? models.filter(m => fits(gpu.vramMb, m.sizeGb!)) : [];
-  const tooBig = gpu ? models.filter(m => !fits(gpu.vramMb, m.sizeGb!)) : [];
+  const cortex = cortexes.find(x => x.id === current);
+  const gpu = (hw as SystemInfo | null)?.gpus[0];
+  const mcpOn = mcp.filter(x => x.enabled);
+  const mcpBad = mcpOn.filter(x => x.note && /fail|error|not/i.test(x.note));
+  const openModels = () => { onClose(); go({ view: "models", sessionId: sid }); };
 
   return (
     <PanelFrame label="Bridge" icon="cpu" color="var(--mind)" side={side} top={top} onClose={onClose}
-      meta={<><span className={hw ? "dot run" : "dot"} style={{ display: "inline-block" }} /> {hw ? `${hw.host} · up ${since(hw.uptimeS)}` : error ? "not reachable" : "looking"}</>}>
+      meta={<><span className={cortex?.available !== false && cortex ? "dot run" : "dot"} style={{ display: "inline-block" }} /> {cortex ? `thinking with ${cortex.label}` : "no cortex chosen"}</>}>
       <nav className="seg sm" aria-label="Bridge view">
-        {(["live", "machine", "mind", "rules"] as const).map(t => (
+        {(["links", "mind", "rules"] as const).map(t => (
           <button key={t} type="button" className={tab === t ? "on" : ""} aria-pressed={tab === t} onClick={() => setTab(t)}>
-            {t === "live" ? "Live" : t === "machine" ? "This machine" : t === "mind" ? "Mind" : "What Alpha may do"}
+            {t === "links" ? "Links" : t === "mind" ? "Mind" : "What Alpha may do"}
           </button>
         ))}
       </nav>
-      {error && !hw && <div className="tag r">{error}</div>}
 
-      {tab === "live" && hw && (
+      {tab === "links" && (
         <>
-          <div className="gauges">
-            <Gauge label="CPU" value={hw.cpu.percent == null ? "?" : String(Math.round(hw.cpu.percent))} pct={hw.cpu.percent}
-              history={series(h => h.cpu.percent)} color="var(--acc)" sub={`${hw.cpu.cores} threads`} />
-            <Gauge label="Memory" value={gb(hw.memory.usedMb)} unit={` / ${gb(hw.memory.totalMb)} GB`} pct={memPct}
-              history={series(h => (h.memory.totalMb ? (100 * (h.memory.usedMb ?? 0)) / h.memory.totalMb : null))} color="var(--mind)"
-              sub={hw.alphaMb != null ? `Alpha uses ${hw.alphaMb} MB` : undefined} />
-            {gpu && <Gauge label="GPU" value={gpu.util == null ? "?" : String(Math.round(gpu.util))} pct={gpu.util}
-              history={series(h => h.gpus[0]?.util ?? null)} color="var(--ok, #4ade80)"
-              sub={[gpu.tempC != null && `${gpu.tempC}°C`, gpu.watts != null && `${gpu.watts.toFixed(0)} W`].filter(Boolean).join(" · ")} />}
-            {gpu && <Gauge label="VRAM" value={gb(gpu.usedMb)} unit={` / ${gb(gpu.vramMb)} GB`} pct={vramPct}
-              history={series(h => (h.gpus[0]?.vramMb ? (100 * h.gpus[0].usedMb) / h.gpus[0].vramMb : null))} color="var(--acc-3, #f59e0b)" />}
-          </div>
-          <div className="label">Cortex on this machine</div>
+          <div className="label">Alpha thinks with</div>
           <div className="list">
-            {hw.cortexes.map(x => (
-              <div key={x.id} className="li" style={{ alignItems: "center" }}>
-                <span className={x.up ? "dot run" : "dot"} />
-                <div className="t"><div>{x.label}</div><div className="mono">{x.url}</div></div>
-                <span className={x.up ? "tag l" : "tag g"}>{x.up ? "answering" : "off"}</span>
-              </div>
-            ))}
+            <Link up={cortex ? cortex.available !== false : false} title={cortex?.label ?? "No cortex chosen"}
+              sub={cortex ? [cortex.where === "local" ? "on this PC" : cortex.where === "frontier" ? "frontier API" : "hosted API", cortex.model, cortex.note].filter(Boolean).join(" · ") : "pick the model Alpha thinks with"}
+              act={<button type="button" className="btn sm" onClick={() => setUi({ overlay: "cortex" })}>Switch</button>} />
+            <Link up={run ? (run.state === "running" ? true : run.state === "loading" ? null : false) : false}
+              title={run?.state === "running" ? `Model server: ${run.name ?? run.model ?? "running"}` : run?.state === "loading" ? "Model server loading" : "Model server off"}
+              sub={run?.state === "running" ? [run.url, run.settings?.context ? `${Math.round(run.settings.context / 1024)}K context` : "", gpu ? `VRAM ${gb(gpu.usedMb)} / ${gb(gpu.vramMb)} GB` : ""].filter(Boolean).join(" · ")
+                : run?.error ? run.error : "start a model in Models to run Alpha on this PC"}
+              act={<button type="button" className="btn sm" onClick={openModels}>Models</button>} />
           </div>
-          {gpu && gpu.apps.length > 0 && (
-            <div className="muted" style={{ fontSize: 12 }}>On the GPU: {gpu.apps.map(a => `${a.name} ${gb(a.memMb)} GB`).join(" · ")}</div>
-          )}
-          <div className="label">Largest programs</div>
-          <div className="proc-list">
-            {hw.processes.map(p => (
-              <div key={p.name} className="proc">
-                <span className="mono">{p.name}{p.count > 1 ? ` ×${p.count}` : ""}</span>
-                <div className="bar thin"><i style={{ width: `${Math.min(100, (100 * p.memMb) / Math.max(1, hw.memory.totalMb ?? 1))}%` }} /></div>
-                <span className="mono dim">{gb(p.memMb)} GB</span>
-              </div>
-            ))}
-          </div>
-        </>
-      )}
 
-      {tab === "machine" && hw && (
-        <>
-          <div className="kv">
-            <span>Computer</span><b>{hw.host}</b>
-            <span>System</span><b>{hw.os}</b>
-            <span>Processor</span><b>{shortName(hw.cpu.name)} · {hw.cpu.cores} threads</b>
-            <span>Memory</span><b>{gb(hw.memory.totalMb)} GB{hw.memory.commitMb ? ` · ${gb(hw.memory.commitMb)} GB committed` : ""}</b>
-            {hw.gpus.map(g => <span key={g.name} style={{ display: "contents" }}><span>Graphics</span><b>{shortName(g.name)} · {gb(g.vramMb)} GB · driver {g.driver}</b></span>)}
-            <span>Network</span><b className="mono">{hw.lanIp}</b>
-            {hw.power && <><span>Power</span><b>{hw.power.pluggedIn ? "plugged in" : "on battery"}{hw.power.percent != null ? ` · ${hw.power.percent}%` : ""}{hw.power.minutesLeft ? ` · ${since(hw.power.minutesLeft * 60)} left` : ""}{hw.power.saver ? " · saver on" : ""}</b></>}
+          <div className="label">How Alpha is reached</div>
+          <div className="list">
+            <Link up title="This window" sub={hw ? `${hw.host} · ${hw.lanIp}` : "connected"} />
+            <Link up={dev ? dev.running : false} title={dev?.running ? "Web chat and API on" : "Web chat and API off"}
+              sub={dev?.running ? [dev.local, ...(dev.lan ?? []).slice(0, 1), dev.tunnel].filter(Boolean).join(" · ") : dev?.error || "lets a phone or other app talk to Alpha"}
+              act={<button type="button" className="btn sm ghost" onClick={openModels}>Set up</button>} />
+            <Link up={hw ? hw.alpha.remote : false} title={hw?.alpha.remote ? "Remote Control on" : "Remote Control off"}
+              sub={hw?.alpha.remote ? "your other devices can drive this PC's sessions" : "turn it on in Settings > Remote"} />
+            <Link up={mcpOn.length ? mcpBad.length === 0 : null} title={`MCP servers: ${mcpOn.length} on${mcpBad.length ? `, ${mcpBad.length} failing` : ""}`}
+              sub={mcpOn.length ? mcpOn.map(x => x.name).join(", ") : "add tools from other apps in Settings > Customize"}
+              act={<button type="button" className="btn sm ghost" onClick={() => { onClose(); go({ view: "tools", sessionId: sid }); }}>Tools</button>} />
           </div>
-          <div className="label">Disks</div>
-          {hw.disks.map(d => {
-            const used = d.totalMb - d.freeMb;
-            return (
-              <div key={d.mount} className="disk">
-                <span className="mono">{d.mount}</span>
-                <div className="bar thin"><i style={{ width: `${(100 * used) / Math.max(1, d.totalMb)}%`, background: d.freeMb / d.totalMb < 0.1 ? "var(--err, #f87171)" : undefined }} /></div>
-                <span className="mono dim">{gb(d.freeMb)} GB free</span>
-              </div>
-            );
-          })}
-          {gpu && models.length > 0 && (
-            <div className="muted" style={{ fontSize: 12, lineHeight: 1.5 }}>
-              {fitting.length > 0 && <>Fits this card: {fitting.map(m => m.label).join(", ")}. </>}
-              {tooBig.length > 0 && <>Too big: {tooBig.map(m => m.label).join(", ")}.</>}
+          {hw && (
+            <div className="muted" style={{ fontSize: 12 }}>
+              Alpha: {hw.alpha.sessions} sessions, {hw.alpha.running} running · {hw.alpha.memories.toLocaleString()} memories · {hw.alpha.lessons} lessons · {gb(hw.alpha.homeMb)} GB on disk
             </div>
           )}
-          <div className="label">Tools Alpha can use here</div>
-          <div className="row wrap" style={{ gap: 6 }}>
-            {hw.toolchain.map(t => <span key={t.name} className="cx" title={t.path}>{t.name} {t.version}</span>)}
-          </div>
-          <div className="label">Alpha on this machine</div>
-          <div className="kv">
-            <span>Sessions</span><b>{hw.alpha.sessions} · {hw.alpha.running} running</b>
-            <span>Memory</span><b>{hw.alpha.memories} memories · {hw.alpha.lessons} lessons</b>
-            <span>Home</span><b className="mono" title={hw.alpha.home}>{gb(hw.alpha.homeMb)} GB</b>
-            <span>Remote Control</span><b>{hw.alpha.remote ? "on" : "off"}</b>
-          </div>
         </>
       )}
 
@@ -192,7 +165,7 @@ export function BridgePanel({ side, top, onClose }: { side: "left" | "right"; to
       {tab === "rules" && (
         <div className="list">
           <div className="li" style={{ alignItems: "center" }}>
-            <div className="t"><div>Keep this PC awake</div><div>while a job runs</div></div>
+            <div className="t"><div>Keep this PC awake</div><div>while a job or background task runs</div></div>
             <button className={awake ? "switch on" : "switch"} type="button" role="switch" aria-checked={awake} aria-label="Keep awake" onClick={() => void setAwake(!awake)} />
           </div>
           <div className="li" style={{ alignItems: "center" }}>
@@ -200,9 +173,21 @@ export function BridgePanel({ side, top, onClose }: { side: "left" | "right"; to
             <button className={battery ? "switch on" : "switch"} type="button" role="switch" aria-checked={battery} aria-label="Keep awake on battery" onClick={() => void setBattery(!battery)} />
           </div>
           <div className="li" style={{ alignItems: "center" }}>
-            <div className="t"><div>Screenshots</div><div>{shots ? "asks each time" : "off"}</div></div>
+            <div className="t"><div>Ask for screenshots</div><div>{shots ? "Alpha may ask; you pick what it sees" : "off"}</div></div>
             <button className={shots ? "switch on" : "switch"} type="button" role="switch" aria-checked={shots} aria-label="Screenshots"
-              onClick={() => (shots ? void setShots(false) : setAskShots(true))} />
+              onClick={() => (shots ? void setShotsValue("off", true) : setAskShots(true))} />
+          </div>
+          <div className="li" style={{ alignItems: "center" }}>
+            <div className="t"><div>Camera</div><div>only when you take the photo; it is off otherwise</div></div>
+            <span className="dim" title="The camera opens only when you press Take a photo or answer Alpha's ask"><Icon name="webcam" size={15} /></span>
+          </div>
+          <div className="li" style={{ alignItems: "center" }}>
+            <div className="t"><div>Look things up by itself</div><div>{web ? "searches the web in its own browser in quiet moments" : "off; it only browses when a job needs it"}</div></div>
+            <button className={web ? "switch on" : "switch"} type="button" role="switch" aria-checked={web} aria-label="Look things up" onClick={() => void setWeb(!web, true)} />
+          </div>
+          <div className="li" style={{ alignItems: "center" }}>
+            <div className="t"><div>Folders it can reach</div><div>read, edit or run, per folder</div></div>
+            <button type="button" className="btn sm ghost" onClick={() => setUi({ panel: "pc" })}>This PC</button>
           </div>
           <div className="li" style={{ alignItems: "center" }}>
             <div className="t"><div>Change system settings</div><div>never; Alpha tells you how</div></div>
@@ -212,7 +197,7 @@ export function BridgePanel({ side, top, onClose }: { side: "left" | "right"; to
       )}
       {askShots && (
         <Confirm title="Let Alpha ask for screenshots?" confirmLabel="Allow asking" onCancel={() => setAskShots(false)}
-          onConfirm={() => { setAskShots(false); void setShots(true); }}
+          onConfirm={() => { setAskShots(false); void setShotsValue("ask", true); }}
           body={<>Alpha may ask to see your screen. Each time, you pick what it sees, and nothing is taken without your yes.</>} />
       )}
     </PanelFrame>

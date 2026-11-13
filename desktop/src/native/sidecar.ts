@@ -5,3 +5,5 @@ export type SidecarStatus = { managed: boolean; running: boolean; port: number; 
 
 export const sidecarAvailable = () => isTauri();
 export const sidecarStatus = () => invoke<SidecarStatus>("sidecar_status");
+/** Stop and start the backend the app runs (its settings are read when it loads). */
+export const sidecarRestart = () => invoke<void>("sidecar_restart");

@@ -5,6 +5,8 @@ import { invoke, isTauri, DesktopOnly } from "./tauri";
 export type DownloadEvent =
   | { event: "started"; total: number | null; path: string }
   | { event: "progress"; received: number }
+  /** The connection dropped; the download picks up from `received` by itself. */
+  | { event: "retrying"; received: number; attempt: number }
   | { event: "finished"; path: string; received: number };
 
 /** Resolves with the saved path once the file is in Downloads. */

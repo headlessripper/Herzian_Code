@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import App from "@/App";
 import type { BgTask } from "@/contract/types";
 import { applyEvent } from "@/store/events";
+import { useSettings } from "@/store/settings";
 import { useUi } from "@/store/ui";
 import { makeClient, openSession, spyOnCall } from "@/test/harness";
 
@@ -14,12 +15,23 @@ describe("pane dock", () => {
     expect(tabs.map(t => t.getAttribute("aria-label"))).toEqual(["Terminal", "Changes", "Browser", "Files", "Tasks", "Side chat"]);
   });
 
-  it("the Browser pane cannot go into its own window (its page lives in the main window)", async () => {
+  it("every pane, the Browser too, can open in its own window", async () => {
     await openSession("csv");
+    const open = vi.spyOn(window, "open").mockImplementation(() => null);
     fireEvent.contextMenu(tab("Browser"));
-    expect(screen.getByRole("menuitem", { name: "Open in its own window" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("menuitem", { name: "Open in its own window" }));
+    await waitFor(() => expect(open).toHaveBeenCalled());
     fireEvent.contextMenu(tab("Tasks"));
     expect(screen.getByRole("menuitem", { name: "Open in its own window" })).toBeEnabled();
+    open.mockRestore();
+  });
+
+  it("the dock maximizes over the conversation and restores", async () => {
+    await openSession("csv");
+    fireEvent.click(screen.getByRole("button", { name: "Maximize panes" }));
+    expect(document.querySelector(".session-main")).toHaveStyle({ display: "none" });
+    fireEvent.click(screen.getByRole("button", { name: "Restore panes" }));
+    expect(document.querySelector(".session-main")).not.toHaveStyle({ display: "none" });
   });
 
   it("split shows two panes", async () => {
@@ -99,6 +111,17 @@ describe("tasks pane", () => {
     expect(shown).toHaveLength(200);
     expect(shown[0].textContent).toBe("line 300");
     expect(shown[199].textContent).toBe("line 499");
+  });
+
+  it("the keep-awake switch is the Bridge setting and works with nothing running", async () => {
+    await openSession("csv");
+    fireEvent.click(tab("Tasks"));
+    const sw = await screen.findByRole("switch", { name: "Keep awake" });
+    expect(sw).toBeEnabled();
+    await waitFor(() => expect(sw).toBeChecked());
+    fireEvent.click(sw);
+    await waitFor(() => expect(useSettings.getState().values["bridge.keepAwake"]).toBe(false));
+    expect(screen.getByText(/the PC may sleep mid-task/)).toBeInTheDocument();
   });
 
   it("a session waiting on Nate shows with Answer, which opens it", async () => {

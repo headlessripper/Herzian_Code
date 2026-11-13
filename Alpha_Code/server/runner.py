@@ -16,12 +16,12 @@ import subprocess
 import sys
 import threading
 import time
-import uuid
 
 from Core.config import setting
 from Core.paths import MODELS_DIR, ROOT
 
 from ..instruments import gguf
+from .store import HTTP_TIMEOUT_S, ModelStore
 from ..organs.store import load_json, save_json
 
 EXE = setting("ALPHA_AC_RUN_EXE", "", "llama-server the model runner uses (empty = the bundled one, then tools/llama.cpp).")
@@ -36,10 +36,6 @@ LOG_LINES = setting("ALPHA_AC_RUN_LOG_LINES", 2000, "Lines of the model server's
 LOAD_TIMEOUT_S = setting("ALPHA_AC_RUN_LOAD_TIMEOUT_S", 600.0, "Seconds a model may take to load before the runner gives up.")
 HEALTH_S = setting("ALPHA_AC_RUN_HEALTH_S", 0.5, "Seconds between health checks while a model loads or runs.")
 SCAN_DEPTH = setting("ALPHA_AC_RUN_SCAN_DEPTH", 4, "Folder depth the runner searches for GGUF files.")
-HF_URL = setting("ALPHA_AC_HF_URL", "https://huggingface.co", "Hugging Face, where the runner finds and downloads models.")
-HF_LIMIT = setting("ALPHA_AC_HF_LIMIT", 24, "Models a Hugging Face search returns.")
-HTTP_TIMEOUT_S = setting("ALPHA_AC_RUN_HTTP_TIMEOUT_S", 20.0, "Seconds the runner waits on Hugging Face.")
-CHUNK = setting("ALPHA_AC_RUN_DOWNLOAD_CHUNK", 1 << 20, "Bytes per read when downloading a model.")
 
 STATE = "runner.json"
 SPLIT = re.compile(r"-(\d{5})-of-(\d{5})\.gguf$", re.I)
@@ -51,7 +47,9 @@ REASONING = ("deepseek", "auto", "none")
 def defaults() -> dict:
     return {"context": CONTEXT, "gpuLayers": GPU_LAYERS, "threads": 0, "batch": BATCH, "ubatch": UBATCH,
             "flashAttn": "auto", "cacheK": "f16", "cacheV": "f16", "parallel": PARALLEL, "port": PORT,
-            "loadMode": "auto", "fit": True, "temperature": None, "reasoning": "deepseek", "vision": True, "extra": ""}
+            "loadMode": "auto", "fit": True, "temperature": None, "reasoning": "deepseek", "vision": True, "extra": "",
+            "topK": None, "topP": None, "minP": None, "repeatPenalty": None, "seed": None,
+            "cpuMoe": 0, "kvOffload": True, "ropeScale": None}
 
 
 def clean(s: dict) -> dict:
@@ -73,8 +71,14 @@ def clean(s: dict) -> dict:
             raise ValueError(f"{k} must be one of {FLASH if k == 'flashAttn' else LOAD if k == 'loadMode' else REASONING}")
         elif k in ("cacheK", "cacheV") and v not in gguf.CACHE_BYTES:
             raise ValueError(f"{k} must be one of {', '.join(gguf.CACHE_BYTES)}")
-        elif k == "temperature":
+        elif k in ("temperature", "topP", "minP", "repeatPenalty", "ropeScale"):
             v = None if v in (None, "") else float(v)
+        elif k in ("topK", "seed"):
+            v = None if v in (None, "") else int(v)
+        elif k == "cpuMoe":
+            v = max(0, int(v or 0))
+        elif k == "kvOffload":
+            v = bool(v)
         elif k in ("fit", "vision"):
             v = bool(v)
         elif k == "extra":
@@ -100,6 +104,16 @@ def command(exe: list[str], model: str, s: dict, host: str = HOST, mmproj: str |
         cmd += ["--reasoning-format", s["reasoning"]]
     if s["temperature"] is not None:
         cmd += ["--temp", str(s["temperature"])]
+    for key, flag in (("topK", "--top-k"), ("topP", "--top-p"), ("minP", "--min-p"), ("repeatPenalty", "--repeat-penalty"),
+                      ("seed", "--seed")):
+        if s.get(key) is not None:
+            cmd += [flag, str(s[key])]
+    if s.get("cpuMoe"):        # MoE expert weights of the first N layers stay in RAM: big MoE models fit small GPUs
+        cmd += ["--n-cpu-moe", str(s["cpuMoe"])]
+    if s.get("kvOffload") is False:
+        cmd += ["--no-kv-offload"]
+    if s.get("ropeScale"):
+        cmd += ["--rope-scaling", "yarn", "--rope-scale", str(s["ropeScale"])]
     if mmproj and s["vision"]:
         cmd += ["--mmproj", mmproj]
     if api_key:
@@ -112,7 +126,7 @@ def _bundled_exe() -> list[str]:
     name = "llama-server.exe" if os.name == "nt" else "llama-server"
     here = os.path.dirname(sys.executable) if getattr(sys, "frozen", False) else None
     places = [EXE] if EXE else []
-    if here:   # resources/sidecar/alpha-sidecar/alpha-sidecar.exe -> resources/llama/
+    if here:   # resources/sidecar/AlphaVectis/AlphaVectis.exe -> resources/llama/
         places += [os.path.join(here, "..", "..", "llama", name), os.path.join(here, "llama", name)]
     places.append(os.path.join(ROOT, "tools", "llama.cpp", name))
     return [os.path.normpath(p if os.path.isabs(p) else os.path.join(ROOT, p)) for p in places]
@@ -157,7 +171,7 @@ class _Job:
 
 
 class Runner:
-    def __init__(self, home: str, emit=None, on_running=None, http=None, exe: list[str] | None = None):
+    def __init__(self, home: str, emit=None, on_running=None, http=None, exe: list[str] | None = None, token=None):
         self.home = home
         self.models_dir = os.path.join(home, "models")
         os.makedirs(self.models_dir, exist_ok=True)
@@ -170,7 +184,7 @@ class Runner:
         self.status_ = {"state": "stopped"}
         self.log: collections.deque[str] = collections.deque(maxlen=LOG_LINES)
         self.log_n = 0
-        self.downloads: dict[str, dict] = {}
+        self.store = ModelStore(self.models_dir, self._emit, token=token, client=self._http_get)
         self._lock = threading.RLock()
         self._job = _Job()
         self._meta: dict[tuple, dict] = {}
@@ -442,92 +456,31 @@ class Runner:
             except ValueError as e:
                 self._set(state="error", model=last, error=str(e))
 
-    # ---- Hugging Face --------------------------------------------------------------------------------------
-    def search(self, query: str) -> list[dict]:
-        r = self._http_get().get(f"{HF_URL}/api/models", params={"search": query, "filter": "gguf", "sort": "downloads",
-                                                                 "direction": "-1", "limit": HF_LIMIT})
-        r.raise_for_status()
-        return [{"repo": m.get("id") or m.get("modelId"), "downloads": m.get("downloads", 0), "likes": m.get("likes", 0),
-                 "updated": m.get("lastModified", "")} for m in r.json()]
+    # ---- Hugging Face (store.py) ----------------------------------------------------------------------------
+    @property
+    def downloads(self) -> dict[str, dict]:
+        return self.store.downloads
 
-    def files(self, repo: str) -> list[dict]:
-        if not re.fullmatch(r"[\w.-]+/[\w.-]+", repo):
-            raise ValueError("a Hugging Face repo is owner/name")
-        r = self._http_get().get(f"{HF_URL}/api/models/{repo}/tree/main", params={"recursive": "true"})
-        r.raise_for_status()
-        out, parts = [], collections.defaultdict(list)
-        for f in r.json():
-            p = f.get("path", "")
-            if f.get("type") != "file" or not p.lower().endswith(".gguf"):
-                continue
-            size = (f.get("lfs") or {}).get("size") or f.get("size", 0)
-            m = SPLIT.search(p)
-            if m:
-                parts[p[:m.start()]].append((p, size))
-                continue
-            out.append({"file": p, "sizeMb": size // 2**20, "parts": [p], "quant": gguf.quant(p, {}),
-                        "mmproj": "mmproj" in p.lower()})
-        for stem, ps in parts.items():
-            ps.sort()
-            out.append({"file": ps[0][0], "sizeMb": sum(s for _, s in ps) // 2**20, "parts": [p for p, _ in ps],
-                        "quant": gguf.quant(stem + ".gguf", {}), "mmproj": False})
-        return sorted(out, key=lambda x: (x["mmproj"], x["sizeMb"]))
+    def search(self, query: str = "", sort: str = "downloads", vision: bool = False, author: str = "") -> list[dict]:
+        return self.store.search(query, sort, vision, author)
+
+    def card(self, repo: str) -> dict:
+        return self.store.card(repo)
+
+    def files(self, repo: str, vram_mb: int = 0) -> list[dict]:
+        return self.store.files(repo, vram_mb)
 
     def download(self, repo: str, file: str) -> dict:
-        found = next((f for f in self.files(repo) if f["file"] == file), None)
-        if found is None:
-            raise ValueError(f"{repo} has no file {file}")
-        dest = os.path.join(self.models_dir, *repo.split("/"))
-        d = {"id": uuid.uuid4().hex[:10], "repo": repo, "file": file, "parts": found["parts"], "dest": dest,
-             "totalMb": found["sizeMb"], "doneMb": 0, "state": "running", "error": ""}
-        self.downloads[d["id"]] = d
-        threading.Thread(target=self._fetch, args=(d,), daemon=True, name="runner-download").start()
-        self._emit({"type": "models.download", "download": dict(d)})
-        return dict(d)
-
-    def _fetch(self, d: dict) -> None:
-        http, done, last = self._http_get(), 0, 0.0
-        try:
-            for part in d["parts"]:
-                target = os.path.join(d["dest"], *part.split("/"))
-                os.makedirs(os.path.dirname(target), exist_ok=True)
-                tmp = target + ".part"
-                with http.stream("GET", f"{HF_URL}/{d['repo']}/resolve/main/{part}") as r:
-                    r.raise_for_status()
-                    with open(tmp, "wb") as out:
-                        for chunk in r.iter_bytes(CHUNK):
-                            if d["state"] == "cancelled":
-                                raise InterruptedError
-                            out.write(chunk)
-                            done += len(chunk)
-                            d["doneMb"] = done // 2**20
-                            if time.time() - last > 0.5:
-                                last = time.time()
-                                self._emit({"type": "models.download", "download": dict(d)})
-                os.replace(tmp, target)
-            d["state"] = "done"
-            d["path"] = os.path.join(d["dest"], *d["parts"][0].split("/"))
-        except InterruptedError:
-            d["state"] = "cancelled"
-        except Exception as e:
-            d["state"], d["error"] = "error", f"{type(e).__name__}: {e}"
-        finally:
-            for part in d["parts"]:
-                tmp = os.path.join(d["dest"], *part.split("/")) + ".part"
-                if d["state"] != "done" and os.path.exists(tmp):
-                    try:
-                        os.remove(tmp)
-                    except OSError:
-                        pass
-            self._emit({"type": "models.download", "download": dict(d)})
+        return self.store.download(repo, file)
 
     def cancel(self, id: str) -> dict:
-        d = self.downloads.get(id)
-        if d is None:
-            raise ValueError(f"no download {id}")
-        if d["state"] == "running":
-            d["state"] = "cancelled"
-        return dict(d)
+        return self.store.cancel(id)
+
+    def pause(self, id: str) -> dict:
+        return self.store.pause(id)
+
+    def resume(self, id: str) -> dict:
+        return self.store.resume(id)
 
     def delete(self, path: str) -> None:
         """Delete a model the runner downloaded (only files inside its own models folder)."""
@@ -547,7 +500,5 @@ class Runner:
         self._save()
 
     def close(self) -> None:
-        for d in self.downloads.values():
-            if d["state"] == "running":
-                d["state"] = "cancelled"
+        self.store.close()
         self.stop()

@@ -26,6 +26,7 @@ from Core.config import setting
 
 from .cortex import ToolCall
 from .permissions import AskRequest, PermissionGate
+from .procs import PYTHON, Missing, python_argv, resolve_argv
 
 TEST_TIMEOUT_S = setting("ALPHA_AC_TEST_TIMEOUT_S", 60.0, "Seconds a test run may take before it is killed.")
 CMD_TIMEOUT_S = setting("ALPHA_AC_CMD_TIMEOUT_S", 120.0, "Seconds a shell command may take before it is killed.")
@@ -33,6 +34,8 @@ READ_MAX_CHARS = setting("ALPHA_AC_READ_MAX_CHARS", 8000, "Characters a read ret
 OUTPUT_MAX_CHARS = setting("ALPHA_AC_OUTPUT_MAX_CHARS", 4000, "Characters of command output a tool returns.")
 GREP_MAX_HITS = setting("ALPHA_AC_GREP_MAX_HITS", 80, "Matches a search returns at most.")
 FETCH_MAX_CHARS = setting("ALPHA_AC_FETCH_MAX_CHARS", 12000, "Characters of a fetched web page a tool returns.")
+SNAPSHOT_MAX_FILES = setting("ALPHA_AC_SNAPSHOT_MAX_FILES", 4000, "Past this many files a folder is not snapshotted; changes are tracked from Alpha's own edits.")
+SNAPSHOT_MAX_BYTES = setting("ALPHA_AC_SNAPSHOT_MAX_BYTES", 1000000, "Files bigger than this are left out of a snapshot.")
 SEARCH_RESULTS = setting("ALPHA_AC_TOOL_SEARCH_RESULTS", 8, "Tools tool_search returns at most.")
 
 SKIP_DIRS = {"__pycache__", ".pytest_cache", ".git", "node_modules", ".venv", "venv", "target", "dist", ".mypy_cache"}
@@ -66,6 +69,46 @@ class Workspace:
     def __init__(self, root: str):
         self.root = Path(root).resolve()
         self.root.mkdir(parents=True, exist_ok=True)
+        self.touched: dict[str, str | None] = {}     # path -> its text before Alpha first changed it (None: new)
+
+    def remember(self, rel: str) -> None:
+        """Keep a file's text from before Alpha's first change to it: the Changes pane diffs against it, in
+        folders without git too."""
+        if rel in self.touched:
+            return
+        p = self.root / rel
+        try:
+            self.touched[rel] = p.read_text(encoding="utf-8", errors="replace") if p.is_file() else None
+        except OSError:
+            self.touched[rel] = None
+
+    def changes(self) -> dict[str, tuple[str | None, str | None]]:
+        """Every file Alpha changed: (before, now); None where it did not exist."""
+        out = {}
+        for rel, before in self.touched.items():
+            p = self.root / rel
+            try:
+                now = p.read_text(encoding="utf-8", errors="replace") if p.is_file() else None
+            except OSError:
+                now = None
+            if now != before:
+                out[rel] = (before, now)
+        return out
+
+    def has_tests(self) -> bool:
+        """Whether there are Python tests to run (a tests folder, or test_*.py near the top)."""
+        if (self.root / "tests").is_dir() or (self.root / "test").is_dir():
+            return True
+        try:
+            for dp, dns, fns in os.walk(self.root):
+                dns[:] = [d for d in dns if d not in SKIP_DIRS and not d.startswith(".")]
+                if any(f.startswith("test_") and f.endswith(".py") or f.endswith("_test.py") for f in fns):
+                    return True
+                if dp.count(os.sep) - str(self.root).count(os.sep) >= 2:
+                    dns[:] = []
+        except OSError:
+            return False
+        return False
 
     def path(self, rel: str) -> Path:
         if not isinstance(rel, str) or not rel.strip():
@@ -88,13 +131,14 @@ class Workspace:
         if not isinstance(content, str):
             raise ValueError("content must be text")
         p = self.path(path)
+        self.remember(self.rel(p))
         p.parent.mkdir(parents=True, exist_ok=True)
         data = content.replace("\r\n", "\n")
         with open(p, "w", encoding="utf-8", newline="\n") as f:
             f.write(data)
         return f"wrote {len(data.encode('utf-8'))} bytes to {self.rel(p)}"
 
-    def list_files(self) -> list[str]:
+    def list_files(self, limit: int | None = None) -> list[str]:
         out = []
         for dp, dns, fns in os.walk(self.root):
             dns[:] = [d for d in dns if d not in SKIP_DIRS]
@@ -102,13 +146,26 @@ class Workspace:
                 if fn.endswith((".pyc", ".xml")):
                     continue
                 out.append(self.rel(Path(dp) / fn))
+                if limit is not None and len(out) > limit:
+                    return sorted(out)
         return sorted(out)
 
     def snapshot(self) -> dict[str, str]:
+        """Every text file's content, for a before/after diff. A huge folder (a home folder, a drive) is not
+        read: Alpha's own edits are tracked instead (touched)."""
+        files = self.list_files(SNAPSHOT_MAX_FILES)
+        if len(files) > SNAPSHOT_MAX_FILES:
+            return {}
         snap = {}
-        for rel in self.list_files():
+        for rel in files:
+            p = self.root / rel
             try:
-                snap[rel] = (self.root / rel).read_text(encoding="utf-8", errors="replace")
+                if p.stat().st_size > SNAPSHOT_MAX_BYTES:
+                    continue
+                b = p.read_bytes()
+                if b"\0" in b[:4096]:
+                    continue
+                snap[rel] = b.decode("utf-8", errors="replace")
             except OSError:
                 pass
         return snap
@@ -117,7 +174,12 @@ class Workspace:
         fd, xml = tempfile.mkstemp(suffix=".xml", prefix="alpha_code_junit_")
         os.close(fd)
         env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1", ALPHA_ENV_FILE="none")
-        cmd = [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "--continue-on-collection-errors",
+        try:
+            py = python_argv()
+        except Missing as e:
+            _rm(xml)
+            return TestRun([], [], f"tests not run: {e}", False, target == "tests")
+        cmd = [*py, "-m", "pytest", "-q", "-p", "no:cacheprovider", "--continue-on-collection-errors",
                "--junitxml", xml, target]
         try:
             r = subprocess.run(cmd, cwd=self.root, capture_output=True, text=True, timeout=timeout, env=env)
@@ -202,6 +264,11 @@ def _p(**kw) -> dict:
 
 def _run(ctx: ToolContext, argv, timeout: float = CMD_TIMEOUT_S, shell: bool = False) -> str:
     try:
+        if not shell:
+            argv = resolve_argv(list(argv))
+    except Missing as e:
+        return f"error: {e}"
+    try:
         r = subprocess.run(argv, cwd=ctx.ws.root, capture_output=True, text=True, timeout=timeout, shell=shell,
                            env=dict(os.environ, PYTHONDONTWRITEBYTECODE="1"))
     except FileNotFoundError as e:
@@ -247,7 +314,10 @@ def t_write(ctx, path, content):
 
 def t_edit(ctx, path, old, new, all=False):
     p = ctx.ws.path(path)
-    text = p.read_text(encoding="utf-8")
+    if not p.is_file():
+        return f"error: {path} does not exist; use write_file to create it"
+    text = p.read_text(encoding="utf-8", errors="replace").replace("\r\n", "\n")
+    old, new = old.replace("\r\n", "\n"), new.replace("\r\n", "\n")
     n = text.count(old)
     if n == 0:
         return "error: the text to replace was not found"
@@ -305,6 +375,9 @@ def t_mkdir(ctx, path):
 
 def t_move(ctx, src, dst):
     a, b = ctx.ws.path(src), ctx.ws.path(dst)
+    if a.is_file():
+        ctx.ws.remember(ctx.ws.rel(a))
+        ctx.ws.remember(ctx.ws.rel(b))
     b.parent.mkdir(parents=True, exist_ok=True)
     shutil.move(str(a), str(b))
     return f"moved {src} -> {dst}"
@@ -324,6 +397,7 @@ def t_delete(ctx, path):
     if p.is_dir():
         shutil.rmtree(p)
     elif p.exists():
+        ctx.ws.remember(ctx.ws.rel(p))
         p.unlink()
     else:
         return "error: no such path"
@@ -440,7 +514,7 @@ def t_shell(ctx, command, timeout=None):
 
 def t_python(ctx, path, args=""):
     ctx.ws.path(path)
-    return _run(ctx, [sys.executable, path] + (args.split() if args else []))
+    return _run(ctx, [PYTHON, path] + (args.split() if args else []))
 
 
 def t_which(ctx, name):
@@ -457,10 +531,21 @@ def t_sysinfo(ctx):
 
 
 def t_bg_start(ctx, command, name="server"):
+    import collections
+    import threading
     p = subprocess.Popen(command, cwd=ctx.ws.root, shell=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                         text=True)
+                         text=True, encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL)
+    p._alpha_tail = collections.deque(maxlen=200)          # read always, or the process blocks on a full pipe
+
+    def drain():
+        for line in p.stdout:
+            p._alpha_tail.append(line.rstrip()[:400])
+    threading.Thread(target=drain, daemon=True, name=f"bg-{name}").start()
     ctx.background[name] = p
-    return f"started {name} (pid {p.pid})"
+    time.sleep(1.5)
+    first = "\n".join(list(p._alpha_tail)[-15:])
+    state = "running" if p.poll() is None else f"exited with code {p.returncode}"
+    return f"started {name} (pid {p.pid}), {state}" + (f"\nfirst output:\n{first}" if first else "")
 
 
 def t_bg_stop(ctx, name):
@@ -474,6 +559,14 @@ def t_bg_stop(ctx, name):
 def t_bg_list(ctx):
     return "\n".join(f"{n}: pid {p.pid} {'running' if p.poll() is None else 'exited ' + str(p.returncode)}"
                      for n, p in ctx.background.items()) or "(none)"
+
+
+def t_bg_logs(ctx, name, lines=40):
+    p = ctx.background.get(name)
+    if p is None:
+        return f"error: no background process {name}"
+    tail = list(getattr(p, "_alpha_tail", []))[-int(lines or 40):]
+    return "\n".join(tail) or "(no output yet)"
 
 
 # ---- data files -------------------------------------------------------------------------------
@@ -571,6 +664,96 @@ def t_http_json(ctx, url):
         return f"error: {e}"
 
 
+def _pilot():
+    from Core.paths import state_dir
+    from .pilot import Pilot
+    return Pilot.get(os.environ.get("ALPHA_CODE_HOME") or os.path.join(state_dir(), "alpha_code"))
+
+
+def _piloted(fn):
+    def run(*a, **k):
+        from .pilot import PilotError
+        try:
+            return fn(*a, **k)
+        except PilotError as e:
+            return f"error: {e}"
+        except Exception as e:                 # the browser was closed: start it again next time
+            from .pilot import Pilot
+            if Pilot._inst is not None:
+                Pilot._inst.stop()
+            return f"error: the browser stopped ({e}); try again"
+    return run
+
+
+@_piloted
+def t_pilot_open(ctx, url):
+    return _pilot().open(url)
+
+
+@_piloted
+def t_pilot_search(ctx, query):
+    from .pilot import Pilot, http_search
+    rows = http_search(query)                    # no browser needed for a search
+    return Pilot._render(query, rows) if rows else _pilot().search(query)
+
+
+@_piloted
+def t_pilot_click(ctx, target):
+    return _pilot().click(target)
+
+
+@_piloted
+def t_pilot_type(ctx, target, text, submit=False):
+    return _pilot().type(target, text, bool(submit))
+
+
+@_piloted
+def t_pilot_js(ctx, expression):
+    v = _pilot().js(expression)
+    return json.dumps(v, indent=1, default=str)[:READ_MAX_CHARS] if not isinstance(v, str) else v[:READ_MAX_CHARS]
+
+
+IMAGE_MARK = "[[image:"          # a tool result carrying this shows the image to the cortex (process.py turns it into one)
+IMAGE_EXT = (".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp")
+
+
+def t_view_image(ctx, path):
+    """Look at an image file: the cortex sees it on its next step (a vision model is needed)."""
+    import os as _os
+    try:
+        p = ctx.ws.path(path)
+    except Exception:
+        p = None
+    if (p is None or not p.is_file()) and _os.path.isabs(str(path)) and _os.path.isfile(str(path)):
+        from pathlib import Path as _P
+        p = _P(str(path))
+    if p is None or not p.is_file():
+        return f"error: no image at {path}"
+    if p.suffix.lower() not in IMAGE_EXT:
+        return f"error: {path} is not an image ({', '.join(IMAGE_EXT)})"
+    return f"{IMAGE_MARK}{p}]] showing {p.name} ({p.stat().st_size // 1024} KB)"
+
+
+@_piloted
+def t_pilot_look(ctx):
+    import tempfile, time as _t
+    from pathlib import Path as _P
+    d = _P(tempfile.gettempdir()) / "alpha_code_shots"
+    d.mkdir(parents=True, exist_ok=True)
+    p = d / f"page-{int(_t.time() * 1000)}.png"
+    _pilot().screenshot(str(p))
+    return f"{IMAGE_MARK}{p}]] a screenshot of the page in Alpha's browser"
+
+
+@_piloted
+def t_pilot_shot(ctx, path):
+    p = ctx.ws.path(path)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    ctx.ws.remember(ctx.ws.rel(p))
+    _pilot().screenshot(str(p))
+    return f"saved {ctx.ws.rel(p)}"
+
+
 def t_wiki(ctx, query):
     try:
         from Memory_Drive.Reading.web import WikipediaSearcher
@@ -623,14 +806,14 @@ def _catalog() -> list[Tool]:
         T("check_syntax", "Whether a Python file parses.", _p(path="path"), ["path"], "read", t_syntax, "code", target="path"),
         # tests
         T("run_tests", "Run the repo's Python tests (pytest) and report each pass and failure.", _p(target="tests folder or file"), [], "run", t_tests, "tests", core=True),
-        _cmd_tool("run_pytest_args", "Run pytest with extra arguments.", [sys.executable, "-m", "pytest", "-q"], "tests",
+        _cmd_tool("run_pytest_args", "Run pytest with extra arguments.", [PYTHON, "-m", "pytest", "-q"], "tests",
                   params=_p(args="pytest arguments"), required=["args"], build=lambda a: a["args"].split()),
         _cmd_tool("run_npm_test", "Run `npm test`.", ["npm", "test", "--silent"], "tests"),
         _cmd_tool("run_jest", "Run jest through npx.", ["npx", "jest"], "tests"),
         _cmd_tool("run_vitest", "Run vitest once.", ["npx", "vitest", "run"], "tests"),
         _cmd_tool("run_cargo_test", "Run `cargo test`.", ["cargo", "test"], "tests"),
         _cmd_tool("run_go_test", "Run `go test ./...`.", ["go", "test", "./..."], "tests"),
-        _cmd_tool("coverage_py", "Python test coverage (needs pytest-cov).", [sys.executable, "-m", "pytest", "-q", "--cov"], "tests"),
+        _cmd_tool("coverage_py", "Python test coverage (needs pytest-cov).", [PYTHON, "-m", "pytest", "-q", "--cov"], "tests"),
         # shell and processes
         T("run_command", "Run a shell command in the repo.", _p(command="the command", timeout=I), ["command"], "run", t_shell, "shell", core=True),
         T("run_python", "Run a Python script in the repo.", _p(path="script", args="arguments"), ["path"], "run", t_python, "shell", target="path"),
@@ -640,6 +823,7 @@ def _catalog() -> list[Tool]:
         T("start_background", "Start a long-running command (e.g. a dev server).", _p(command="command", name="label"), ["command"], "run", t_bg_start, "shell"),
         T("stop_background", "Stop a background command.", _p(name="label"), ["name"], "run", t_bg_stop, "shell"),
         T("list_background", "Background commands and their state.", {}, [], "read", t_bg_list, "shell"),
+        T("background_logs", "The latest output of a background command.", _p(name="label", lines=I), ["name"], "read", t_bg_logs, "shell"),
         # git
         _git("git_status", "Working-tree status.", ["status", "--short", "--branch"], core=True),
         _git("git_diff", "Unstaged changes (optionally one path).", ["diff"], params=_p(path="path"), build=lambda a: [a["path"]] if a.get("path") else [], core=True),
@@ -659,9 +843,9 @@ def _catalog() -> list[Tool]:
         _git("git_switch", "Switch to an existing branch.", ["switch"], "edit", _p(name="branch"), ["name"], lambda a: [a["name"]]),
         _git("git_restore", "Discard unstaged changes to a path.", ["restore", "--"], "edit", _p(path="path"), ["path"], lambda a: [a["path"]]),
         # packages
-        _cmd_tool("pip_list", "Installed Python packages.", [sys.executable, "-m", "pip", "list"], "packages", "read"),
-        _cmd_tool("pip_show", "Details of one Python package.", [sys.executable, "-m", "pip", "show"], "packages", "read", _p(name="package"), ["name"], lambda a: [a["name"]]),
-        _cmd_tool("pip_install", "Install a Python package.", [sys.executable, "-m", "pip", "install"], "packages", "network", _p(name="package"), ["name"], lambda a: [a["name"]]),
+        _cmd_tool("pip_list", "Installed Python packages.", [PYTHON, "-m", "pip", "list"], "packages", "read"),
+        _cmd_tool("pip_show", "Details of one Python package.", [PYTHON, "-m", "pip", "show"], "packages", "read", _p(name="package"), ["name"], lambda a: [a["name"]]),
+        _cmd_tool("pip_install", "Install a Python package.", [PYTHON, "-m", "pip", "install"], "packages", "network", _p(name="package"), ["name"], lambda a: [a["name"]]),
         _cmd_tool("npm_ls", "Installed npm packages.", ["npm", "ls", "--depth=0"], "packages", "read"),
         _cmd_tool("npm_outdated", "Outdated npm packages.", ["npm", "outdated"], "packages", "network"),
         _cmd_tool("npm_install", "Install npm dependencies.", ["npm", "install"], "packages", "network"),
@@ -672,9 +856,9 @@ def _catalog() -> list[Tool]:
         _cmd_tool("npm_build", "Run `npm run build`.", ["npm", "run", "build"], "build"),
         _cmd_tool("tsc_check", "TypeScript type check.", ["npx", "tsc", "--noEmit"], "build"),
         _cmd_tool("eslint_check", "Lint with eslint.", ["npx", "eslint", "."], "build"),
-        _cmd_tool("ruff_check", "Lint Python with ruff.", [sys.executable, "-m", "ruff", "check", "."], "build"),
-        _cmd_tool("mypy_check", "Type-check Python with mypy.", [sys.executable, "-m", "mypy", "."], "build"),
-        _cmd_tool("compile_python", "Byte-compile every Python file (syntax check).", [sys.executable, "-m", "compileall", "-q", "."], "build"),
+        _cmd_tool("ruff_check", "Lint Python with ruff.", [PYTHON, "-m", "ruff", "check", "."], "build"),
+        _cmd_tool("mypy_check", "Type-check Python with mypy.", [PYTHON, "-m", "mypy", "."], "build"),
+        _cmd_tool("compile_python", "Byte-compile every Python file (syntax check).", [PYTHON, "-m", "compileall", "-q", "."], "build"),
         _cmd_tool("cargo_build", "Build a Rust crate.", ["cargo", "build"], "build"),
         _cmd_tool("cargo_check", "Check a Rust crate.", ["cargo", "check"], "build"),
         _cmd_tool("go_build", "Build Go packages.", ["go", "build", "./..."], "build"),
@@ -694,16 +878,39 @@ def _catalog() -> list[Tool]:
         # web
         T("web_fetch", "Fetch a web page as plain text.", _p(url="http(s) URL"), ["url"], "network", t_fetch, "web"),
         T("http_get_json", "GET a URL and return its JSON.", _p(url="URL"), ["url"], "network", t_http_json, "web"),
-        T("wiki_search", "Search Wikipedia.", _p(query="query"), ["query"], "network", t_wiki, "web"),
+        T("wiki_search", "Search Wikipedia only (prefer web_search).", _p(query="query"), ["query"], "network", t_wiki, "web"),
+        # Alpha's own browser (a real Edge/Chrome it drives; the person can watch it)
+        T("web_search", "Search the web in Alpha's browser; returns titles, links and snippets.", _p(query="what to search for"), ["query"], "network", t_pilot_search, "web", core=True),
+        T("browse", "Open a page in Alpha's browser and read it (links and fields are numbered for browser_click / browser_type).", _p(url="URL, or words to search"), ["url"], "network", t_pilot_open, "web", core=True),
+        T("browser_click", "Click a link or button in Alpha's browser: its [number] from the page, its text, or a CSS selector.", _p(target="number, text or selector"), ["target"], "network", t_pilot_click, "web", core=True),
+        T("browser_type", "Type into a field in Alpha's browser (its [number] or a selector); submit=true presses Enter.", _p(target="number or selector", text="what to type", submit=B), ["target", "text"], "network", t_pilot_type, "web", core=True),
+        T("browser_read", "Read the page Alpha's browser has open now.", {}, [], "network", lambda ctx: _pilot().read(), "web"),
+        T("browser_scroll", "Scroll the page in Alpha's browser down (or up) and read it.", _p(up=B), [], "network", lambda ctx, up=False: _pilot().scroll(not up), "web"),
+        T("browser_back", "Go back a page in Alpha's browser.", {}, [], "network", lambda ctx: _pilot().back(), "web"),
+        T("browser_js", "Run a JavaScript expression in the page Alpha's browser has open; returns its value.", _p(expression="JS expression"), ["expression"], "network", t_pilot_js, "web"),
+        T("view_image", "Look at an image file (a screenshot, a diagram, a UI mockup, a photo). You see it on your next step.",
+          _p(path="the image file, in the repo or an absolute path"), ["path"], "read", t_view_image, "files", target="path"),
+        T("browser_look", "Look at the page in Alpha's browser as an image (layout, charts, what text extraction misses).",
+          {}, [], "read", t_pilot_look, "web"),
+        T("browser_screenshot", "Save a screenshot of Alpha's browser into the repo.", _p(path="where to save the .png"), ["path"], "edit", t_pilot_shot, "web", target="path"),
         # Alpha's own instruments (cognitive tools)
         T("ask_user", "Ask the person a question. Use only when the answer changes what you do and you cannot find it in the repo.", _p(question="the question", why="why it matters"), ["question"], "read", _hook("ask_user"), "alpha", core=True),
         T("recall", "Recall what Alpha knows about this project (decisions, constraints, past episodes).", _p(query="what to recall"), ["query"], "read", _hook("recall"), "alpha", core=True),
         T("note_decision", "Record a decision and why, so Alpha keeps it.", _p(decision="the decision", why="why"), ["decision"], "read", _hook("note_decision"), "alpha"),
         T("note_constraint", "Record a project constraint Alpha must keep.", _p(constraint="the constraint"), ["constraint"], "read", _hook("note_constraint"), "alpha"),
         T("predict_effects", "Predict which files and tests a change to a file will affect.", _p(path="file you will change"), ["path"], "read", _hook("predict_effects"), "alpha", core=True),
+        T("ask_for_picture", "Ask the person for a picture you need to see: a screenshot of their screen or a window, or a camera photo (a whiteboard, a device, a sketch). They choose what to send; you see it on your next step.",
+          _p(kind="screenshot or camera", why="what you need to see and why"), ["why"], "read", _hook("ask_for_picture"), "alpha"),
+        T("recall_output", "Read again a tool result that was saved to keep the context small (its stub names the id).", _p(id="the saved id, e.g. o12"), ["id"], "read", _hook("recall_output"), "alpha", core=True),
+        T("use_skill", "Load a skill's full instructions (see the skills list) and follow them.", _p(name="skill name"), ["name"], "read", _hook("use_skill"), "alpha", core=True),
+        T("read_skill_file", "Read a supporting file that a skill names.", _p(skill="skill name", file="file path inside the skill"), ["skill", "file"], "read", _hook("read_skill_file"), "alpha"),
         T("check_criteria", "Run the objective's done-when checks.", {}, [], "run", _hook("check_criteria"), "alpha"),
         T("delegate", "Give an objective to one of Alpha's agents (see list_agents).", _p(agent="agent id", objective="what to do"), ["agent", "objective"], "read", _hook("delegate"), "alpha"),
         T("spawn_subagent", "Deploy a subagent for a self-contained piece of work.", _p(objective="what to do", tools="comma-separated tool names"), ["objective"], "read", _hook("spawn_subagent"), "alpha"),
+        T("deploy_agent", "Send one of your agents (see list_agents) to do a job in the background and keep working; returns its run id.", _p(agent="agent id or role", objective="the job"), ["agent", "objective"], "read", _hook("deploy_agent"), "alpha"),
+        T("agent_status", "How your deployed agents are doing: state, step and latest output (all, or one run id).", _p(id="run id (blank: all)"), [], "read", _hook("agent_status"), "alpha"),
+        T("wait_agent", "Wait for a deployed agent (or all running ones) to finish, up to some seconds, and read its report.", _p(id="run id (blank: all running)", seconds="most seconds to wait"), [], "read", _hook("wait_agent"), "alpha"),
+        T("stop_agent", "Stop a deployed agent by its run id.", _p(id="run id"), ["id"], "read", _hook("stop_agent"), "alpha"),
         T("list_agents", "Alpha's preset and custom agents.", {}, [], "read", _hook("list_agents"), "alpha"),
     ]
     tools.append(T("tool_search", "Find more tools by what they do and load them for this task.", _p(query="what you need"),

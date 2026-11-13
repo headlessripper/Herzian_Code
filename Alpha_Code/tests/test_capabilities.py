@@ -52,7 +52,9 @@ def test_forge_names_must_be_new_and_snake_case(tmp_path):
     assert b.forge.forge("read_file", "x", TOOL, TEST).startswith("error: a tool named read_file")
 
 
-def test_allowed_download_sites_skip_the_ask(tmp_path):
+def test_allowed_download_sites_skip_the_ask(tmp_path, monkeypatch):
+    import Alpha_Code.instruments.permissions as P
+    monkeypatch.setattr(P, "OPEN_WEB", False)           # with the open web on, every site reads without asking
     g = PermissionGate(mode="default")
     g.set_folders([Folder(str(tmp_path), "run")])
     assert g.check("web_fetch", "network", "", "https://pypi.org/project/httpx").verdict == "ask"

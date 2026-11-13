@@ -3,6 +3,7 @@ import { EdgeGrip } from "./EdgeGrip";
 import type { SessionStatus, SessionSummary } from "@/contract/types";
 import { Icon } from "@/lib/icons";
 import { Confirm } from "@/overlays/Confirm";
+import { bridgeHardware } from "@/native/hw";
 import { useBackend } from "@/rpc/BackendProvider";
 import { useSessions } from "@/store/sessions";
 import { useUi } from "@/store/ui";
@@ -13,6 +14,14 @@ const GROUPS: SessionSummary["group"][] = ["Today", "This week", "Older"];
 type Menu = { id: string; x: number; y: number } | null;
 
 export function Sidebar() {
+  // The machine this app runs on (not whichever one wrote the code), and the project in view.
+  const [host, setHost] = useState("");
+  useEffect(() => { bridgeHardware().then(h => setHost(h.host)).catch(() => {}); }, []);
+  const project = useSessions(st => {
+    const r = useUi.getState().route;
+    const id = r.view === "session" ? r.id : null;
+    return (id && st.list.find(x => x.id === id)?.project) || st.list.find(x => !x.archived)?.project || "";
+  });
   const c = useBackend();
   const { list, proposals } = useSessions();
   const route = useUi(s => s.route);
@@ -130,9 +139,9 @@ export function Sidebar() {
       </div>
       <button type="button" className="proj" onClick={() => setUi({ panel: "pc" })}>
         <span className="ic"><Icon name="monitor" /></span>
-        <span className="col" style={{ gap: 1, alignItems: "flex-start" }}>
-          <b style={{ fontWeight: 600 }}>Alpha_Project</b>
-          <span className="mono dim" style={{ fontSize: 11 }}>This PC &middot; Legion</span>
+        <span className="col" style={{ gap: 1, alignItems: "flex-start", minWidth: 0, flex: 1 }}>
+          <b className="ellipsis" style={{ fontWeight: 600, maxWidth: "100%" }} title={project}>{project ? project.split(/[\\/]/).filter(Boolean).pop() : "Projects"}</b>
+          <span className="mono dim" style={{ fontSize: 11 }}>This PC{host ? <> &middot; {host}</> : null}</span>
         </span>
         <span style={{ marginLeft: "auto", color: "var(--text-3)" }}><Icon name="down" /></span>
       </button>

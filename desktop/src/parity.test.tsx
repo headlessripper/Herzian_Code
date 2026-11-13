@@ -91,7 +91,7 @@ const BOARDS: [string, Board, [string, string, string]][] = [
   } }, ["Why Alpha believes this", "Changed over time", "Every node keeps where it came from."]],
   ["Tools", { route: "tools" }, ["Forged by Alpha", "Plugins and connectors", "Hostile CSV: quoted newlines, BOMs, mixed endings"]],
   ["Changes", { stage: "done", pane: "changes" }, ["Put on the ground", "run tests/io first: 9 s, and it catches tokenizer breaks", "Open PR"]],
-  ["Browser", { pane: "browser" }, ["Allowed here", "docs.python.org", "A new site asks you first; sign-ins stay yours."]],
+  ["Browser", { pane: "browser" }, ["Alpha is reading", "Every site opens here.", "sign-ins stay yours."]],
   ["Files", { pane: "files", then: async () => { fireEvent.click(await screen.findByRole("button", { name: /^csvio\/tokenizer\.py/ })); } },
     ["Find a file", "csvio/tokenizer.py", "edited by Alpha"]],
   ["Tasks", { pane: "tasks" }, ["Sleep: consolidate today", "Proof run, 10 trials", "1 waiting on you"]],

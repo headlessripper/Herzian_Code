@@ -59,6 +59,27 @@ describe("agents canvas", () => {
     fireEvent.click(await screen.findByRole("button", { name: /Open the resting ground/ }));
     fireEvent.click(await screen.findByLabelText("Wake Test runner · csvio"));
     await waitFor(() => expect(wake).toHaveBeenCalledWith({ sessionId: "csv", agentId: "rest-runner" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Resting ground" })).toBeNull());
+  });
+
+  it("an agent is deployed with a job the person gives it, and runs on the team", async () => {
+    await openCanvas("agents");
+    const dep = spyOnCall("agents.deploy");
+    fireEvent.click(await screen.findByRole("button", { name: /Open the resting ground/ }));
+    fireEvent.change(await screen.findByLabelText("Job for Test runner · csvio"), { target: { value: "Run the slow tests" } });
+    fireEvent.click(screen.getByRole("button", { name: "Deploy Test runner · csvio" }));
+    await waitFor(() => expect(dep).toHaveBeenCalledWith({ sessionId: "csv", agentId: "rest-runner", objective: "Run the slow tests" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Resting ground" })).toBeNull());
+  });
+
+  it("a new agent is saved with the tools picked for it", async () => {
+    await openCanvas("agents");
+    const save = spyOnCall("agents.save");
+    fireEvent.click(await screen.findByRole("button", { name: /Open the resting ground/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "New agent" }));
+    fireEvent.change(screen.getByLabelText("Agent name"), { target: { value: "Security reviewer" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save agent" }));
+    await waitFor(() => expect(save).toHaveBeenCalledWith({ agent: expect.objectContaining({ role: "Security reviewer", tools: ["read_file", "list_files", "grep"] }) }));
   });
 });
 

@@ -25,7 +25,10 @@ def server(tmp_path, monkeypatch):
     monkeypatch.setattr(keys, "delete_key", lambda p: store.pop(p, None))
     backend = Backend(str(tmp_path / "home"), embedder=emb())
     ready, loop = threading.Event(), asyncio.new_event_loop()
-    port = 7900 + (abs(hash(str(tmp_path))) % 90)
+    import socket
+    with socket.socket() as probe:              # a port nothing holds (a hash of the path could collide)
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
     th = threading.Thread(target=lambda: loop.run_until_complete(serve_async("127.0.0.1", port, backend, ready)),
                           daemon=True)
     th.start()
@@ -121,3 +124,71 @@ def test_port_probes_do_not_flood_the_log():
     probe = logging.LogRecord("websockets.server", logging.ERROR, "", 0, "opening handshake failed", None, None)
     real = logging.LogRecord("alpha.code.server", logging.ERROR, "", 0, "method %s failed", ("x",), None)
     assert f.filter(probe) is False and f.filter(real) is True
+
+
+def test_a_slow_call_never_holds_up_the_calls_behind_it(server):
+    import websockets
+    port, backend, _ = server
+    backend.m_slow_test = lambda: (time.sleep(1.5), "slow")[1]
+    backend.m_fast_test = lambda: "fast"
+
+    async def go():
+        async with websockets.connect(f"ws://127.0.0.1:{port}") as ws:
+            await ws.send(json.dumps({"jsonrpc": "2.0", "id": 1, "method": "slow.test", "params": {}}))
+            await ws.send(json.dumps({"jsonrpc": "2.0", "id": 2, "method": "fast.test", "params": {}}))
+            order = []
+            while len(order) < 2:
+                msg = json.loads(await ws.recv())
+                if "id" in msg:
+                    order.append(msg["id"])
+            return order
+    assert asyncio.run(go()) == [2, 1]
+
+
+def test_a_task_marked_keep_awake_reports_it(server):
+    from types import SimpleNamespace
+    _, backend, _ = server
+    backend.sessions["s1"] = SimpleNamespace(id="s1", status="running", title="t", turns=[], detail="", step=1,
+                                             started=0, proc=None, pool=None)
+    try:
+        assert backend.m_tasks_list("s1")[0]["keepAwake"] is False
+        backend.m_tasks_keepAwake("s1:alpha", True)
+        assert backend.m_tasks_list("s1")[0]["keepAwake"] is True
+        backend.m_tasks_keepAwake("s1:alpha", False)
+        assert backend.m_tasks_list("s1")[0]["keepAwake"] is False
+    finally:
+        backend.sessions.pop("s1", None)
+
+
+def test_projects_clone_clones_a_repo_into_the_chosen_folder(server, tmp_path):
+    import subprocess as sp
+    _, backend, _ = server
+    src = tmp_path / "origin"
+    src.mkdir()
+    sp.run(["git", "init", "-q", str(src)], check=True)
+    (src / "a.txt").write_text("hi\n")
+    sp.run(["git", "-C", str(src), "add", "."], check=True)
+    sp.run(["git", "-C", str(src), "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "c"], check=True)
+    into = tmp_path / "code"
+    r = backend.m_projects_clone(str(src), str(into))
+    assert r["path"] == str(into / "origin") and (into / "origin" / "a.txt").exists()
+    import pytest
+    with pytest.raises(Exception, match="already"):
+        backend.m_projects_clone(str(src), str(into))
+    with pytest.raises(Exception, match="git URL"):
+        backend.m_projects_clone("not a url; rm -rf", str(into))
+
+
+def test_waking_an_agent_with_no_job_gives_it_its_role_on_this_project(server, monkeypatch):
+    from types import SimpleNamespace
+    _, backend, _ = server
+    backend.sessions["s2"] = SimpleNamespace(id="s2", objective_text="CSV importer", pool=None)
+    got = {}
+    monkeypatch.setattr(backend, "m_agents_deploy", lambda sid, aid, job: got.update(sid=sid, aid=aid, job=job) or {"id": "r1"})
+    try:
+        assert backend.m_agents_wake("s2", "reviewer") == {"id": "r1"}
+        assert got["aid"] == "reviewer" and "code reviewer" in got["job"] and "CSV importer" in got["job"]
+        backend.m_agents_wake("s2", "reviewer", "check a.py")
+        assert got["job"] == "check a.py"
+    finally:
+        backend.sessions.pop("s2", None)

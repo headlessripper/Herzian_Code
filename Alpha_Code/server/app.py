@@ -18,6 +18,8 @@ from .backend import Backend, RpcError
 
 HOST = setting("ALPHA_AC_HOST", "127.0.0.1", "Address the Alpha Code sidecar listens on (keep it local).")
 PORT = setting("ALPHA_AC_PORT", 7841, "Port the Alpha Code sidecar listens on.")
+WORKERS = setting("ALPHA_AC_RPC_WORKERS", 64, "Threads the sidecar answers calls on at once (each call gets its own).")
+MAX_MESSAGE_MB = setting("ALPHA_AC_RPC_MAX_MB", 300, "Largest message the sidecar takes, in MB (a pasted or dropped file travels as one).")
 
 log = logging.getLogger("alpha.code.server")
 
@@ -31,7 +33,7 @@ class ProbeFilter(logging.Filter):
 
 logging.getLogger("websockets.server").addFilter(ProbeFilter())
 APP_WIDE = ("session.summary", "task", "download", "settings.changed", "notify", "app.ready", "app.boot",
-            "connectors.changed", "alpha.mind", "models.status", "models.download")
+            "connectors.changed", "alpha.mind", "models.status", "models.download", "dev.status")
 BOOTING = -32001
 
 
@@ -64,6 +66,7 @@ class Hub:
 
 async def _handle(ws, hub: Hub) -> None:
     hub.conns[ws] = {"app": False, "sessions": set()}
+    pending: set[asyncio.Task] = set()
     try:
         async for raw in ws:
             try:
@@ -89,26 +92,39 @@ async def _handle(ws, hub: Hub) -> None:
                 await ws.send(json.dumps({"jsonrpc": "2.0", "id": rid,
                                           "error": {"code": BOOTING, "message": f"Alpha is booting: {hub.stage}"}}))
                 continue
-            try:
-                result = await asyncio.to_thread(backend.call, method, params)
-                reply = {"jsonrpc": "2.0", "id": rid, "result": result}
-            except RpcError as e:
-                log.warning("method %s refused: %s", method, e)
-                reply = {"jsonrpc": "2.0", "id": rid, "error": {"code": e.code, "message": str(e)}}
-            except Exception as e:                      # a bug in one method never kills the sidecar
-                log.exception("method %s failed", method)
-                reply = {"jsonrpc": "2.0", "id": rid, "error": {"code": -32603, "message": f"{type(e).__name__}: {e}"}}
-            await ws.send(json.dumps(reply, default=str))
+            # Each call runs on its own worker thread and answers when it is done: a slow one (a Hugging Face
+            # search, a cortex probe, a big file) never holds up the calls behind it, so the window never waits.
+            t = asyncio.create_task(_answer(ws, backend, rid, method, params))
+            pending.add(t)
+            t.add_done_callback(pending.discard)
     finally:
         hub.conns.pop(ws, None)
+
+
+async def _answer(ws, backend, rid, method: str, params: dict) -> None:
+    try:
+        result = await asyncio.to_thread(backend.call, method, params)
+        reply = {"jsonrpc": "2.0", "id": rid, "result": result}
+    except RpcError as e:
+        log.warning("method %s refused: %s", method, e)
+        reply = {"jsonrpc": "2.0", "id": rid, "error": {"code": e.code, "message": str(e)}}
+    except Exception as e:                      # a bug in one method never kills the sidecar
+        log.exception("method %s failed", method)
+        reply = {"jsonrpc": "2.0", "id": rid, "error": {"code": -32603, "message": f"{type(e).__name__}: {e}"}}
+    try:
+        await ws.send(json.dumps(reply, default=str))
+    except Exception:                           # the window closed while the call ran
+        pass
 
 
 async def serve_async(host: str = HOST, port: int = PORT, backend=None, ready=None) -> None:
     """Listen at once; load the mind (`backend`, or a factory for one) in a thread. Until it is
     loaded, `app.status` says what is booting and every other method answers BOOTING."""
     import websockets
+    from concurrent.futures import ThreadPoolExecutor
     hub = Hub()
     hub.loop = asyncio.get_running_loop()
+    hub.loop.set_default_executor(ThreadPoolExecutor(max_workers=WORKERS, thread_name_prefix="rpc"))
     make = backend if callable(backend) and not isinstance(backend, Backend) else (lambda: backend or Backend())
 
     def boot() -> Backend:
@@ -118,7 +134,7 @@ async def serve_async(host: str = HOST, port: int = PORT, backend=None, ready=No
         b._emit = hub.emit
         return b
 
-    async with websockets.serve(lambda ws: _handle(ws, hub), host, port, max_size=2 ** 24):
+    async with websockets.serve(lambda ws: _handle(ws, hub), host, port, max_size=MAX_MESSAGE_MB * 2 ** 20):
         log.info("Alpha Code listening on ws://%s:%s", host, port)
         print(f"Alpha Code listening on ws://{host}:{port}", flush=True)
         if ready is not None:

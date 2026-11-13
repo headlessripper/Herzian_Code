@@ -1,3 +1,5 @@
+import { useTick } from "@/lib/refresh";
+import { usePersisted } from "@/lib/persist";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ForgeStage, ToolNode } from "@/contract/types";
 import { Icon, type IconName } from "@/lib/icons";
@@ -79,7 +81,7 @@ export function ToolsCanvas({ sessionId }: { sessionId: string }) {
   const c = useBackend();
   const setUi = useUi(s => s.set);
   const [tools, setTools] = useState<ToolNode[]>([]);
-  const [tab, setTab] = useState<Tab>("Toolbox");
+  const [tab, setTab] = usePersisted<Tab>("tools.tab", "Toolbox", t => (TABS as readonly string[]).includes(t));
   const board = useRef<HTMLDivElement>(null);
   const [boardW, setBoardW] = useState(1000);
   useEffect(() => {
@@ -92,7 +94,8 @@ export function ToolsCanvas({ sessionId }: { sessionId: string }) {
   const [sel, setSel] = useState<string | null>(null);
   const [approving, setApproving] = useState<ToolNode | null>(null);
   const load = useCallback(() => void c.call("tools.list", {}).then(setTools).catch(() => {}), [c]);
-  useEffect(load, [load]);
+  const tick = useTick();
+  useEffect(load, [load, tick]);
 
   const builtin = tools.filter(t => t.kind === "builtin");
   const used = builtin.filter(t => t.uses > 0), quiet = builtin.filter(t => t.uses === 0);

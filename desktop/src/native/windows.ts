@@ -17,3 +17,12 @@ export async function openPaneWindow(pane: PaneId, sessionId: string): Promise<v
   if (existing) { await existing.setFocus(); return; }
   new WebviewWindow(label, { url, width: 720, height: 800, decorations: false, title: `Alpha Code · ${pane}` });
 }
+
+/** Opens a web page in its own native window (the browser pane, popped out). */
+export async function openWebWindow(url: string, sessionId: string): Promise<void> {
+  if (!url) return;
+  if (!isTauri()) { window.open(url, "_blank", "noopener,noreferrer,width=1100,height=820"); return; }
+  const { WebviewWindow } = await import("@tauri-apps/api/webviewWindow");
+  const label = `pane-web-${sessionId}-${Date.now().toString(36)}`.replace(/[^a-zA-Z0-9\-/:_]/g, "_");
+  new WebviewWindow(label, { url, width: 1100, height: 820, title: url, decorations: true });
+}

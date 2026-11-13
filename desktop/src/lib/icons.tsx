@@ -3,8 +3,8 @@ import {
   Coffee, Cpu, Database, FileDiff, MoreHorizontal, ChevronDown, Download, Eye, File, Folder, Github, Globe, Hammer,
   HelpCircle, History, Key, Layers, ChevronLeft, Lock, Mail, Monitor, Moon, Palette, Pause, PenLine, Pin, Plug, Plus,
   GitPullRequest, RefreshCw, ChevronRight, ScanLine, Search, Send, Settings, Shield, Sparkles, Square, CircleStop,
-  ListChecks, SquareTerminal, Type, CaseSensitive, ChevronUp, ArrowUpRight, User, Volume2, Workflow, Wrench, X, Zap,
-  Move, Minus, Box, Play, Trash2, Maximize2, Minimize2, PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen,
+  ListChecks, SquareTerminal, Type, CaseSensitive, ChevronUp, ArrowUpRight, User, Volume2, Workflow, Wrench, X, Zap, Webcam, AppWindow,
+  Move, Minus, Box, Play, Trash2, Image as ImageIcon, FileText, ExternalLink, Maximize2, Minimize2, PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen,
   type LucideIcon,
 } from "lucide-react";
 
@@ -18,8 +18,8 @@ export const ICONS = {
   pr: GitPullRequest, refresh: RefreshCw, right: ChevronRight, scan: ScanLine, search: Search, send: Send, settings: Settings,
   shield: Shield, sparkles: Sparkles, square: Square, stop: CircleStop, tasks: ListChecks, terminal: SquareTerminal,
   type: Type, type2: CaseSensitive, up: ChevronUp, upright: ArrowUpRight, user: User, volume: Volume2, workflow: Workflow,
-  wrench: Wrench, x: X, zap: Zap,
-  box: Box, play: Play, trash: Trash2,
+  wrench: Wrench, x: X, zap: Zap, webcam: Webcam, window: AppWindow,
+  box: Box, play: Play, trash: Trash2, image: ImageIcon, doc: FileText, external: ExternalLink,
   move: Move, minus: Minus, maximize: Maximize2, restore: Minimize2,
   panelLeftClose: PanelLeftClose, panelLeftOpen: PanelLeftOpen, panelRightClose: PanelRightClose, panelRightOpen: PanelRightOpen,
 } satisfies Record<string, LucideIcon>;

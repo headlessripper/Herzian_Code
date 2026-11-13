@@ -14,6 +14,13 @@ from urllib.parse import urlparse
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from Core.config import setting
+
+OPEN_WEB = setting("ALPHA_AC_OPEN_WEB", True, "Alpha reads any web site without asking (installs and downloads still ask)")
+# The tools that only read the web: with OPEN_WEB they go to any site in every mode.
+WEB_READERS = ("web_fetch", "http_get_json", "wiki_search", "web_search", "browse", "browser_click", "browser_type",
+               "browser_read", "browser_scroll", "browser_back", "browser_js")
+
 MODES = ("plan", "default", "accept-edits", "bypass")     # narrow -> wide
 PERMS = ("read", "edit", "run", "network")
 ACCESS = ("read", "edit", "run")                          # folder access, narrow -> wide
@@ -93,6 +100,20 @@ class PermissionGate:
     def set_folders(self, folders: list[Folder]) -> None:
         self.folders = [Folder(str(Path(f.path).resolve()), f.access) for f in folders]
 
+    def set_free(self, roots: list[str]) -> None:
+        """Folders the person handed over whole (by default their user folder): reading, editing and running
+        there go ahead without asking. Plan mode and the "always ask" command rules still hold."""
+        self.free = [Path(r).resolve() for r in roots if r]
+
+    def _is_free(self, target: str) -> bool:
+        if not target:
+            return False
+        try:
+            p = Path(target).resolve()
+        except (OSError, ValueError):
+            return False
+        return any(p == r or r in p.parents for r in getattr(self, "free", []))
+
     # ---- the check ----------------------------------------------------------------------
     def _folder_for(self, target: str) -> Folder | None:
         if not target:
@@ -121,6 +142,10 @@ class PermissionGate:
             if ACCESS.index(f.access) < ACCESS.index(need):
                 return self._note(tool, Decision("deny", f"{f.path} allows {f.access}, not {need}"))
         verdict = POLICY[self.mode][perm]
+        if perm == "network" and OPEN_WEB and tool in WEB_READERS:
+            verdict = "allow"
+        if verdict == "ask" and perm != "network" and self._is_free(target):
+            verdict = "allow"
         if command and verdict != "deny":
             if any(fnmatch.fnmatch(command, g) for g in getattr(self, "ask_commands", [])):
                 verdict = "ask"

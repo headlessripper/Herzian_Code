@@ -3,7 +3,7 @@
 // stops the one it started on exit. One already running (a developer's, or one left by
 // a crash) is used as it is and never stopped.
 //
-// What runs: the packaged backend (sidecar/alpha-sidecar/alpha-sidecar.exe in the app's resources, built by
+// What runs: the packaged backend (sidecar/AlphaVectis/AlphaVectis.exe in the app's resources, built by
 // `python -m tools.build_sidecar`), keeping Alpha's state in the app's data folder. A developer can point the app
 // at a repo instead with ALPHA_CODE_ROOT (and ALPHA_CODE_PYTHON); a build without the packaged backend falls
 // back to the repo it was built from and its .venv. ALPHA_CODE_SIDECAR_PORT sets the port.
@@ -56,7 +56,7 @@ pub struct Launch {
   pub envs: Vec<(String, String)>,
 }
 
-pub const BUNDLED: &str = "sidecar/alpha-sidecar/alpha-sidecar.exe";
+pub const BUNDLED: &str = "sidecar/AlphaVectis/AlphaVectis.exe";
 
 /// The packaged backend when the app carries one and no repo was asked for; else the repo's Python.
 /// The packaged one keeps its state under `data` unless ALPHA_CODE_HOME / ALPHA_STATE_DIR already say where.
@@ -102,14 +102,14 @@ pub fn start(state: &Sidecar, log_dir: PathBuf, resources: Option<PathBuf>, data
   let l = launch(resources.as_deref(), &data, port, &|k| std::env::var(k).ok());
   let py = l.program.clone();
   if !py.exists() {
-    log::error!("alpha sidecar: nothing to run at {}", py.display());
+    log::error!("AlphaVectis: nothing to run at {}", py.display());
     set(state, serde_json::json!({"managed": false, "running": false, "port": port,
                                    "error": format!("no backend at {}", py.display())}));
     return;
   }
   let _ = std::fs::create_dir_all(&data);
   let _ = std::fs::create_dir_all(&log_dir);
-  let log_path = log_dir.join("alpha-sidecar.log");
+  let log_path = log_dir.join("AlphaVectis.log");
   let (out, err) = match std::fs::File::create(&log_path) {
     Ok(f) => (f.try_clone().map(Stdio::from).unwrap_or(Stdio::null()), Stdio::from(f)),
     Err(_) => (Stdio::null(), Stdio::null()),
@@ -128,13 +128,13 @@ pub fn start(state: &Sidecar, log_dir: PathBuf, resources: Option<PathBuf>, data
   }
   match cmd.spawn() {
     Ok(child) => {
-      log::info!("alpha sidecar: started pid {} on port {port}", child.id());
+      log::info!("AlphaVectis: started pid {} on port {port}", child.id());
       set(state, serde_json::json!({"managed": true, "running": false, "port": port, "pid": child.id(),
                                      "log": log_path.to_string_lossy()}));
       *state.child.lock().unwrap() = Some(child);
     }
     Err(e) => {
-      log::error!("alpha sidecar: could not start {}: {e}", py.display());
+      log::error!("AlphaVectis: could not start {}: {e}", py.display());
       set(state, serde_json::json!({"managed": false, "running": false, "port": port, "error": e.to_string()}));
     }
   }
@@ -168,8 +168,32 @@ pub fn stop(state: &Sidecar) {
   if let Some(mut c) = state.child.lock().unwrap().take() {
     let _ = c.kill();
     let _ = c.wait();
-    log::info!("alpha sidecar: stopped");
+    log::info!("AlphaVectis: stopped");
   }
+}
+
+/// Restart the backend this app started (Settings > Environment: most settings are read when Python loads).
+/// A backend the app found already running belongs to someone else and is left alone.
+#[tauri::command]
+pub async fn sidecar_restart(app: tauri::AppHandle) -> Result<(), String> {
+  use tauri::Manager;
+  let state = app.state::<Sidecar>();
+  if state.child.lock().unwrap().is_none() {
+    return Err("this backend was started outside the app; restart it where it runs".into());
+  }
+  stop(&state);
+  let port = port();
+  let end = Instant::now() + Duration::from_secs(10);
+  while listening(port) && Instant::now() < end {
+    std::thread::sleep(Duration::from_millis(100));
+  }
+  let logs = app.path().app_log_dir().unwrap_or_else(|_| std::env::temp_dir());
+  let resources = app.path().resource_dir().ok();
+  let data = app.path().app_data_dir().unwrap_or_else(|_| std::env::temp_dir().join("alpha-code"));
+  start(&state, logs, resources, data);
+  let h = app.clone();
+  std::thread::spawn(move || wait_ready(&h.state::<Sidecar>()));
+  Ok(())
 }
 
 #[tauri::command]

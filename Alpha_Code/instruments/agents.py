@@ -51,7 +51,7 @@ PRESET_AGENTS: list[AgentProfile] = [
     _a("refactorer", "refactorer", "Restructures code without changing behaviour; tests must stay green.", EDIT + TEST),
     _a("docs", "documentation writer", "Writes and updates READMEs, docstrings and guides.", EDIT + ["list_docs", "markdown_outline"]),
     _a("security", "security auditor", "Looks for injection, secrets, unsafe defaults and permission gaps. Never edits.", READ + ["env_file_keys", "dependencies"]),
-    _a("researcher", "researcher", "Finds facts on the web and in docs and reports them with sources.", READ + ["web_fetch", "wiki_search", "http_get_json"]),
+    _a("researcher", "researcher", "Finds facts on the web and in docs and reports them with sources.", READ + ["web_search", "browse", "browser_click", "browser_type", "browser_read", "web_fetch", "http_get_json"]),
     _a("planner", "planner", "Breaks an objective into ordered steps with done-when checks. Never edits.", READ + GIT_R),
     _a("migrator", "migration engineer", "Moves code between APIs or versions, file by file, keeping tests green.", EDIT + TEST),
     _a("performance", "performance engineer", "Measures, finds hot spots, and speeds them up with evidence.", EDIT + TEST + ["run_command"]),
@@ -83,12 +83,33 @@ class AgentRun:
     result: str = ""
     usage: Usage = field(default_factory=Usage)
     spawned_by: str = "alpha"
+    last: str = ""
+    log: list = field(default_factory=list)
+
+
+# Claude Code tool names (in plugin agents) -> Alpha's
+CLAUDE_TOOLS = {"Read": READ, "Glob": ["glob"], "Grep": ["grep"], "LS": ["list_files"], "Write": ["write_file"],
+                "Edit": ["edit_file"], "MultiEdit": ["edit_file"], "Bash": ["run_command"], "WebFetch": ["web_fetch", "browse"],
+                "WebSearch": ["web_search", "browse"], "NotebookEdit": ["edit_file"], "TodoWrite": ["note_decision"]}
+
+
+def tools_from(names: list[str]) -> list[str]:
+    """A plugin agent's tool list in Alpha's names; no list means the usual working set."""
+    if not names:
+        return EDIT + TEST + ["run_command", "web_fetch", "use_skill"]
+    out: list[str] = []
+    for n in names:
+        for t in CLAUDE_TOOLS.get(n.strip(), [n.strip()]):
+            if t not in out:
+                out.append(t)
+    return out + [t for t in ("use_skill",) if t not in out]
 
 
 def run_agent(profile: AgentProfile, objective: str, cortex: Cortex, ctx: ToolContext,
-              run: AgentRun | None = None, stop: threading.Event | None = None) -> AgentRun:
+              run: AgentRun | None = None, stop: threading.Event | None = None, on_step=None) -> AgentRun:
     """One agent working one objective: cortex + its allowed tools, until it answers."""
     run = run or AgentRun("ag-" + uuid.uuid4().hex[:8], profile, objective)
+    tick = on_step or (lambda r: None)
     box = ToolBox(ctx, allowed=profile.tools)
     msgs = [{"role": "system", "content": profile.prompt + "\nWhen you are done, reply with your findings "
              "or what you changed, without a tool call."}, {"role": "user", "content": objective}]
@@ -100,17 +121,24 @@ def run_agent(profile: AgentProfile, objective: str, cortex: Cortex, ctx: ToolCo
             reply = cortex.chat(msgs, box.specs())
             run.usage.add(reply.usage)
             run.step += 1
+            run.last = (reply.content or "")[-300:]
+            tick(run)
             if not reply.tool_calls:
                 run.result, run.state = reply.content, "done"
+                tick(run)
                 return run
             msgs.append({"role": "assistant", "content": reply.content, "tool_calls": [
                 {"id": c.id, "type": "function", "function": {"name": c.name, "arguments": _json(c.arguments)}}
                 for c in reply.tool_calls]})
             for c in reply.tool_calls:
-                msgs.append({"role": "tool", "tool_call_id": c.id, "content": box.dispatch(c)})
+                out = box.dispatch(c)
+                run.log.append(f"{c.name} {str(c.arguments.get('path') or c.arguments.get('command') or '')[:80]}".strip())
+                msgs.append({"role": "tool", "tool_call_id": c.id, "content": out if len(out) <= 6000 else out[:6000] + "\n[... cut]"})
+            tick(run)
         run.result, run.state = "ran out of steps", "failed"
     except Exception as e:                     # an agent failing is an observation, not a crash
         run.result, run.state = f"failed: {e}", "failed"
+    tick(run)
     return run
 
 
@@ -132,15 +160,16 @@ class SubagentPool:
         return sum(1 for r in self.runs.values() if r.state == "running")
 
     def spawn(self, objective: str, cortex: Cortex, ctx: ToolContext, tools: list[str] | None = None,
-              profile: AgentProfile | None = None) -> tuple[AgentRun, Future]:
+              profile: AgentProfile | None = None, on_step=None, spawned_by: str = "alpha") -> tuple[AgentRun, Future]:
         if self.active() >= self.cap:
             raise RuntimeError(f"already running {self.cap} subagents")
         prof = profile or AgentProfile("subagent", "subagent", "A subagent Alpha deployed.", tools or EDIT + TEST)
-        run = AgentRun("sub-" + uuid.uuid4().hex[:8], prof, objective)
+        run = AgentRun(("sub-" if profile is None else prof.id + "-") + uuid.uuid4().hex[:6], prof, objective,
+                       spawned_by=spawned_by)
         self.runs[run.id] = run
         stop = threading.Event()
         self._stops[run.id] = stop
-        return run, self._pool.submit(run_agent, prof, objective, cortex, ctx, run, stop)
+        return run, self._pool.submit(run_agent, prof, objective, cortex, ctx, run, stop, on_step)
 
     def stop(self, run_id: str) -> None:
         if run_id in self._stops:

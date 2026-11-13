@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { FileChange } from "@/contract/types";
 import { env } from "@/lib/env";
 import { Icon } from "@/lib/icons";
-import { type Entry, type FileView, fsRead, fsReveal, fsTree } from "@/native/fs";
+import { type Entry, type FileView, fsRead, fsReveal, fsTree, fsWrite } from "@/native/fs";
 import { DesktopOnly } from "@/native/tauri";
 import { useBackend } from "@/rpc/BackendProvider";
 import { useSessions } from "@/store/sessions";
@@ -40,14 +40,45 @@ function Viewer({ path, rel, mark }: { path: string; rel: string; mark?: FileCha
     fsRead(path, env.FILE_VIEW_MAX_BYTES).then(v => { if (live) setView(v); }).catch(e => { if (live) setErr(String((e as Error).message ?? e)); });
     return () => { live = false; };
   }, [path]);
-  const html = useMemo(() => (view?.text != null ? highlight(view.text, rel) : ""), [view, rel]);
-  const lines = view?.text != null ? view.text.split("\n").length : 0;
+  // The file is edited in place: a transparent textarea over the highlighted text, Ctrl+S saves.
+  const [text, setText] = useState<string | null>(null);
+  const [saved, setSaved] = useState<string | null>(null);
+  const [saveErr, setSaveErr] = useState("");
+  useEffect(() => { setText(view?.text ?? null); setSaved(view?.text ?? null); setSaveErr(""); }, [view]);
+  const dirty = text != null && text !== saved;
+  const save = async () => {
+    if (text == null || !dirty) return;
+    try { await fsWrite(path, text); setSaved(text); setSaveErr(""); }
+    catch (e) { setSaveErr(String((e as Error).message ?? e)); }
+  };
+  const back = useRef<HTMLPreElement>(null);
+  const gutter = useRef<HTMLPreElement>(null);
+  const html = useMemo(() => (text != null ? highlight(text, rel) + "\n" : ""), [text, rel]);
+  const lines = text != null ? text.split("\n").length : 0;
+  const onKey = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") { e.preventDefault(); void save(); return; }
+    if (e.key === "Tab") {
+      e.preventDefault();
+      const t = e.currentTarget, a = t.selectionStart, b = t.selectionEnd, v = t.value;
+      const next = v.slice(0, a) + "  " + v.slice(b);
+      setText(next);
+      requestAnimationFrame(() => { t.selectionStart = t.selectionEnd = a + 2; });
+    }
+  };
+  const sync = (e: React.UIEvent<HTMLTextAreaElement>) => {
+    const { scrollTop, scrollLeft } = e.currentTarget;
+    if (back.current) { back.current.scrollTop = scrollTop; back.current.scrollLeft = scrollLeft; }
+    if (gutter.current) gutter.current.scrollTop = scrollTop;
+  };
   return (
     <>
       <div className="dock-sub" style={{ borderTop: "1px solid var(--line)" }}>
         <Icon name="file" size={14} /><span className="mono" style={{ color: "var(--text)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{rel}</span>
         <span className="grow" />
         {mark && <span className="tag a">{mark === "A" ? "added by Alpha" : "edited by Alpha"}</span>}
+        {saveErr && <span className="tag r" title={saveErr}>not saved</span>}
+        {text != null && <button type="button" className={dirty ? "btn sm pri" : "btn sm ghost"} disabled={!dirty} onClick={() => void save()}
+          title="Save (Ctrl+S)">{dirty ? "Save" : "Saved"}</button>}
       </div>
       {err ? <div className="placeholder">{err}</div>
         : !view ? <div className="placeholder">Opening&hellip;</div>
@@ -59,9 +90,13 @@ function Viewer({ path, rel, mark }: { path: string; rel: string; mark?: FileCha
           </div>
         ) : view.binary ? <div className="placeholder">Binary file</div>
         : (
-          <div className="term code-view" role="region" aria-label={`Contents of ${rel}`} style={{ fontSize: 12, display: "grid", gridTemplateColumns: "auto 1fr", gap: 14, overflow: "auto" }}>
-            <pre className="dim" aria-hidden="true" style={{ margin: 0, textAlign: "right", font: "inherit" }}>{Array.from({ length: lines }, (_, i) => i + 1).join("\n")}</pre>
-            <pre style={{ margin: 0, font: "inherit", whiteSpace: "pre" }} dangerouslySetInnerHTML={{ __html: html }} />
+          <div className="term code-view code-edit" role="region" aria-label={`Contents of ${rel}`}>
+            <pre ref={gutter} className="dim ce-gutter" aria-hidden="true">{Array.from({ length: lines }, (_, i) => i + 1).join("\n")}</pre>
+            <div className="ce-body">
+              <pre ref={back} className="ce-hl" aria-hidden="true" dangerouslySetInnerHTML={{ __html: html }} />
+              <textarea className="ce-input" aria-label={`Edit ${rel}`} spellCheck={false} autoCapitalize="off" autoComplete="off" wrap="off"
+                value={text ?? ""} onChange={e => setText(e.target.value)} onKeyDown={onKey} onScroll={sync} />
+            </div>
           </div>
         )}
     </>

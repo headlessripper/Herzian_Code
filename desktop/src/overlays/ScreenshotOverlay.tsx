@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type PointerEvent as RPE } from "react";
 import { Icon, type IconName } from "@/lib/icons";
+import { useBackend } from "@/rpc/BackendProvider";
 import { shotCapture, shotSave, shotSrc, shotTargets, type Target } from "@/native/shot";
 import { DesktopOnly } from "@/native/tauri";
 import { useUi } from "@/store/ui";
@@ -57,10 +58,24 @@ export function ScreenshotOverlay() {
   const [note, setNote] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [picking, setPicking] = useState(false);
+  const [aside, setAside] = useState(false);     // stepped out of the way while Alpha Code's own window is captured
   const drag = useRef<Pt | null>(null);
+  const [src, setSrc] = useState<string | null>(null);
+  useEffect(() => {
+    if (!path) { setSrc(null); return; }
+    let live = true, made = "";
+    Promise.resolve(shotSrc(path)).then(u => { made = u; if (live) setSrc(u); else if (u.startsWith("blob:")) URL.revokeObjectURL?.(u); })
+      .catch(e => { if (live) setNote(`Could not open the capture: ${String(e)}`); });
+    return () => { live = false; if (made.startsWith("blob:")) URL.revokeObjectURL?.(made); };
+  }, [path]);
   const canvas = useRef<HTMLCanvasElement>(null);
 
-  const close = useCallback(() => setUi({ overlay: null, shotAsk: null }), [setUi]);
+  const c = useBackend();
+  // Closing without sending tells Alpha's ask (if any) that nothing is coming, so it does not wait out the timeout.
+  const close = useCallback((answered = false) => {
+    if (ask?.pictureId && !answered) void c.call("picture.give", { sessionId: ask.sessionId, id: ask.pictureId, path: "" }).catch(() => {});
+    setUi({ overlay: null, shotAsk: null });
+  }, [ask, c, setUi]);
   useEffect(() => {
     const esc = (e: KeyboardEvent) => { if (e.key === "Escape") close(); };
     window.addEventListener("keydown", esc);
@@ -69,8 +84,14 @@ export function ScreenshotOverlay() {
 
   const capture = useCallback(async (t: Target | undefined) => {
     if (!t) return;
-    setBusy(true); setMarks([]); setSel(null); setImg(null);
-    try { setPath(await shotCapture(t.kind, t.id)); } catch (e) { setNote(e instanceof DesktopOnly ? "Screenshots work in the desktop app." : String(e)); }
+    setBusy(true); setMarks([]); setSel(null); setImg(null); setNote(null);
+    const own = t.kind === "window" && t.title.endsWith("(this app)");
+    if (own) {      // the app is not hidden for its own window: get the overlay out of the picture first
+      setAside(true);
+      await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r, 120))));
+    }
+    try { setPath(await shotCapture(t.kind, t.id)); } catch (e) { setNote(e instanceof DesktopOnly ? "Screenshots work in the desktop app." : `Could not capture ${t.title}: ${String(e)}`); }
+    setAside(false);
     setBusy(false);
   }, []);
   const screen = (ts: Target[]) => ts.find(t => t.kind === "screen" && t.title.endsWith("(main)")) ?? ts.find(t => t.kind === "screen");
@@ -139,6 +160,11 @@ export function ScreenshotOverlay() {
         const blob = await new Promise<Blob | null>(r => cv.toBlob(r, "image/png"));
         out = await shotSave(new Uint8Array(await blob!.arrayBuffer()));
       }
+      if (ask?.pictureId) {     // Alpha asked for it: it goes straight back to that ask
+        await c.call("picture.give", { sessionId: ask.sessionId, id: ask.pictureId, path: out });
+        close(true);
+        return;
+      }
       setUi({ attachments: [...attachments, out], overlay: null, shotAsk: null });
       (document.querySelector("textarea[aria-label='Message Alpha']") as HTMLTextAreaElement | null)?.focus();
     } catch (e) {
@@ -147,9 +173,9 @@ export function ScreenshotOverlay() {
   };
 
   return (
-    <div className="shot-overlay" role="dialog" aria-label="Screenshot" aria-modal="true">
-      {path && (
-        <img src={shotSrc(path)} alt="" className="shot-frozen" onLoad={e => setImg(e.currentTarget)}
+    <div className="shot-overlay" role="dialog" aria-label="Screenshot" aria-modal="true" style={aside ? { visibility: "hidden" } : undefined}>
+      {src && (
+        <img src={src} alt="" className="shot-frozen" onLoad={e => setImg(e.currentTarget)}
           style={fit ? { left: fit.left, top: fit.top, width: fit.w, height: fit.h } : { visibility: "hidden" }} draggable={false} />
       )}
       {fit && (
@@ -187,7 +213,7 @@ export function ScreenshotOverlay() {
         ))}
         {marks.length > 0 && <button type="button" className="btn sm ghost" onClick={() => setMarks(m => m.slice(0, -1))}>Undo</button>}
         <span className="shot-div" />
-        <button type="button" className="btn sm ghost" onClick={close}>Cancel</button>
+        <button type="button" className="btn sm ghost" onClick={() => close()}>Cancel</button>
         <button type="button" className="btn pri sm" disabled={!path || busy || (mode === "region" && !area)} onClick={() => void send()}><Icon name="send" size={14} /> Send to Alpha</button>
         {picking && (
           <div className="menu shot-windows" role="menu" aria-label="Windows">

@@ -8,7 +8,7 @@ import time
 import traceback
 
 from Core.config import setting
-from Core.system_msg import render
+from Core.system_msg import msg, render
 
 from ..contract import Objective, Criterion, new_id, now
 from ..core.internal import CortexInternal, NoInternal
@@ -25,6 +25,7 @@ SESSION_MAX_MINUTES = setting("ALPHA_AC_SESSION_MAX_MINUTES", 60, "Minutes one o
 TERM_HISTORY = setting("ALPHA_AC_TERM_HISTORY", 200, "Alpha's commands one session's Terminal pane keeps (oldest drop first).")
 TERM_OUTPUT_CHARS = setting("ALPHA_AC_TERM_OUTPUT_CHARS", 20000, "Characters of one command's output the Terminal pane keeps.")
 TERM_TOOLS = ("run_command", "run_tests")
+HISTORY_CHARS = setting("ALPHA_AC_HISTORY_CHARS", 6000, "Characters of the session's earlier conversation a new run starts with.")
 ASK_TIMEOUT_S = setting("ALPHA_AC_ASK_TIMEOUT_S", 3600.0, "Seconds Alpha waits for the person to answer a permission ask.")
 
 
@@ -60,7 +61,7 @@ class Session:
         self.side: list[dict] = []
         self.step = 0
         self.gate = PermissionGate(mode=mode)
-        self.gate.set_folders([Folder(project, "run")])
+        backend.grant(self.gate, project)
         self.mode = mode
         self.asks: dict[str, tuple[threading.Event, list]] = {}
         self.proc: ObjectiveProcess | None = None
@@ -72,12 +73,19 @@ class Session:
         self.detail = ""
         self.limits = {"max_steps": SESSION_MAX_STEPS, "max_minutes": SESSION_MAX_MINUTES}
         self.term: list[dict] = []              # Alpha's commands and their output, for the Terminal pane
+        self.attachments: list[str] = []       # files, images and folders attached to the objective
+        self.context: dict = {}                 # the context meter: used / window / compactions / saved tokens
+        self.usage_total = 0                    # tokens this session has spent, all runs
+        self._spent_before = 0
+        self.touched: dict = {}                 # files Alpha changed: path -> text before (Changes without git)
+        self.pool = None                        # this session's agents and subagents (SubagentPool)
 
     # ---- persistence ----------------------------------------------------------------------
     SAVED = ("id", "project", "cortex_id", "title", "objective_text", "constraints", "pinned", "archived",
              "status", "started", "updated", "ended", "turns", "record", "side", "step", "mode", "criteria",
              "detail", "queue")
-    OPTIONAL = {"term": list, "workdir": str, "landed": lambda: None, "person": str}                   # added later: older session files lack them
+    OPTIONAL = {"term": list, "workdir": str, "landed": lambda: None, "person": str, "attachments": list,
+                "context": dict, "usage_total": int, "touched": dict}                   # added later: older session files lack them
 
     def to_dict(self) -> dict:
         return {k: getattr(self, k) for k in (*self.SAVED, *self.OPTIONAL)}
@@ -93,7 +101,7 @@ class Session:
         for k, make in cls.OPTIONAL.items():
             setattr(s, k, d.get(k, make()))
         s.workdir = s.workdir or s.project
-        s.gate.set_folders([Folder(s.workdir, "run")])
+        backend.grant(s.gate, s.project, s.workdir)
         if s.status in ("running", "waiting"):
             s._interrupted()
         return s
@@ -143,8 +151,41 @@ class Session:
 
     def full(self) -> dict:
         return {"summary": self.summary(), "mission": self.mission(), "turns": self.turns, "mode": self.mode,
+                "context": self.context_view(),
                 "branch": self.b.git(self.workdir, "rev-parse", "--abbrev-ref", "HEAD") or "",
                 "worktree": self.workdir, "record": self.record}
+
+    def context_view(self) -> dict:
+        c = dict(self.context or {})
+        if not c.get("window"):
+            try:
+                c["window"] = self.b.cortex(self.cortex_id).context_window()
+            except Exception:
+                c["window"] = 0
+        return {"used": int(c.get("used", 0)), "window": int(c.get("window", 0)), "compactions": int(c.get("compactions", 0)),
+                "saved": int(c.get("saved", 0)), "spent": int(self.usage_total)}
+
+    def history_text(self) -> str:
+        """The session's conversation so far, newest kept: what the person asked, what Alpha said and did."""
+        lines: list[str] = []
+        tools: list[str] = []
+        for t in self.turns:
+            k = t.get("kind")
+            if k == "user":
+                if tools:
+                    lines.append("  (Alpha used: " + ", ".join(tools[-8:]) + ")")
+                    tools = []
+                lines.append("Person: " + str(t.get("text", ""))[:800])
+            elif k == "alpha":
+                lines.append("Alpha: " + str(t.get("text", ""))[:800])
+            elif k == "tool":
+                tools.append(f"{t.get('tool')} {t.get('target', '')}".strip())
+        if tools:
+            lines.append("  (Alpha used: " + ", ".join(tools[-8:]) + ")")
+        if len(lines) <= 1:
+            return ""
+        text = "\n".join(lines[:-1] if lines[-1].startswith("Person:") else lines)   # the newest message comes as the objective
+        return text if len(text) <= HISTORY_CHARS else "…" + text[-int(HISTORY_CHARS):]
 
     # ---- events -------------------------------------------------------------------------
     def _touch(self) -> None:
@@ -171,6 +212,12 @@ class Session:
 
     def _on_event(self, ev) -> None:
         body = ev.body
+        if ev.kind == "context":
+            self.context = {k: body.get(k, self.context.get(k, 0)) for k in ("used", "window", "compactions", "saved")}
+            if "spent" in body:
+                self.usage_total = self._spent_before + int(body["spent"])
+            self.b.emit({"type": "context", "sessionId": self.id, "context": self.context_view()}, self.id)
+            return
         if ev.kind == "affect":                      # the job's feeling, live: Alpha's one affect, mid-task
             self.b.emit({"type": "alpha.mind", "sessionId": self.id, "feeling": self.b.engine.name(body["valence"], body["arousal"]),
                          "valence": body["valence"], "arousal": body["arousal"], "outcome": "working"})
@@ -251,13 +298,14 @@ class Session:
             ev.set()
 
     # ---- running ---------------------------------------------------------------------
-    def start(self, text: str | None = None) -> None:
+    def start(self, text: str | None = None, attachments: list[str] | None = None) -> None:
         if self.thread is not None and self.thread.is_alive():
             if text and self.proc is not None:
-                self.proc.inbox.append(text)
+                self.proc.inbox.append(self._with_attachments(text, attachments))
             return
         if text:
             self.objective_text = text
+            self.attachments = list(attachments or [])
             self.title = self.title if self.turns else text.splitlines()[0][:80]
         self.stop_ev.clear()
         self.thread = threading.Thread(target=self._run, name=f"session-{self.id}", daemon=True)
@@ -271,7 +319,10 @@ class Session:
             internal = self.b.internal()
             mind: Mind = self.b.mind
             ws = Workspace(self.workdir)
-            obj = Objective(new_id("obj"), self.objective_text, [Criterion("tests", "the tests pass", "pytest")],
+            from ..instruments.attachments import digest
+            att = digest(self.attachments) if self.attachments else None
+            statement = self.objective_text + ("\n\n" + att.text if att and att.text else "")
+            obj = Objective(new_id("obj"), statement, [Criterion("tests", "the tests pass", "pytest")],
                             list(self.constraints))
             st = self.b.settings
             opts = session_options(st, max_steps=SESSION_MAX_STEPS, budget_tokens=SESSION_BUDGET_TOKENS,
@@ -281,14 +332,24 @@ class Session:
             # Perceive: what this job brings to Alpha's mind goes into the harness's guidance.
             recalled = self.b.engine.guidance(self.objective_text, os.path.basename(self.project), self.b.memory_person(self)) \
                 if opts["recall"] != "none" else ""
-            guidance = "\n\n".join(g for g in (opts["guidance"], self.b.skill_guidance(), recalled) if g)
+            guidance = "\n\n".join(g for g in (msg("alpha_code/app_guide"), opts["guidance"], self.b.skill_guidance(), recalled) if g)
+            self._spent_before = int(self.usage_total)
             self.proc = ObjectiveProcess(obj, ws, cortex, internal, mind, recall=opts["recall"], learn=opts["learn"],
                                          organs=Organs(), budget_tokens=opts["budget_tokens"],
                                          max_steps=opts["max_steps"], gate=self.gate, ask=self._ask,
                                          journal_path=self.b.journal_path(self.id), emit=self._on_event,
                                          stop=self.stop_ev, ask_person=self._ask_person, guidance=guidance,
-                                         mood=self.b.engine.mood())
+                                         mood=self.b.engine.mood(), history=self.history_text(),
+                                         skills=self.b.skill_map(), skill_dirs=self.b.skill_files(),
+                                         outputs_dir=os.path.join(self.b.home, "outputs", self.id))
+            ws.touched.update(getattr(self, "touched", None) or {})     # Changes keeps every run's edits
             self.proc.paused = self.pause_ev
+            self.proc.ask_picture = self._ask_picture
+            self.proc._pool = self.b.session_pool(self)                 # agents and subagents show while they work
+            self.proc.agent_profiles = self.b.agent_profiles()
+            self.proc.on_agent_step = lambda r: self.b.agent_step(self, r)
+            if att is not None:
+                self.proc.images = att.images
             box = self.proc.box.tools
             box.update({t.name: t for t in self.b.mcp_tools()})
             if opts["forge"]:                         # Forge tools: make new ones; approved ones are at hand
@@ -311,6 +372,7 @@ class Session:
                 res = self.proc.run()
             finally:
                 clock.cancel()
+            self.touched = dict(ws.touched)
             self.status = "failed" if res.discrepancy else ("done" if all(c["last"] == "pass" for c in res.criteria) else "review")
             self.detail = (f"broke {len(res.discrepancy)} test(s)" if res.discrepancy else
                            f"{res.usage.total} tokens, {res.tool_calls} tool calls")
@@ -365,16 +427,51 @@ class Session:
         ev.wait(ASK_TIMEOUT_S)
         return box[0] if box else ""
 
-    def send(self, text: str, person: str | None = None) -> None:
+    def _ask_picture(self, kind: str, why: str) -> str:
+        """Alpha asked for a screenshot or a camera photo: the app opens the capture with Alpha's words; wait for it."""
+        ev, box = threading.Event(), []
+        pid = new_id("pic")
+        self.pictures = getattr(self, "pictures", {})
+        self.pictures[pid] = (ev, box)
+        title = "Alpha asked for a photo" if kind == "camera" else "Alpha asked for a screenshot"
+        self.b.emit({"type": "notify", "kind": "needsMe", "sessionId": self.id, "title": title, "body": why,
+                     "screenshot": kind == "screenshot", "camera": kind == "camera", "pictureId": pid})
+        ev.wait(ASK_TIMEOUT_S)
+        self.pictures.pop(pid, None)
+        return box[0] if box else ""
+
+    def give_picture(self, pid: str, path: str) -> bool:
+        """The person's answer to a picture ask: the saved file's path, or "" when they declined."""
+        got = getattr(self, "pictures", {}).get(pid)
+        if got is None:
+            return False
+        got[1].append(path if path and os.path.isfile(path) else "")
+        got[0].set()
+        return True
+
+    @staticmethod
+    def _with_attachments(text: str, attachments: list[str] | None):
+        """The person's message as the model gets it: their words, what they attached read to text, and images."""
+        if not attachments:
+            return text
+        from ..instruments.attachments import digest
+        d = digest(attachments)
+        full = text + ("\n\n" + d.text if d.text else "")
+        return [{"type": "text", "text": full}, *d.images] if d.images else full
+
+    def send(self, text: str, person: str | None = None, attachments: list[str] | None = None) -> None:
         if person is not None:
             self.person = person
         if self.b.settings.get("alpha.remember") is not False:
             self.b.engine.told(text, os.path.basename(self.project), self.b.memory_person(self), self.id)
-        self._turn({"kind": "user", "id": new_id("t"), "text": text})
+        turn = {"kind": "user", "id": new_id("t"), "text": text}
+        if attachments:
+            turn["attachments"] = list(attachments)
+        self._turn(turn)
         if self.proc is not None and self.thread is not None and self.thread.is_alive():
-            self.proc.inbox.append(text)
+            self.proc.inbox.append(self._with_attachments(text, attachments))
         else:
-            self.start(text)
+            self.start(text, attachments)
 
     def side_send(self, text: str) -> None:
         self.side.append({"role": "user", "text": text})

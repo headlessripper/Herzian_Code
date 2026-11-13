@@ -83,11 +83,40 @@ pub fn check_in(folders: &[Folder], path: &str, need: Access) -> Result<PathBuf,
   if ok { Ok(real) } else { Err(OUTSIDE.into()) }
 }
 
+/// The folders the person's own list adds to: their user folder, whole (read, edit, run), and every drive
+/// to read, so Alpha Code can open any folder or file on the computer.
+pub fn with_implicit(mut list: Vec<Folder>, home: Option<PathBuf>, drives: Vec<PathBuf>) -> Vec<Folder> {
+  if let Some(h) = home {
+    list.push(Folder { path: h.to_string_lossy().into_owned(), access: Access::Run, pinned: false });
+  }
+  for d in drives {
+    list.push(Folder { path: d.to_string_lossy().into_owned(), access: Access::Read, pinned: false });
+  }
+  list
+}
+
+fn drives() -> Vec<PathBuf> {
+  if cfg!(windows) {
+    (b'A'..=b'Z').map(|c| PathBuf::from(format!("{}:\\", c as char))).filter(|p| p.exists()).collect()
+  } else {
+    vec![PathBuf::from("/")]
+  }
+}
+
+/// Where the person's own terminal may open: anywhere on this computer they can reach (it is them typing,
+/// not Alpha), so every drive and their user folder count as runnable.
+pub fn terminal_roots(app: &AppHandle) -> Vec<Folder> {
+  let list = app.state::<Folders>().0.lock().map(|l| l.clone()).unwrap_or_default();
+  let mut all = with_implicit(list, app.path().home_dir().ok(), Vec::new());
+  all.extend(drives().into_iter().map(|d| Folder { path: d.to_string_lossy().into_owned(), access: Access::Run, pinned: false }));
+  all
+}
+
 /// The gate every file command calls.
 pub fn check_inside(app: &AppHandle, path: &str, need: Access) -> Result<PathBuf, String> {
   let folders = app.state::<Folders>();
   let list = folders.0.lock().map_err(|e| e.to_string())?.clone();
-  check_in(&list, path, need)
+  check_in(&with_implicit(list, app.path().home_dir().ok(), drives()), path, need)
 }
 
 fn store_path(app: &AppHandle) -> Option<PathBuf> {
@@ -124,7 +153,7 @@ fn same(a: &str, b: &str) -> bool {
 }
 
 #[tauri::command]
-pub fn folders_list(state: State<'_, Folders>) -> Result<Vec<Folder>, String> {
+pub async fn folders_list(state: State<'_, Folders>) -> Result<Vec<Folder>, String> {
   Ok(state.0.lock().map_err(|e| e.to_string())?.clone())
 }
 
@@ -135,7 +164,7 @@ pub async fn folders_add(app: AppHandle, state: State<'_, Folders>, path: String
   let chosen = if path.is_empty() {
     match app.dialog().file().blocking_pick_folder() {
       Some(f) => f.into_path().map_err(|e| e.to_string())?,
-      None => return folders_list(state),
+      None => return folders_list(state).await,
     }
   } else {
     PathBuf::from(path)
@@ -155,17 +184,17 @@ pub async fn folders_add(app: AppHandle, state: State<'_, Folders>, path: String
 }
 
 #[tauri::command]
-pub fn folders_set_access(app: AppHandle, state: State<'_, Folders>, path: String, access: Access) -> Result<Vec<Folder>, String> {
+pub async fn folders_set_access(app: AppHandle, state: State<'_, Folders>, path: String, access: Access) -> Result<Vec<Folder>, String> {
   update(&app, &state, |list| list.iter_mut().filter(|f| same(&f.path, &path)).for_each(|f| f.access = access))
 }
 
 #[tauri::command]
-pub fn folders_remove(app: AppHandle, state: State<'_, Folders>, path: String) -> Result<Vec<Folder>, String> {
+pub async fn folders_remove(app: AppHandle, state: State<'_, Folders>, path: String) -> Result<Vec<Folder>, String> {
   update(&app, &state, |list| list.retain(|f| !same(&f.path, &path)))
 }
 
 #[tauri::command]
-pub fn folders_pin(app: AppHandle, state: State<'_, Folders>, path: String, pinned: bool) -> Result<Vec<Folder>, String> {
+pub async fn folders_pin(app: AppHandle, state: State<'_, Folders>, path: String, pinned: bool) -> Result<Vec<Folder>, String> {
   update(&app, &state, |list| list.iter_mut().filter(|f| same(&f.path, &path)).for_each(|f| f.pinned = pinned))
 }
 
@@ -260,5 +289,16 @@ pub(crate) mod tests {
     assert_eq!(check_in(&f, &p, Access::Edit), Err(OUTSIDE.to_string()));
     assert_eq!(check_in(&f, &p, Access::Run), Err(OUTSIDE.to_string()));
     assert!(Access::Read < Access::Edit && Access::Edit < Access::Run);
+  }
+
+  #[test]
+  fn the_user_folder_is_whole_and_every_drive_is_readable() {
+    let home = scratch("home");
+    let drive = scratch("drive");
+    std::fs::write(drive.join("f.txt"), "x").unwrap();
+    let list = with_implicit(vec![], Some(home.clone()), vec![drive.clone()]);
+    assert!(check_in(&list, home.join("new").join("a.py").to_str().unwrap(), Access::Run).is_ok());
+    assert!(check_in(&list, drive.join("f.txt").to_str().unwrap(), Access::Read).is_ok());
+    assert!(check_in(&list, drive.join("f.txt").to_str().unwrap(), Access::Edit).is_err());
   }
 }

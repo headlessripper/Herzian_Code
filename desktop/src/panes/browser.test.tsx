@@ -1,5 +1,5 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { openSession, spyOnCall } from "@/test/harness";
+import { openSession } from "@/test/harness";
 
 const nb = vi.hoisted(() => ({
   blocked: [] as ((url: string) => void)[],
@@ -37,16 +37,22 @@ async function openBrowser() {
 }
 
 describe("browser pane", () => {
-  it("blocked event shows allow prompt", async () => {
+  it("any site opens, and words in the address bar search the web", async () => {
     await openBrowser();
-    const set = spyOnCall("settings.set");
-    nb.blocked.forEach(cb => cb("https://evil.example/login"));
-    expect(await screen.findByText("Not on the allowed sites list")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Allow this site" }));
-    const dlg = screen.getByRole("dialog");
-    expect(within(dlg).getByText(/evil\.example/)).toBeInTheDocument();
-    fireEvent.click(within(dlg).getByRole("button", { name: "Allow" }));
-    await waitFor(() => expect(set).toHaveBeenCalledWith({ key: "code.allowedSites", value: ["localhost", "docs.python.org", "github.com", "evil.example"] }));
+    const addr = screen.getByRole("textbox", { name: "Address" });
+    fireEvent.change(addr, { target: { value: "example.org/page" } });
+    fireEvent.keyDown(addr, { key: "Enter" });
+    await waitFor(() => expect(nb.browserNavigate).toHaveBeenLastCalledWith("csv", "https://example.org/page"));
+    fireEvent.change(addr, { target: { value: "animated clock html" } });
+    fireEvent.keyDown(addr, { key: "Enter" });
+    await waitFor(() => expect(nb.browserNavigate).toHaveBeenLastCalledWith("csv", "https://duckduckgo.com/?q=animated%20clock%20html"));
+    expect((nb.browserOpen.mock.calls[0] as unknown[])[3]).toEqual(["*"]);
+  });
+
+  it("a page that cannot open says so", async () => {
+    await openBrowser();
+    nb.blocked.forEach(cb => cb("https://down.example/"));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not open https://down.example/");
   });
 
   it("bounds follow pane resize", async () => {

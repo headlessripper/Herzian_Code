@@ -5,16 +5,16 @@ import { useSettings } from "@/store/settings";
 import { SETTINGS } from "./schema";
 import { settingsDefaults } from "../../mock/scenario";
 
-const TABS = ["Code", "Notifications", "Capabilities", "Your Alpha", "Customize", "Appearance"];
+const TABS = ["Code", "Notifications", "Capabilities", "Your Alpha", "Customize", "Developer", "Environment", "Appearance"];
 
-async function openSettings(tab: "code" | "notifications" | "capabilities" | "alpha" | "customize" | "appearance" = "code") {
+async function openSettings(tab: "code" | "notifications" | "capabilities" | "alpha" | "customize" | "developer" | "environment" | "appearance" = "code") {
   renderApp();
   await screen.findAllByText("CSV importer: quoted newlines");
   act(() => useUi.getState().set({ settingsTab: tab }));
   return screen.findByRole("dialog", { name: "Settings" });
 }
 
-test("six tabs in board order", async () => {
+test("the tabs in board order", async () => {
   const dlg = await openSettings();
   const nav = within(dlg).getByRole("navigation", { name: "Settings sections" });
   expect(within(nav).getAllByRole("button").map(b => b.textContent?.trim())).toEqual(TABS);
@@ -160,4 +160,24 @@ test("browse plugins installs a bundle", async () => {
   fireEvent.click(await within(dlg).findByRole("button", { name: "Install Test first" }));
   await waitFor(() => expect(inst).toHaveBeenCalledWith({ id: "test-first" }));
   expect(await within(dlg).findByRole("button", { name: "Remove Test first" })).toBeInTheDocument();
+});
+
+test("a marketplace is browsed and a plugin installs from its source", async () => {
+  const dlg = await openSettings("customize");
+  const inst = spyOnCall("plugins.install");
+  fireEvent.click(await within(dlg).findByRole("button", { name: /obra\/superpowers-marketplace/ }));
+  fireEvent.click(await within(dlg).findByRole("button", { name: "Install code-review from obra/superpowers-marketplace" }));
+  await waitFor(() => expect(inst).toHaveBeenCalledWith({ source: "obra/superpowers-marketplace/plugins/code-review" }));
+});
+
+test("a remote MCP server is added by URL with its token as a bearer header", async () => {
+  const dlg = await openSettings("customize");
+  const add = spyOnCall("connectors.add");
+  fireEvent.click(within(dlg).getByRole("button", { name: "Add MCP server" }));
+  fireEvent.click(within(dlg).getByRole("button", { name: "Remote URL" }));
+  fireEvent.change(within(dlg).getByLabelText("Server name"), { target: { value: "Docs" } });
+  fireEvent.change(within(dlg).getByLabelText("URL"), { target: { value: "https://mcp.example.com/mcp" } });
+  fireEvent.change(within(dlg).getByLabelText("Token"), { target: { value: "abc" } });
+  fireEvent.click(within(dlg).getByRole("button", { name: "Add server" }));
+  await waitFor(() => expect(add).toHaveBeenCalledWith({ name: "Docs", url: "https://mcp.example.com/mcp", headers: { Authorization: "Bearer abc" } }));
 });

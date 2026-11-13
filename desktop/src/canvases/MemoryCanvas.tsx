@@ -1,3 +1,4 @@
+import { usePersisted } from "@/lib/persist";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { MemGraph, MemKind, MemNode, MemSource, WhyStep } from "@/contract/types";
 import { Icon } from "@/lib/icons";
@@ -42,11 +43,11 @@ export function MemoryCanvas({ sessionId }: { sessionId: string }) {
   const [mem, setMem] = useState<MemGraph | null>(null);
   const [dates, setDates] = useState<string[]>([]);
   const [at, setAt] = useState<number>(-1);
-  const [tab, setTab] = useState<Tab>("Graph");
+  const [tab, setTab] = usePersisted<Tab>("memory.tab", "Graph", t => (TABS as readonly string[]).includes(t));
   const [sources, setSources] = useState<Set<MemSource>>(new Set(SOURCES));
   const [kind, setKind] = useState<MemKind | "">("");
-  const [project, setProject] = useState("");
-  const [search, setSearch] = useState("");
+  const [project, setProject] = usePersisted("memory.project", "");
+  const [search, setSearch] = usePersisted("memory.search", "");
   const [removed, setRemoved] = useState<Set<string>>(new Set());
   const [patches, setPatches] = useState<Map<string, MemNode>>(new Map());
   const [fit, setFit] = useState(0);

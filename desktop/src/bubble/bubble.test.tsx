@@ -7,13 +7,14 @@ import { ringState } from "./ring";
 const nat = vi.hoisted(() => ({
   downloadStart: vi.fn(async () => "C:\\Users\\nate\\Downloads\\x.whl"),
   foldersSetAccess: vi.fn(async () => []),
+  foldersAdd: vi.fn(async () => []),
 }));
 vi.mock("@/native/downloads", () => ({
   downloadStart: nat.downloadStart, downloadCancel: vi.fn(), downloadReveal: vi.fn(), downloadOpen: vi.fn(),
 }));
 vi.mock("@/native/folders", () => ({
   foldersList: vi.fn(async () => [{ path: "C:\\code\\csvio", access: "edit", pinned: false }]),
-  foldersAdd: vi.fn(async () => []), foldersSetAccess: nat.foldersSetAccess, foldersRemove: vi.fn(async () => []), foldersPin: vi.fn(async () => []),
+  foldersAdd: nat.foldersAdd, foldersSetAccess: nat.foldersSetAccess, foldersRemove: vi.fn(async () => []), foldersPin: vi.fn(async () => []),
 }));
 vi.mock("@/native/hw", async orig => ({
   ...(await orig<typeof import("@/native/hw")>()),
@@ -99,15 +100,36 @@ describe("panels", () => {
     expect(within(dlg).getByRole("switch", { name: "Keep awake" })).toBeInTheDocument();
   });
 
-  it("bridge shows live gauges, local cortexes and the machine", async () => {
+  it("bridge shows what joins Alpha to this PC, not the machine's insides", async () => {
     const dlg = await openPanel("bridge", "Bridge");
+    expect(await within(dlg).findByText("Alpha thinks with")).toBeInTheDocument();
+    expect(within(dlg).getByText("How Alpha is reached")).toBeInTheDocument();
+    expect(await within(dlg).findByText(/MCP servers:/)).toBeInTheDocument();
+    expect(within(dlg).queryByText("Largest programs")).toBeNull();
+    expect(within(dlg).queryByText("Tools Alpha can use here")).toBeNull();
+    fireEvent.click(within(dlg).getByRole("button", { name: "What Alpha may do" }));
+    expect(within(dlg).getByRole("switch", { name: "Look things up" })).toBeInTheDocument();
+    expect(within(dlg).getByText("Camera")).toBeInTheDocument();
+  });
+
+  it("this pc shows the machine: live gauges, the card and the tools on it", async () => {
+    const dlg = await openPanel("pc", "This PC");
+    fireEvent.click(within(dlg).getByRole("button", { name: "This machine" }));
     expect(await within(dlg).findByText("CPU")).toBeInTheDocument();
     expect(within(dlg).getByText("VRAM")).toBeInTheDocument();
     expect(within(dlg).getByRole("img", { name: "GPU over the last minute" })).toBeInTheDocument();
-    expect(within(dlg).getByText("Cortex on this machine")).toBeInTheDocument();
-    fireEvent.click(within(dlg).getByRole("button", { name: "This machine" }));
-    expect(await within(dlg).findByText(/RTX 4060 · 8\.0 GB/)).toBeInTheDocument();
+    expect(within(dlg).getByText(/RTX 4060 · 8\.0 GB/)).toBeInTheDocument();
     expect(within(dlg).getByText("Tools Alpha can use here")).toBeInTheDocument();
+  });
+
+  it("clone asks for a URL, clones, and adds the folder", async () => {
+    const dlg = await openPanel("pc", "This PC");
+    const cl = spyOnCall("projects.clone");
+    fireEvent.click(within(dlg).getByRole("button", { name: /Clone/ }));
+    fireEvent.change(within(dlg).getByRole("textbox", { name: "Repository URL" }), { target: { value: "octo/hello" } });
+    fireEvent.click(within(within(dlg).getByRole("form", { name: "Clone a repository" })).getByRole("button", { name: "Clone" }));
+    await waitFor(() => expect(cl).toHaveBeenCalledWith({ url: "octo/hello" }));
+    await waitFor(() => expect(nat.foldersAdd).toHaveBeenCalledWith("C:/Users/nate/Documents/hello", "edit"));
   });
 
   it("bridge shows Alpha's mind and sleeps on request", async () => {

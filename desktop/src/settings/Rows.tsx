@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from "react";
 import type { SettingValue } from "@/contract/types";
 import { Icon } from "@/lib/icons";
+import { useAutosave } from "@/lib/persist";
 import { Confirm } from "@/overlays/Confirm";
 import { useBackend } from "@/rpc/BackendProvider";
 import { useSettings } from "@/store/settings";
@@ -111,12 +112,13 @@ export function SettingRow({ def, value, onChange, icon, control }: {
   );
 }
 
-/** Saves on blur or Enter, not on every key. */
+/** Saves a moment after typing stops, and on blur or Enter. */
 export function TextField({ def, value, onChange, width = 150 }: { def: SettingDef; value: string; onChange: (v: string) => void; width?: number }) {
   const [v, setV] = useState(value);
   const [was, setWas] = useState(value);
   if (value !== was) { setWas(value); setV(value); }
   const commit = () => { if (v !== value) onChange(v); };
+  useAutosave(v, x => { if (x !== value) onChange(x); }, 800);
   return <input className="field" aria-label={def.label} value={v} style={{ width }} onChange={e => setV(e.target.value)} onBlur={commit} onKeyDown={e => { if (e.key === "Enter") commit(); }} />;
 }
 

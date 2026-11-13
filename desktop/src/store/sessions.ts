@@ -44,6 +44,11 @@ export const useSessions = create<SessionsState>((set, get) => ({
         if (o) set({ open: { ...open, [e.sessionId]: { ...o, mission: e.mission } } });
         return;
       }
+      case "context": {
+        const o = open[e.sessionId];
+        if (o) set({ open: { ...open, [e.sessionId]: { ...o, context: e.context } } });
+        return;
+      }
       case "turn": {
         const o = open[e.sessionId];
         if (!o) return;

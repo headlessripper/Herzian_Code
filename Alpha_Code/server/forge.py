@@ -13,6 +13,7 @@ import sys
 from Core.config import setting
 
 from ..contract import now
+from ..instruments.procs import python_argv
 from ..instruments.tools import BY_NAME, Tool
 
 FORGE_TIMEOUT_S = setting("ALPHA_AC_FORGE_TIMEOUT_S", 60.0, "Seconds a forged tool's own test may run in the sandbox.")
@@ -61,7 +62,7 @@ class Forge:
             with open(os.path.join(home, fn), "w", encoding="utf-8", newline="\n") as f:
                 f.write(src)
         try:
-            r = subprocess.run([sys.executable, "-I", "-m", "pytest", "-q", "-p", "no:cacheprovider", "test_tool.py"],
+            r = subprocess.run([*python_argv(), "-I", "-m", "pytest", "-q", "-p", "no:cacheprovider", "test_tool.py"],
                                cwd=home, capture_output=True, text=True, timeout=FORGE_TIMEOUT_S, creationflags=self._flags())
             ok, out = r.returncode == 0, (r.stdout + r.stderr)[-1500:]
         except subprocess.TimeoutExpired:
@@ -89,7 +90,7 @@ class Forge:
 
             def call(ctx, args=None, _home=home):
                 try:
-                    r = subprocess.run([sys.executable, "-I", "-c", RUNNER, _home, json.dumps(args or {})], cwd=_home,
+                    r = subprocess.run([*python_argv(), "-I", "-c", RUNNER, _home, json.dumps(args or {})], cwd=_home,
                                        capture_output=True, text=True, timeout=FORGED_RUN_S, creationflags=self._flags())
                 except subprocess.TimeoutExpired:
                     return f"error: ran past {FORGED_RUN_S:.0f}s"

@@ -83,19 +83,30 @@ pub fn read_view(path: &Path, max: u64) -> Result<FileView, String> {
 }
 
 #[tauri::command]
-pub fn fs_tree(app: AppHandle, root: String, depth: u8) -> Result<Vec<Entry>, String> {
+pub async fn fs_tree(app: AppHandle, root: String, depth: u8) -> Result<Vec<Entry>, String> {
   let real = check_inside(&app, &root, Access::Read)?;
   Ok(tree(&real, depth, TREE_CAP))
 }
 
 #[tauri::command]
-pub fn fs_read(app: AppHandle, path: String, max: u64) -> Result<FileView, String> {
+pub async fn fs_read(app: AppHandle, path: String, max: u64) -> Result<FileView, String> {
   let real = check_inside(&app, &path, Access::Read)?;
   read_view(&real, max)
 }
 
+/// Saves a file Nate edited in the Files pane. Only inside a This PC folder he gave edit access to.
 #[tauri::command]
-pub fn fs_reveal(app: AppHandle, path: String) -> Result<(), String> {
+pub async fn fs_write(app: AppHandle, path: String, text: String) -> Result<u64, String> {
+  let real = check_inside(&app, &path, Access::Edit)?;
+  if real.is_dir() {
+    return Err("That is a folder.".into());
+  }
+  std::fs::write(&real, text.as_bytes()).map_err(|e| e.to_string())?;
+  Ok(text.len() as u64)
+}
+
+#[tauri::command]
+pub async fn fs_reveal(app: AppHandle, path: String) -> Result<(), String> {
   let real = check_inside(&app, &path, Access::Read)?;
   app.opener().reveal_item_in_dir(real).map_err(|e| e.to_string())
 }

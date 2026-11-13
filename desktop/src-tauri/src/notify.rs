@@ -5,7 +5,7 @@ use tauri::{AppHandle, Manager, UserAttentionType};
 use tauri_plugin_notification::NotificationExt;
 
 #[tauri::command]
-pub fn notify_send(app: AppHandle, title: String, body: String, ask_id: Option<String>) -> Result<(), String> {
+pub async fn notify_send(app: AppHandle, title: String, body: String, ask_id: Option<String>) -> Result<(), String> {
   app.notification().builder().title(&title).body(&body).show().map_err(|e| e.to_string())?;
   if let Some(w) = app.get_webview_window("main") {
     if !w.is_focused().unwrap_or(true) {

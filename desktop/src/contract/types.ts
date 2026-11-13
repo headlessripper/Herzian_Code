@@ -9,7 +9,11 @@ export interface CortexRef {
   id: string; label: string; where: "local" | "remote" | "frontier";
   fitsGpu?: boolean; costPerMTok?: number; sizeGb?: number; available?: boolean;
   detail?: string; contextK?: number; tokPerSec?: number; record?: string; note?: string;
+  /** How to set it up: the provider, its model, the steps, where to get a key. */
+  provider?: string; model?: string; setup?: string[]; keyUrl?: string; keyHint?: string; suggest?: string[];
+  action?: string; hasKey?: boolean; needsKey?: boolean; url?: string;
 }
+export interface ProviderModel { id: string; label: string; contextK?: number | null; costPerMTok?: number; tools?: boolean }
 
 export interface SessionSummary {
   id: string; title: string; project: string; status: SessionStatus;
@@ -39,7 +43,7 @@ export interface RecordEntry {
 }
 
 export type Turn =
-  | { kind: "user"; id: string; text: string }
+  | { kind: "user"; id: string; text: string; attachments?: string[] }
   | { kind: "alpha"; id: string; step: number; text: string }
   | { kind: "tool"; id: string; step: number; tool: string; target: string; ms: number; expected: string; got: string; surprise: boolean; replanned?: string }
   | { kind: "decision"; id: string; entry: RecordEntry }
@@ -51,7 +55,10 @@ export interface Session {
   branch: string; worktree: string; record: RecordEntry[];
   /** The page Alpha is using in the built-in browser, and what it is reading there. */
   browsing?: { url: string; reading: string };
+  /** How full the cortex's context window is, and what Alpha has done to keep it from filling. */
+  context?: ContextState;
 }
+export interface ContextState { used: number; window: number; compactions: number; saved: number; spent: number }
 
 export interface DiffLine { t: " " | "+" | "-"; s: string }
 export interface Hunk { id: string; header: string; lines: DiffLine[]; state: "pending" | "accepted" | "reverted" }
@@ -91,15 +98,18 @@ export interface FileChange { path: string; status: "M" | "A" | "D"; add: number
 export type PrState = { url?: string; ci?: "pending" | "pass" | "fail"; draft: boolean } | null;
 
 export interface BgTask {
-  id: string; sessionId: string; title: string; kind: "server" | "tests" | "watcher" | "subagent" | "download" | "scheduled";
-  status: "running" | "done" | "failed" | "stopped" | "scheduled"; keepAwake: boolean; tail: string[]; detail: string; when?: string;
+  id: string; sessionId: string; title: string; kind: "session" | "server" | "tests" | "watcher" | "subagent" | "download" | "scheduled";
+  status: "running" | "waiting" | "done" | "failed" | "stopped" | "scheduled"; keepAwake: boolean; tail: string[]; detail: string; when?: string;
 }
 
 export type AgentState = "running" | "blocked" | "waiting" | "done" | "failed" | "resting";
 export interface Agent {
   id: string; role: string; cortex: string; objective: string; step: number; maxSteps: number;
   track: [number, number]; state: AgentState; spawnedBy?: string; tools: string[]; keeps?: string; jobs?: number;
+  /** alpha, a live run, or a profile that can be deployed (preset, the person's own, or from a plugin). */
+  kind?: "alpha" | "run" | "preset" | "custom" | "plugin"; result?: string; log?: string[]; profile?: string;
 }
+export interface AgentProfileDef { id?: string; role: string; description: string; tools: string[]; maxSteps?: number; cortex?: string; prompt?: string; kind?: string }
 export type SharedEntry = RecordEntry & { writtenBy: string; readBy: string[] };
 export interface AgentGraph { agents: Agent[]; entries: SharedEntry[] }
 
@@ -125,7 +135,19 @@ export interface WhyStep { text: string; source: MemSource; where: string; when:
 
 export interface Download {
   id: string; name: string; source: string; why: string; sizeBytes: number; doneBytes: number;
-  state: "asked" | "running" | "done" | "failed" | "cancelled"; sessionId?: string; url?: string;
+  state: "asked" | "running" | "paused" | "done" | "failed" | "cancelled"; sessionId?: string; url?: string;
+  /** "model" for a Hugging Face model the runner brings home (paused, resumed and cancelled through models.*). */
+  kind?: "model" | "file";
+  speedMbS?: number; etaS?: number | null;
+  /** What is happening now, e.g. "Connection dropped; picking up from 409 MB (try 2)". */
+  note?: string; error?: string; verifying?: boolean; path?: string;
+}
+
+/** A file the person attached for Alpha to look at. */
+export interface AttachmentInfo {
+  path: string; name: string; kind: "image" | "pdf" | "document" | "text" | "folder" | "file" | "missing"; size: number;
+  /** A small data-URL thumbnail, for images. */
+  thumb?: string;
 }
 
 export type SettingValue = boolean | string | number | string[];
@@ -133,7 +155,15 @@ export type Settings = Record<string, SettingValue>;
 export interface Connector {
   id: string; name: string; kind: "mcp" | "plugin" | "skill" | "connector"; enabled: boolean;
   tools: string[]; perms: string; note?: string;
+  /** How it is started (a command line or a URL) and the plugin that brought it, if any. */
+  command?: string; plugin?: string;
 }
+export interface PluginView {
+  id: string; name: string; description: string; installed: boolean; enabled?: boolean; version?: string; source?: string;
+  license?: string; skills: string[]; commands?: string[]; agents?: string[]; servers: string[];
+}
+export interface MarketPlugin { name: string; description: string; source: string; version?: string; category?: string }
+export interface SkillInfo { name: string; description: string; plugin: string; kind: string }
 export interface Identity { name: string; persona: string; values: string[] }
 export interface SideMessage { role: "user" | "alpha"; text: string; from?: string }
 
@@ -144,6 +174,9 @@ export interface RunSettings {
   flashAttn: "auto" | "on" | "off"; cacheK: string; cacheV: string; parallel: number; port: number;
   loadMode: "auto" | "mmap" | "mlock" | "mmap+mlock" | "none"; fit: boolean; temperature: number | null;
   reasoning: "deepseek" | "auto" | "none"; vision: boolean; extra: string;
+  /** Sampling (null: the model's default), MoE layers kept on the CPU, KV cache on the GPU, and RoPE context stretch. */
+  topK?: number | null; topP?: number | null; minP?: number | null; repeatPenalty?: number | null; seed?: number | null;
+  cpuMoe?: number; kvOffload?: boolean; ropeScale?: number | null;
 }
 export interface LocalModel {
   path: string; file: string; name: string; folder: string; sizeMb: number; arch: string; params: string; quant: string;
@@ -156,13 +189,44 @@ export interface RunStatus {
 export interface ModelFolder { path: string; builtin: boolean; exists: boolean; own: boolean }
 export interface ModelDownload {
   id: string; repo: string; file: string; parts: string[]; dest: string; totalMb: number; doneMb: number;
-  state: "running" | "done" | "error" | "cancelled"; error: string; path?: string;
+  state: "running" | "paused" | "verifying" | "done" | "error" | "cancelled"; error: string; path?: string;
+  /** MB per second while running, and seconds left (null while unknown). */
+  speedMbS?: number; etaS?: number | null;
 }
 export interface ModelsOverview {
   engine: { found: boolean; path: string; version: string; backend: "cuda" | "vulkan" | "cpu" };
   folders: ModelFolder[]; models: LocalModel[]; status: RunStatus; downloads: ModelDownload[];
   gpus: SystemInfo["gpus"]; memory: SystemInfo["memory"];
 }
-export interface HfRepo { repo: string; downloads: number; likes: number; updated: string }
-export interface HfFile { file: string; sizeMb: number; parts: string[]; quant: string; mmproj: boolean }
+export interface HfRepo {
+  repo: string; downloads: number; likes: number; updated: string;
+  task?: string; vision?: boolean; gated?: boolean; params?: string;
+}
+export interface HfFile {
+  file: string; sizeMb: number; parts: string[]; quant: string; mmproj: boolean;
+  /** The quant that best fits this computer's GPU; already on this computer. */
+  best?: boolean; local?: boolean;
+}
+export type HfSort = "trending" | "downloads" | "likes" | "newest";
+export interface HfCard {
+  repo: string; author: string; license: string; gated: boolean; downloads: number; likes: number; updated: string;
+  task: string; tags: string[]; arch: string; context: number; paramsB: number | null; base: string; readme: string; url: string;
+}
 export interface RunEstimate { weightsMb: number; kvMb: number; totalMb: number }
+
+/** One of Alpha's tunables (Settings > Environment). `value` is "" for secrets; `set` says whether one is stored. */
+export interface EnvItem {
+  key: string; doc: string; group: string; module: string; type: "bool" | "int" | "float" | "list" | "str";
+  default: string; value: string; source: "you" | "environment" | "this machine" | ".env" | "default"; secret: boolean; set: boolean | null;
+}
+
+/** The developer server (Settings > Developer): Alpha's OpenAI-compatible API and web chat. */
+export interface DevConfig {
+  enabled: boolean; lan: boolean; port: number; requireKey: boolean; webui: boolean; domain: string; cors: string; remember: boolean; rate: number;
+}
+export interface DevKey { id: string; name: string; prefix: string; created: number; lastUsed: number | null; requests: number; tokens: number }
+export interface DevStatus {
+  running: boolean; error: string; since: number | null; config: DevConfig; local: string; lan: string[]; domain: string;
+  tunnel: string; tunnelError: string; tunnelAvailable: boolean; passcode: boolean; keys: DevKey[]; model: string; requests: number;
+}
+export interface DevRequest { at: number; ip: string; who: string; method: string; path: string; model: string; status: number; ms: number; tokens: number }

@@ -74,4 +74,6 @@ def test_an_enabled_skill_reaches_the_cortex_and_a_disabled_one_does_not(tmp_pat
     sid = b.m_session_create(t.statement, str(tmp_path / "proj"), "llama-server", "bypass")["id"]
     b.sessions[sid].thread.join(120)
     system = f.seen[0][0]["content"]
-    assert "newline='\n'" in system and "commit-lf" in system and "CAPITALS" not in system
+    # the cortex sees the skills index (name and when to use it), never a whole skill; use_skill loads it
+    assert "commit-lf" in system and "loud" not in system and "CAPITALS" not in system
+    assert "newline='\n'" in b.skill_map()["commit-lf"]() and "loud" not in b.skill_map()

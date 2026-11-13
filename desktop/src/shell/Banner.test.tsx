@@ -14,13 +14,13 @@ beforeEach(() => { status.mockReset(); appStatus.mockReset(); conn = "closed"; }
 test("says the backend is starting while the app's sidecar loads", async () => {
   status.mockResolvedValue({ managed: true, running: false, port: 7841 });
   render(<Banner />);
-  expect(await screen.findByText("Starting Alpha's backend…")).toBeInTheDocument();
+  expect(await screen.findByText("Starting AlphaVectis…")).toBeInTheDocument();
 });
 
 test("says why the backend could not start, and where its log is", async () => {
   status.mockResolvedValue({ managed: false, running: false, port: 7841, error: "no Python at C:/x/python.exe" });
   render(<Banner />);
-  expect(await screen.findByText(/Alpha's backend could not start: no Python at C:\/x\/python.exe/)).toBeInTheDocument();
+  expect(await screen.findByText(/AlphaVectis \(Alpha's mind\) could not start: no Python at C:\/x\/python.exe/)).toBeInTheDocument();
 });
 
 test("shows the booting screen with what is loading while Alpha's mind boots", async () => {

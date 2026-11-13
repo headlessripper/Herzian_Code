@@ -50,6 +50,8 @@ export const env = {
   MEM3D_TIME_DEPTH: num(e.VITE_ALPHA_CODE_MEM3D_TIME_DEPTH, 600),
   /** While the memory canvas is open, how often it re-reads memory to show what Alpha just stored. */
   MEM_REFRESH_MS: num(e.VITE_ALPHA_CODE_MEM_REFRESH_MS, 15000),
+  /** Auto refresh: how often every open page re-reads its data (0 = only on focus, reconnect and events). */
+  AUTO_REFRESH_MS: num(e.VITE_ALPHA_CODE_AUTO_REFRESH_MS, 10000),
   /** How long a toast stays up. */
   TOAST_MS: num(e.VITE_ALPHA_CODE_TOAST_MS, 6000),
   TERM_SCROLLBACK: num(e.VITE_ALPHA_CODE_TERM_SCROLLBACK, 10000),
