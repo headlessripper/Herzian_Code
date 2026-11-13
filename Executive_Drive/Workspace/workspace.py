@@ -40,6 +40,10 @@ REASON_MIN_WORDS = setting("ALPHA_WS_REASON_MIN_WORDS", 4,
                            "Turns shorter than this never trigger reasoning (greetings, small talk).")
 REASON_LONG_QUESTION_WORDS = setting("ALPHA_WS_REASON_LONG_QUESTION_WORDS", 12,
                                      "A question at least this long is worth reasoning through.")
+REASON_PROMPT_CHARS = setting("ALPHA_WS_REASON_PROMPT_CHARS", 3000,
+                              "Characters of recall + history the think-it-through pass may read (keeps it cheap).")
+GIST_MIN_CHARS = setting("ALPHA_WS_GIST_MIN_CHARS", 0,
+                         "Exchanges shorter than this keep their own words as the gist, with no model call (0: always gist).")
 GIST_MAX_TOKENS = setting("ALPHA_WS_GIST_MAX_TOKENS", 40, "Token budget for an episode's one-line gist.")
 GIST_TEMPERATURE = setting("ALPHA_WS_GIST_TEMPERATURE", 0.3, "Temperature for an episode's gist.")
 FOLLOWUP_MAX_TOKENS = setting("ALPHA_WS_FOLLOWUP_MAX_TOKENS", 60, "Token budget for a same-turn curious follow-up.")
@@ -886,10 +890,13 @@ class GlobalWorkspace:
         """Reason toward an answer in a few short steps. Returns the steps (the caller
         narrates each as a thought). Fails soft to [] the caller then answers directly."""
         parts = []
+        budget = int(REASON_PROMPT_CHARS)
         if recalled:
-            parts.append("Relevant things you recall:\n" + self._render_memories(recalled))
-        if history:
-            parts.append(history)
+            mem = self._render_memories(recalled)[: budget // 2]
+            parts.append("Relevant things you recall:\n" + mem)
+            budget -= len(mem)
+        if history and budget > 0:
+            parts.append(history[-budget:])   # the latest turns matter most
         parts.append("Question:\n" + user_text)
         parts.append(msg("workspace/reasoning_steps"))
         try:
@@ -1170,6 +1177,9 @@ class GlobalWorkspace:
     def _gist(self, user_text, reply, feeling):
         """One short third-person gist of the exchange what it was ABOUT, not its words.
         Fails soft to a stripped, non-dialogue summary (never the [user]/[alpha] markers)."""
+        if len(user_text) + len(reply or "") < int(GIST_MIN_CHARS):
+            felt = f" (felt {feeling})" if feeling else ""
+            return f"{user_text} {reply}{felt}".strip()
         prompt = render("workspace/gist", user=user_text, reply=reply)
         try:
             g = self.llm.ask(prompt, system=None, max_tokens=GIST_MAX_TOKENS,

@@ -44,6 +44,43 @@ TTS_SPEED = setting("ALPHA_TTS_SPEED", 0.0,
 STT_MODEL_DEFAULT = setting("ALPHA_STT_DEFAULT_MODEL", "distil-large-v3",
                             "Speech model when stt_settings.json names none (tiny|base|small|distil-large-v3|large-v3).")
 STT_LANGUAGE = setting("ALPHA_STT_LANGUAGE", "en", "Speech recognition language.")
+LOOKUP_SOURCE = setting("ALPHA_LOOKUP_SOURCE", "browser",
+                        "Where Alpha looks things up by itself: browser (the whole web, in its own browser) or wikipedia.")
+
+
+def _browser_searcher():
+    """Alpha's own lookups through its own browser: search results over HTTP (quick, never blocked as a robot), the
+    browser's search page when that finds nothing, and each page read in the browser. None when there is no browser
+    and no way to search, so the caller falls back to Wikipedia."""
+    try:
+        from Alpha_Code.instruments.pilot import Pilot, find_browser, http_search
+        from Memory_Drive.Reading.web import BrowserSearcher
+    except Exception:
+        return None
+    from Core.paths import state_dir
+    home = os.environ.get("ALPHA_CODE_HOME") or os.path.join(state_dir(), "alpha_code")
+    has_browser = bool(find_browser())
+
+    def rows(query):
+        found = http_search(query)
+        if found or not has_browser:
+            return found
+        p = Pilot.get(home)
+        p.search(query)
+        return p._results()
+
+    def read(url):
+        if has_browser:
+            text = Pilot.get(home).open(url)
+            return text.split("\n\n", 1)[-1]          # drop the title and URL lines the browser puts first
+        import html as _html
+        import re as _re
+        import httpx
+        page = httpx.get(url, timeout=20, follow_redirects=True).text
+        page = _re.sub(r"(?is)<(script|style|noscript)[^>]*>.*?</\1>", " ", page)
+        return _re.sub(r"\s+", " ", _html.unescape(_re.sub(r"<[^>]+>", " ", page))).strip()[:20000]
+
+    return BrowserSearcher(rows, read)
 STT_DEVICE = setting("ALPHA_STT_DEVICE", "", "Speech device: cuda | cpu | empty = auto-detect.")
 STT_MODEL_OVERRIDE = setting("ALPHA_STT_MODEL", "",
                              "One-off speech model override that beats stt_settings.json; empty = none.")
@@ -760,7 +797,9 @@ class Brain:
             policy = EgressPolicy(state_path("web_learning.json"))
             queue = InquiryQueue(state_path("inquiries.sqlite"), enabled=policy.is_enabled)
             fixture = os.environ.get("ALPHA_LOOKUP_FIXTURE")   # tests and sandboxes: never the network
-            searcher = FixtureSearcher(fixture) if fixture else WikipediaSearcher(policy.fetch_json)
+            searcher = (FixtureSearcher(fixture) if fixture
+                        else _browser_searcher() if str(LOOKUP_SOURCE).lower() == "browser" else None) or (
+                WikipediaSearcher(policy.fetch_json))
             self.inquirer = Inquirer(LazyLLM(), searcher, Grounder(LazyLLM(), self.mind.memory),
                                      policy, queue)
             self.lookup_policy, self.inquiry_queue = policy, queue

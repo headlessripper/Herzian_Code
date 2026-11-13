@@ -103,11 +103,47 @@ def _local_env_file() -> str | None:
     return None if os.environ.get("ALPHA_ENV_FILE") is not None else LOCAL_ENV_PATH
 
 
-def load_env_files(shared: str | None = None, local: str | None = None) -> list[str]:
-    """Load .env.local then .env. Existing variables win, so the precedence is
-    real environment > .env.local (this machine) > .env (shared, committed)."""
+def user_env_path() -> str | None:
+    """The person's own overrides, written by Alpha Code's Settings > Environment: ALPHA_USER_ENV_FILE, else
+    settings.env in the app's home (ALPHA_CODE_HOME), else .env.user beside .env. None when an explicit env file
+    was chosen (tests see code defaults only)."""
+    chosen = os.environ.get("ALPHA_USER_ENV_FILE")
+    if chosen:
+        return chosen
+    if os.environ.get("ALPHA_ENV_FILE") is not None:
+        return None
+    home = os.environ.get("ALPHA_CODE_HOME")
+    return os.path.join(home, "settings.env") if home else os.path.join(ROOT, ".env.user")
+
+
+def write_env_value(path: str, key: str, value: str | None) -> None:
+    """Set (or with None remove) one KEY=VALUE line in an env file, keeping every other line as it was."""
+    lines = []
+    if os.path.isfile(path):
+        with open(path, "r", encoding="utf-8-sig") as f:
+            lines = f.read().splitlines()
+    out, done = [], False
+    for line in lines:
+        k = line.strip()
+        k = k[7:].lstrip() if k.startswith("export ") else k
+        if k.partition("=")[0].strip() == key and "=" in k and not k.startswith("#"):
+            if value is not None and not done:
+                out.append(f"{key}={value}")
+                done = True
+            continue
+        out.append(line)
+    if value is not None and not done:
+        out.append(f"{key}={value}")
+    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+    with open(path, "w", encoding="utf-8", newline="\n") as f:
+        f.write("\n".join(out).rstrip("\n") + "\n" if out else "")
+
+
+def load_env_files(shared: str | None = None, local: str | None = None, user: str | None = None) -> list[str]:
+    """Load the person's overrides, then .env.local, then .env. Existing variables win, so the precedence is
+    real environment > the person's overrides > .env.local (this machine) > .env (shared, committed)."""
     loaded = []
-    for path in (local, shared):
+    for path in (user, local, shared):
         if path and os.path.isfile(path):
             load_env(path)
             loaded.append(path)
@@ -270,7 +306,7 @@ def unknown_keys(path: str = ENV_PATH) -> list[str]:
     with open(path, "r", encoding="utf-8-sig") as f:
         keys = parse_env(f.read())
     return sorted(k for k in keys if k.startswith("ALPHA_") and k not in _REGISTRY
-                  and k not in ("ALPHA_ENV_FILE", "ALPHA_STATE_DIR", "ALPHA_PG_RESULTS"))
+                  and k not in ("ALPHA_ENV_FILE", "ALPHA_USER_ENV_FILE", "ALPHA_STATE_DIR", "ALPHA_PG_RESULTS"))
 
 
 def main(argv=None) -> int:
@@ -299,7 +335,7 @@ def main(argv=None) -> int:
     return 0
 
 
-load_env_files(_env_file(), _local_env_file())
+load_env_files(_env_file(), _local_env_file(), user_env_path())
 
 if __name__ == "__main__":
     # `python -m Core.config` runs a second copy of this file; the settings are

@@ -24,16 +24,35 @@ HOST = setting("ALPHA_CORTEX_HOST", "0.0.0.0", "Address the cortex server listen
 PORT = setting("ALPHA_CORTEX_PORT", 8080, "Port the cortex server listens on.")
 CONTEXT = setting("ALPHA_CORTEX_CONTEXT", 8192, "Context window the cortex server allocates (tokens).")
 GPU_LAYERS = setting("ALPHA_CORTEX_GPU_LAYERS", 99, "Model layers the cortex server puts on the GPU.")
+MMPROJ = setting("ALPHA_CORTEX_MMPROJ", "auto",
+                 "Vision projector GGUF for the cortex: auto (an mmproj*.gguf beside the model), a file name/path, or none.")
 API_KEY = setting("ALPHA_LLM_API_KEY", "", "API key for the llama-server cortex; keep it in .env.local.")
 
 
-def build_command(*, exe, model, host, port, context, gpu_layers, api_key) -> list[str]:
+def find_mmproj(model: str, choice: str = "auto") -> str | None:
+    """The vision projector to load with the model (so a vision model like Qwen3.5-9B can see images)."""
+    choice = (choice or "auto").strip()
+    if choice.lower() == "none":
+        return None
+    d = os.path.dirname(model)
+    if choice.lower() != "auto":
+        p = choice if os.path.isabs(choice) else os.path.join(d, choice)
+        return p if os.path.isfile(p) else None
+    stem = os.path.basename(model).split("-Q")[0].split(".gguf")[0].lower()
+    found = [x for x in os.listdir(d) if "mmproj" in x.lower() and x.lower().endswith(".gguf")] if os.path.isdir(d) else []
+    found.sort(key=lambda x: (stem not in x.lower(), x))      # the one named for this model first
+    return os.path.join(d, found[0]) if found else None
+
+
+def build_command(*, exe, model, host, port, context, gpu_layers, api_key, mmproj=None) -> list[str]:
     if host not in ("127.0.0.1", "localhost") and not api_key:
         raise ValueError("serving the cortex to the network needs an API key "
                          "(set ALPHA_LLM_API_KEY in .env.local on both laptops)")
     cmd = [exe, "-m", model, "--host", host, "--port", str(port), "-c", str(context),
            "-ngl", str(gpu_layers), "--parallel", "1", "--jinja",
            "--reasoning-format", "deepseek", "--alias", os.path.basename(model)]
+    if mmproj:
+        cmd += ["--mmproj", mmproj]
     if api_key:
         cmd += ["--api-key", api_key]
     return cmd
@@ -44,7 +63,9 @@ def main(argv=None) -> int:
     exe = EXE if os.path.isabs(EXE) else os.path.join(ROOT, EXE)
     model = MODEL if os.path.isabs(MODEL) else os.path.join(MODELS_DIR, MODEL)
     cmd = build_command(exe=exe, model=model, host=HOST, port=PORT, context=CONTEXT,
-                        gpu_layers=GPU_LAYERS, api_key=API_KEY)
+                        gpu_layers=GPU_LAYERS, api_key=API_KEY, mmproj=find_mmproj(model, MMPROJ))
+    if "--mmproj" not in cmd:
+        print("no vision projector (mmproj*.gguf) beside the model: the cortex cannot see images", file=sys.stderr)
     shown = [("<key>" if i and cmd[i - 1] == "--api-key" else c) for i, c in enumerate(cmd)]
     print(" ".join(shown), flush=True)
     if "--print" in argv:

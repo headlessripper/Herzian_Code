@@ -36,3 +36,22 @@ def test_fixture_matches_keywords(tmp_path):
     assert [i.title for i in items] == ["Tidal locking"]
     assert s.text(items[0]) == "Locked."
     assert FixtureSearcher(str(tmp_path / "missing.json")).search("moon", 3) == []
+
+
+def test_browser_searcher_returns_web_results_and_reads_the_page():
+    from Memory_Drive.Reading.web import BrowserSearcher
+    seen = []
+    s = BrowserSearcher(lambda q: [{"title": "Octopus - facts", "url": "https://ex.org/octo", "snippet": "eight arms"},
+                                   {"title": "", "url": "https://ex.org/blank", "snippet": ""}],
+                        lambda url: seen.append(url) or "Octopuses have three hearts.")
+    items = s.search("how many hearts does an octopus have", 5)
+    assert [i.title for i in items] == ["Octopus - facts"]
+    assert s.text(items[0]) == "Octopuses have three hearts." and seen == ["https://ex.org/octo"]
+
+
+def test_browser_searcher_survives_a_dead_browser():
+    from Memory_Drive.Reading.web import BrowserSearcher
+    def boom(*_):
+        raise RuntimeError("browser closed")
+    s = BrowserSearcher(boom, boom)
+    assert s.search("x", 3) == []
