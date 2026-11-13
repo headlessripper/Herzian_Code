@@ -235,8 +235,12 @@ def import_all() -> list[str]:
     failed = []
     if ROOT not in sys.path:
         sys.path.insert(0, ROOT)
-    names = list(TOOL_MODULES)
+    # A checkout may not carry every part (main has no Alpha_Code app): what is not there is not a failure.
+    here = lambda name: os.path.exists(os.path.join(ROOT, *name.split(".")) + ".py") or os.path.isdir(os.path.join(ROOT, *name.split(".")))  # noqa: E731
+    names = [n for n in TOOL_MODULES if here(n)]
     for pkg in PACKAGES:
+        if not here(pkg):
+            continue
         try:
             mod = importlib.import_module(pkg)
         except Exception:
