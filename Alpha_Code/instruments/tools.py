@@ -666,19 +666,19 @@ def t_http_json(ctx, url):
 
 def _pilot():
     from Core.paths import state_dir
-    from .pilot import Pilot
+    from Executive_Drive.Pilot.pilot import Pilot
     return Pilot.get(os.environ.get("ALPHA_CODE_HOME") or os.path.join(state_dir(), "alpha_code"))
 
 
 def _piloted(fn):
     def run(*a, **k):
-        from .pilot import PilotError
+        from Executive_Drive.Pilot.pilot import PilotError
         try:
             return fn(*a, **k)
         except PilotError as e:
             return f"error: {e}"
         except Exception as e:                 # the browser was closed: start it again next time
-            from .pilot import Pilot
+            from Executive_Drive.Pilot.pilot import Pilot
             if Pilot._inst is not None:
                 Pilot._inst.stop()
             return f"error: the browser stopped ({e}); try again"
@@ -692,7 +692,7 @@ def t_pilot_open(ctx, url):
 
 @_piloted
 def t_pilot_search(ctx, query):
-    from .pilot import Pilot, http_search
+    from Executive_Drive.Pilot.pilot import Pilot, http_search
     rows = http_search(query)                    # no browser needed for a search
     return Pilot._render(query, rows) if rows else _pilot().search(query)
 

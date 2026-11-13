@@ -55,3 +55,14 @@ def test_browser_searcher_survives_a_dead_browser():
         raise RuntimeError("browser closed")
     s = BrowserSearcher(boom, boom)
     assert s.search("x", 3) == []
+
+
+def test_the_mind_reaches_its_own_browser_for_lookups(monkeypatch):
+    import Core.Alpha as A
+    import Executive_Drive.Pilot.pilot as pilot
+    from Memory_Drive.Reading.web import BrowserSearcher
+    monkeypatch.setattr(pilot, "find_browser", lambda: "")
+    monkeypatch.setattr(pilot, "http_search", lambda q, n=10: [{"title": "T", "url": "https://ex.org/t", "snippet": ""}])
+    s = A._browser_searcher()
+    assert isinstance(s, BrowserSearcher)
+    assert [i.title for i in s.search("anything", 3)] == ["T"]

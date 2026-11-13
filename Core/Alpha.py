@@ -53,7 +53,7 @@ def _browser_searcher():
     browser's search page when that finds nothing, and each page read in the browser. None when there is no browser
     and no way to search, so the caller falls back to Wikipedia."""
     try:
-        from Alpha_Code.instruments.pilot import Pilot, find_browser, http_search
+        from Executive_Drive.Pilot.pilot import Pilot, find_browser, http_search
         from Memory_Drive.Reading.web import BrowserSearcher
     except Exception:
         return None
