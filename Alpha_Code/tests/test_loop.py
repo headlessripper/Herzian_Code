@@ -6,6 +6,7 @@ from Alpha_Code.organs.memory import Episode, EpisodeStore
 from Alpha_Code.organs.plasticity import LessonStore
 
 from .conftest import FakeCortex, FakeInternal, emb, reply, write
+from Alpha_Code.instruments.permissions import PermissionGate
 
 T = make_task(1, "A")
 
@@ -111,7 +112,7 @@ def test_the_inner_feeling_starts_from_alphas_mood_and_reports_each_shift(tmp_pa
                     reply("", [("run_tests", {})]), reply("done"), reply("done")])
     seen = []
     p = ObjectiveProcess(T.statement, ws, f, FakeInternal(), Mind(lessons, episodes), recall="none", learn=False,
-                         organs=Organs(), emit=seen.append, mood=(-0.4, 0.7))
+                         organs=Organs(), emit=seen.append, mood=(-0.4, 0.7), gate=PermissionGate.open_for(str(ws.root)))
     assert (p.affect.valence, p.arousal.level) == (-0.4, 0.7)
     p.run()
     felt = [e.body for e in seen if e.kind == "affect"]

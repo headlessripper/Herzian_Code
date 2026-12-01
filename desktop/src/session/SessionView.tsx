@@ -35,7 +35,6 @@ export function SessionView({ id }: { id: string }) {
       {red && <p className="muted" role="status" style={{ flexBasis: "100%", margin: 0 }}><Icon name="alert" size={14} style={{ display: "inline", verticalAlign: -2, color: "var(--acc)" }} /> {RED_NOTE}</p>}
       {canLand(s) && <button type="button" className="btn pri" onClick={() => setLanding(true)}><Icon name="check" /> Put on the ground</button>}
       <button type="button" className="btn" onClick={() => setUi({ activePane: "changes" })}><Icon name="pr" size={15} /> Open PR</button>
-      <button type="button" className="btn ghost" onClick={() => (document.querySelector("textarea[aria-label='Message Alpha']") as HTMLTextAreaElement | null)?.focus()}>Keep working</button>
     </div>
   ) : undefined;
 

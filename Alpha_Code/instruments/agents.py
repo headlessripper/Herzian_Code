@@ -169,7 +169,10 @@ class SubagentPool:
         self.runs[run.id] = run
         stop = threading.Event()
         self._stops[run.id] = stop
-        return run, self._pool.submit(run_agent, prof, objective, cortex, ctx, run, stop, on_step)
+        # Its own context: its own test runs and hooks, so its work never counts as the lead's (background
+        # processes stay shared so the Tasks pane can see and stop them). Its own worktree comes in P1.
+        own = ToolContext(ctx.ws, ctx.gate, ctx.ask, hooks=dict(ctx.hooks), background=ctx.background)
+        return run, self._pool.submit(run_agent, prof, objective, cortex, own, run, stop, on_step)
 
     def stop(self, run_id: str) -> None:
         if run_id in self._stops:

@@ -233,6 +233,15 @@ and P0.5 (tool shortlisting). Integration facts from the Cactus docs:
 | LoRA fine-tune locally (`cactus finetune data.jsonl`, `cactus build --lora … --layers N`); data JSONL `{query, tools, answers, reasoning}`, include `answers: []` negatives | Herzian's labeled routing set doubles as fine-tune data; local fine-tunes lose the confidence head, so threshold on our own eval instead. |
 | Apache-2.0; engine fetched on first use; sends telemetry unless `CACTUS_TELEMETRY=0` | Set `CACTUS_TELEMETRY=0` and `HF_HUB_OFFLINE=1` after first fetch; pin the engine version (`.cact` is tied to it); `cactus-compute` added to `requirements.txt`. |
 
+**Measured 2026-12-01 (P0 build):** zero-shot Needle 3 tool-calling routed 3 of 9 probe messages
+correctly with confidence 0.07–0.31, so it is not used as a router zero-shot. Built instead
+(`Alpha_Code/core/router.py`): rules first, then a nearest-neighbour vote over Needle 3
+embeddings (dim 3072) of `router_data.jsonl` (138 labelled messages). Leave-one-out: rules 92%,
+Needle vote alone 62%, combined 92% four-way; **work-vs-talk 100%**. All remaining errors are
+chat↔investigate, which cost nothing because both lanes get the same read-only tools. The vote
+loads only after `warm()`, so no message waits on Needle's ~16 s boot. Next step for Needle:
+LoRA fine-tune on the labelled set (`cactus finetune`) and re-measure.
+
 Acceptance before relying on it: ≥ 95% router accuracy on a 200-message labeled Herzian set, and
 tool-shortlist recall@5 ≥ 95% against the tools the primary LLM actually used in recorded sessions.
 

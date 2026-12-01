@@ -24,9 +24,9 @@ CRITERION_TIMEOUT_S = setting("ALPHA_AC_CRITERION_TIMEOUT_S", 120.0, "Seconds a 
 # ---- Goals --------------------------------------------------------------------------------
 
 class Goals:
-    def __init__(self, objective: Objective):
+    def __init__(self, objective: Objective, default_tests: bool = True):
         self.objective = objective
-        if not objective.criteria:
+        if not objective.criteria and default_tests:
             objective.criteria = [Criterion("tests", "the tests pass", "pytest")]
 
     def check(self, ws: Workspace, final: TestRun | None = None, broken: list[str] | None = None) -> list[Criterion]:

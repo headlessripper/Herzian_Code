@@ -4,6 +4,7 @@ from Alpha_Code.organs.memory import EpisodeStore
 from Alpha_Code.organs.plasticity import LessonStore
 
 from .conftest import FakeCortex, FakeInternal, emb, reply, write
+from Alpha_Code.instruments.permissions import PermissionGate
 
 
 def _png(path):
@@ -19,7 +20,8 @@ def test_view_image_shows_the_picture_to_the_cortex_and_keeps_only_the_newest(tm
                     reply("", [("view_image", {"path": "three.png"})]), reply("it is red")])
     p = ObjectiveProcess("What colour is the picture?", ws, f, FakeInternal(),
                          Mind(LessonStore(str(tmp_path / "l.json"), emb()), EpisodeStore(str(tmp_path / "e.jsonl"), emb())),
-                         recall="none", learn=False, organs=Organs(), tests=False)
+                         recall="none", learn=False, organs=Organs(), tests=False,
+                         gate=PermissionGate.open_for(str(ws.root)))
     p.run()
     last = f.seen[3]
     imgs = [m for m in last if isinstance(m.get("content"), list) and any(x.get("type") == "image_url" for x in m["content"])]
@@ -42,7 +44,8 @@ def test_ask_for_picture_puts_the_persons_photo_in_front_of_the_cortex(tmp_path)
     f = FakeCortex([reply("", [("ask_for_picture", {"kind": "camera", "why": "show me the board"})]), reply("it is red")])
     p = ObjectiveProcess("What colour is the board?", ws, f, FakeInternal(),
                          Mind(LessonStore(str(tmp_path / "l.json"), emb()), EpisodeStore(str(tmp_path / "e.jsonl"), emb())),
-                         recall="none", learn=False, organs=Organs(), tests=False)
+                         recall="none", learn=False, organs=Organs(), tests=False,
+                         gate=PermissionGate.open_for(str(ws.root)))
     p.ask_picture = lambda kind, why: asked.append((kind, why)) or str(photo)
     p.run()
     assert asked == [("camera", "show me the board")]
@@ -54,6 +57,7 @@ def test_ask_for_picture_without_anyone_there_says_so(tmp_path):
     f = FakeCortex([reply("", [("ask_for_picture", {"why": "the error"})]), reply("ok")])
     p = ObjectiveProcess("Look", ws, f, FakeInternal(),
                          Mind(LessonStore(str(tmp_path / "l.json"), emb()), EpisodeStore(str(tmp_path / "e.jsonl"), emb())),
-                         recall="none", learn=False, organs=Organs(), tests=False)
+                         recall="none", learn=False, organs=Organs(), tests=False,
+                         gate=PermissionGate.open_for(str(ws.root)))
     p.run()
     assert any("No one is here" in str(m.get("content")) for m in f.seen[1])

@@ -6,6 +6,7 @@ from Alpha_Code.core.process import Mind, ObjectiveProcess, Organs
 from Alpha_Code.gym.theme import correct_solution, make_task, naive_solution
 
 from .conftest import FakeCortex, FakeInternal, emb, reply, write
+from Alpha_Code.instruments.permissions import PermissionGate
 
 T = make_task(11, "A")
 
@@ -15,7 +16,7 @@ def _proc(tmp_path, script, organs=None, **kw):
     ws = write(tmp_path / "repo", T.files)
     f = FakeCortex(script)
     p = ObjectiveProcess(T.statement, ws, f, FakeInternal(), mind, organs=organs or Organs(),
-                         journal_path=str(tmp_path / "j.jsonl"), **kw)
+                         journal_path=str(tmp_path / "j.jsonl"), **{"gate": PermissionGate.open_for(str(ws.root)), **kw})
     return p, f, mind
 
 
@@ -59,7 +60,7 @@ def test_project_constraints_are_shown_and_enforced(tmp_path):
     mind.project.add("constraint", f"Never edit {T.meta['pkg']}/palette.py", "user", 0, "repo")
     ws = write(tmp_path / "repo", T.files)
     f = FakeCortex([reply("", [("write_file", {"path": f"{T.meta['pkg']}/palette.py", "content": "x"})])])
-    r = ObjectiveProcess(T.statement, ws, f, FakeInternal(), mind).run()
+    r = ObjectiveProcess(T.statement, ws, f, FakeInternal(), mind, gate=PermissionGate.open_for(str(ws.root))).run()
     assert "Constraints you must keep" in f.seen[0][0]["content"]
     assert r.refused and "BASE" in (tmp_path / "repo" / T.meta["pkg"] / "palette.py").read_text()
 
@@ -84,5 +85,5 @@ def test_an_objective_with_constraints(tmp_path):
     ws = write(tmp_path / "repo", T.files)
     obj = Objective("o1", T.statement, constraints=["Keep light_palette() returning the same values."])
     f = FakeCortex([])
-    ObjectiveProcess(obj, ws, f, FakeInternal(), mind).run()
+    ObjectiveProcess(obj, ws, f, FakeInternal(), mind, gate=PermissionGate.open_for(str(ws.root))).run()
     assert "Keep light_palette()" in f.seen[0][0]["content"]

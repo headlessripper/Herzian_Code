@@ -36,6 +36,9 @@ from .remote import Remote
 from .devserver import DevServer
 from .runner import Runner, clean as run_settings
 from .session import Session
+from .tasks import TaskRegistry
+from ..core.router import Router
+from ..instruments.profiles import ModelProfiles
 
 CLONE_TIMEOUT_S = setting("ALPHA_AC_CLONE_TIMEOUT_S", 600.0, "Seconds a git clone from This PC may take.")
 GIT_TIMEOUT_S = setting("ALPHA_AC_GIT_TIMEOUT_S", 60.0, "Seconds a git or gh command from the app may take.")
@@ -106,6 +109,9 @@ class Backend:
         self._internal = None
         self._probes: dict[str, tuple[float, bool]] = {}
         self._lock = threading.RLock()
+        self.tasks = TaskRegistry(self._p("tasks.json"), lambda: self.emit({"type": "tasks.changed"}))
+        self.profiles = ModelProfiles(self._p("model_profiles.json"))
+        self.router = Router(cache_dir=self._p("router"))       # Needle 3 loads in warm(); rules until then
         self._load_sessions()
         self.engine = Engine(self.home, self.mind.lessons.embedder)
         self.forge = Forge(self)
@@ -553,6 +559,7 @@ class Backend:
         from . import sysinfo                         # the Bridge's tool versions take seconds to read: read them now
         threading.Thread(target=sysinfo.toolchain, name="toolchain", daemon=True).start()
         getattr(self.mind.lessons.embedder, "warm", lambda: None)()
+        threading.Thread(target=self.router.warm, name="router", daemon=True).start()
         self.engine.start()
         self.engine.ready.wait()
         self._clock = threading.Thread(target=self._sleep_clock, name="alpha-sleep", daemon=True)
@@ -664,7 +671,7 @@ class Backend:
                 turn["attachments"] = list(attachments)
                 s.attachments = list(attachments)
             s._turn(turn)
-            s.start()
+            s.dispatch(objective, attachments)
         self.emit({"type": "session.summary", "summary": s.summary()})
         return {"id": s.id}
 
@@ -1045,6 +1052,13 @@ class Backend:
         if not sid:
             for d in getattr(self.runner, "downloads", lambda: [])() if callable(getattr(self.runner, "downloads", None)) else []:
                 out.append(d)
+        # Live items are recorded, so the list keeps them once they end and across restarts.
+        for t in out:
+            if t.get("kind") in ("server", "subagent", "download") and t.get("id"):
+                self.tasks.upsert(t["id"], notify=False, kind=t["kind"], title=t.get("title"), sessionId=t.get("sessionId"),
+                                  status=t.get("status"), detail=t.get("detail"), tail=t.get("tail"))
+        seen = {t["id"] for t in out if t.get("id")}
+        out += [t for t in self.tasks.list(sid) if t["id"] not in seen]
         return out
 
     def m_tasks_list(self, sessionId=None):
@@ -1116,6 +1130,10 @@ class Backend:
         if run.state == "running" and t - self._agent_emit.get(s.id, 0) < 0.25:
             return
         self._agent_emit[s.id] = t
+        self.tasks.upsert(f"{s.id}:{run.id}", notify=False, kind="subagent", sessionId=s.id, title=run.objective[:80],
+                          status={"running": "running", "done": "done", "stopped": "stopped"}.get(run.state, "failed"),
+                          detail=f"{run.profile.role} · step {run.step}/{run.profile.max_steps}",
+                          tail=(run.log[-4:] + ([run.result[-200:]] if run.result else [])), parent=f"{s.id}:alpha")
         try:
             self.emit({"type": "agents", "sessionId": s.id, "graph": self.m_agents_graph(s.id)}, s.id)
         except Exception:

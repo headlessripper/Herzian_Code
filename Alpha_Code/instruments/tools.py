@@ -170,7 +170,10 @@ class Workspace:
                 pass
         return snap
 
-    def run_tests(self, timeout: float = TEST_TIMEOUT_S, target: str = "tests") -> TestRun:
+    def run_tests(self, timeout: float = TEST_TIMEOUT_S, target: str | list[str] = "tests") -> TestRun:
+        """pytest over `target`: the tests folder (a full run), or one or more files / node ids (a targeted run)."""
+        targets = [t for t in ([target] if isinstance(target, str) else list(target)) if t] or ["tests"]
+        target = targets[0] if len(targets) == 1 else " ".join(targets)
         fd, xml = tempfile.mkstemp(suffix=".xml", prefix="alpha_code_junit_")
         os.close(fd)
         env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1", ALPHA_ENV_FILE="none")
@@ -180,7 +183,7 @@ class Workspace:
             _rm(xml)
             return TestRun([], [], f"tests not run: {e}", False, target == "tests")
         cmd = [*py, "-m", "pytest", "-q", "-p", "no:cacheprovider", "--continue-on-collection-errors",
-               "--junitxml", xml, target]
+               "--junitxml", xml, *targets]
         try:
             r = subprocess.run(cmd, cwd=self.root, capture_output=True, text=True, timeout=timeout, env=env)
             out = (r.stdout or "") + (r.stderr or "")
@@ -905,6 +908,9 @@ def _catalog() -> list[Tool]:
         T("use_skill", "Load a skill's full instructions (see the skills list) and follow them.", _p(name="skill name"), ["name"], "read", _hook("use_skill"), "alpha", core=True),
         T("read_skill_file", "Read a supporting file that a skill names.", _p(skill="skill name", file="file path inside the skill"), ["skill", "file"], "read", _hook("read_skill_file"), "alpha"),
         T("check_criteria", "Run the objective's done-when checks.", {}, [], "run", _hook("check_criteria"), "alpha"),
+        T("start_job", "Start real work on the person's project (changing files, running commands, installing). Use it when "
+          "the person asks for a change; answer questions yourself without it.", _p(objective="the work, in one or two sentences"),
+          ["objective"], "read", _hook("start_job"), "alpha"),
         T("delegate", "Give an objective to one of Alpha's agents (see list_agents).", _p(agent="agent id", objective="what to do"), ["agent", "objective"], "read", _hook("delegate"), "alpha"),
         T("spawn_subagent", "Deploy a subagent for a self-contained piece of work.", _p(objective="what to do", tools="comma-separated tool names"), ["objective"], "read", _hook("spawn_subagent"), "alpha"),
         T("deploy_agent", "Send one of your agents (see list_agents) to do a job in the background and keep working; returns its run id.", _p(agent="agent id or role", objective="the job"), ["agent", "objective"], "read", _hook("deploy_agent"), "alpha"),

@@ -44,12 +44,17 @@ from ..organs.plasticity import LessonStore, Plasticity, discrepancy
 from ..organs.self import Identity, SelfModel, task_type
 from ..organs.world import WorldModel, mechanisms
 from .internal import InternalModel
+from .verify import Verification, Verifier
 
 BUDGET_TOKENS = setting("ALPHA_AC_BUDGET_TOKENS", 12000, "Tokens (prompt + completion) one objective may spend.")
 MAX_STEPS = setting("ALPHA_AC_MAX_STEPS", 8, "Cortex calls one objective may make.")
 REPEAT_FAIL_WARN = setting("ALPHA_AC_REPEAT_FAIL_WARN", 2, "Times one error may come back before Alpha is told to change approach.")
 REPEAT_FAIL_LIMIT = setting("ALPHA_AC_REPEAT_FAIL_LIMIT", 4, "Times one error may come back before the run stops and says it is stuck.")
 MEMORY_CHARS = setting("ALPHA_AC_MEMORY_CHARS", 1200, "Characters of recalled memory shown to the cortex.")
+JOB_CONTINUES = setting("ALPHA_AC_JOB_CONTINUES", 6,
+                        "Times a job goes on by itself when the model stops with work left (failing checks, or it only said what it does next).")
+VERIFY_MODES = ("full", "auto", "none")
+_NEXT = re.compile(r"\b(?:I'll|I will|I'm going to|I am going to|Let me|Next,? I|Now I(?:'ll| will))\b", re.I)
 
 PROOF_TOOLS = [s["function"]["name"] for s in TOOL_SPECS]
 
@@ -126,6 +131,8 @@ class RunResult:
     strategy: str = "proceed"
     refused: list[dict] = field(default_factory=list)
     stuck: str = ""                     # why the run stopped early: the same failure kept coming back
+    halt: str = ""                      # why a job stopped short of done: budget, a question for the person, no progress
+    verification: dict = field(default_factory=dict)
 
 
 def lesson_block(lessons) -> str:
@@ -159,7 +166,8 @@ class ObjectiveProcess:
                  user: str = "", stop=None, ask_person: Callable[[str, str], str] | None = None,
                  outcome_from: str = "run", guidance: str = "", mood: tuple[float, float] | None = None,
                  history: str = "", skills: dict | None = None, skill_dirs: dict | None = None,
-                 outputs_dir: str | None = None, tests: bool | None = None):
+                 outputs_dir: str | None = None, tests: bool | None = None, verify: str = "full",
+                 auto_continue: bool = False, system_key: str = "coder"):
         if recall not in ("lessons", "episodes", "none"):
             raise ValueError(f"unknown recall mode {recall}")
         if outcome_from not in OUTCOME_SOURCES:
@@ -167,6 +175,15 @@ class ObjectiveProcess:
         # "run": a lesson used in a run without regressions is supported, one with them contradicted.
         # "verdict": the run records nothing; the caller judges later (LessonStore.judge) when a
         # user or CI says whether the work was right.
+        if verify not in VERIFY_MODES:
+            raise ValueError(f"unknown verify mode {verify}")
+        # "full": the whole suite before and after (the proof's measure of what broke).
+        # "auto": verification sized to the change (core/verify.py); "none": no checks.
+        self.verify_mode, self.auto_continue, self.system_key = verify, auto_continue, system_key
+        self.verifier: Verifier | None = None
+        self.last_verification: Verification | None = None
+        self.halt = ""                      # why a job stopped short of done (budget, a question, no progress)
+        self._before: dict | None = None
         self.outcome_from = outcome_from
         self.guidance = guidance            # the person's standing instructions (enabled skills)
         self.history = history              # the session's conversation so far, compact
@@ -177,9 +194,8 @@ class ObjectiveProcess:
         self.ws, self.cortex, self.internal, self.mind = ws, cortex, internal, mind
         self.recall, self.learn, self.organs = recall, learn, organs or Organs()
         self.budget, self.max_steps, self.memory_chars = budget_tokens, max_steps, memory_chars
-        if gate is None:
-            gate = PermissionGate(mode="bypass")
-            gate.set_folders([Folder(str(ws.root), "run")])
+        if gate is None:                    # no implicit privilege: a caller who wants writes passes a gate
+            gate = PermissionGate.read_only(str(ws.root))
         self.ctx = ToolContext(ws, gate, ask)
         self.box = ToolBox(self.ctx, allowed=tools)
         self.journal = Journal(journal_path) if journal_path else None
@@ -192,7 +208,7 @@ class ObjectiveProcess:
         self.ask_picture = None             # (kind, why) -> path of the picture the person gave, or "" (the session sets it)
         self.project = project_of(str(ws.root))
         self.wm = WorkingMemory(objective=self.objective.statement)
-        self.goals = Goals(self.objective)
+        self.goals = Goals(self.objective, default_tests=verify == "full")
         self.drives = Drives()
         self.affect, self.arousal = Affect(), Arousal()
         if mood is not None and self.organs.emotion:   # one feeling: the job starts from Alpha's own
@@ -270,6 +286,8 @@ class ObjectiveProcess:
                     f"hazards: {'; '.join(p.hazards) or 'none'}; confidence {p.confidence:.2f}")
 
         def check_criteria():
+            if self.verify_mode != "full":
+                return self._verify().render()
             cs = self.goals.check(self.ws)
             return "; ".join(f"{c.label}: {c.last}" for c in cs)
 
@@ -484,6 +502,11 @@ class ObjectiveProcess:
         self._event("action", id=aid, tool=call.name, arguments=call.arguments)
         self._jot(aid, call.name, "started", key=key)
         out = self.agency.act(call)
+        cb = getattr(self, "on_tool_call", None)          # the model's tool-use record (instruments/profiles.py)
+        if cb is not None:
+            from ..instruments.profiles import is_valid_call
+            ok, err = is_valid_call(call, out)
+            cb(call.name, ok, err)
         status = "failed" if out.startswith("error:") else "done"
         if status == "failed":
             out = self._repeat_check(call, out)
@@ -559,6 +582,114 @@ class ObjectiveProcess:
                     f"- {p.situation[:80]}: " + " -> ".join(p.steps) for p in self._procs))
         return "\n\n".join(parts)[:self.memory_chars]
 
+    # ---- verification and continuation (jobs) ------------------------------------------
+    def _changed(self) -> list[str]:
+        """Files changed since the job began: Alpha's own edits, plus anything a command changed."""
+        out = set(self.ws.changes())
+        if self._before is not None:
+            now = self.ws.snapshot()
+            out |= {p for p in set(self._before) | set(now) if self._before.get(p) != now.get(p)}
+        return sorted(out)
+
+    def _verify(self) -> Verification:
+        if self.verifier is None:
+            self.verifier = Verifier(self.ws, self.world, self.tests)
+        v = self.verifier.verify(self._changed())
+        if v.run is not None and not v.cached:
+            self.ctx.test_runs.append(v.run)
+        self.last_verification = v
+        self._event("verification", tier=v.tier, targets=v.targets, ok=v.ok, cached=v.cached, failing=v.failing())
+        return v
+
+    def _criteria_from(self, ver: Verification, broken: list[str]) -> list[Criterion]:
+        """A job's done-when checks are what verification ran: nothing for talk, tests for code."""
+        cs = [c for c in self.objective.criteria if c.command not in ("pytest", "tests", "", "syntax")]
+        if ver.syntax:
+            cs.append(Criterion("syntax", "the changed code parses", "syntax", "fail"))
+        if ver.ran_tests:
+            cs.append(Criterion("tests", "the affected tests pass" if ver.tier == "targeted" else "the tests pass",
+                                "pytest", "pass" if ver.ok else "fail"))
+        if broken:
+            cs.append(Criterion("no-regressions", "existing behaviour still works", "", "fail"))
+        self.objective.criteria = cs
+        return cs
+
+    def _digest(self, paths: list[str]) -> str:
+        h = hashlib.sha256()
+        for p in paths:
+            try:
+                h.update(p.encode() + (self.ws.root / p).read_bytes())
+            except OSError:
+                h.update(p.encode())
+        return h.hexdigest()
+
+    def _last_text(self, msgs: list[dict]) -> str:
+        for m in reversed(msgs):
+            if m.get("role") == "assistant":
+                c = m.get("content")
+                return c if isinstance(c, str) else ""
+        return ""
+
+    def _out_of_budget(self) -> str:
+        if self.stop is not None and self.stop.is_set():
+            return "stopped"
+        if self.stuck:
+            return "stuck: " + self.stuck
+        if self.usage.total >= self.budget:
+            return f"token budget reached ({self.usage.total:,} tokens)"
+        if self.steps >= self.max_steps:
+            return f"step limit reached ({self.steps} model calls)"
+        return ""
+
+    def _review_prompt(self, changed: list[str], matched: list, strategy: str, ver: Verification) -> str:
+        checks = [l.content.get("check", "") for l in matched if l.content.get("check")]
+        fore = self.imagination.foresee(changed, [], [s for p in self._procs for s in p.steps])
+        review = render("alpha_code/review_lessons", checks="; ".join(checks)) if checks else msg("alpha_code/review")
+        tail = [fore.render() if self.organs.imagination else "", strategy_text(strategy),
+                "Verification of your change so far:\n" + ver.render()[-2000:]]
+        return review + "".join("\n" + t for t in tail if t)
+
+    def _work(self, msgs: list[dict], matched: list, strategy: str) -> None:
+        """A job runs until it is done. When the model stops calling tools: a question waits for the
+        person; changed code gets one review pass with its verification; failing checks send it back
+        to work while it makes progress; "I'll do X next" with no action is nudged on. Only a budget,
+        a question, a stop, or no progress ends it short of done, and `halt` says which."""
+        reviewed, continues, last = False, 0, None
+        while True:
+            self._loop(msgs, self.max_steps)
+            why = self._out_of_budget()
+            if why:
+                self.halt = why
+                return
+            text = self._last_text(msgs).strip()
+            if text.endswith("?"):
+                self.halt = "waiting for your answer"
+                return
+            changed = self._changed()
+            if changed:
+                v = self._verify()
+                if not reviewed:
+                    reviewed = True
+                    msgs.append({"role": "user", "content": self._review_prompt(changed, matched, strategy, v)})
+                    continue
+                if v.ok:
+                    return
+                sig = (self._digest(changed), tuple(v.failing()))
+                if sig == last:
+                    self.halt = "no progress on: " + "; ".join(v.failing()[:3])
+                    return
+                if continues >= int(JOB_CONTINUES):
+                    self.halt = f"still failing after {continues} continuations: " + "; ".join(v.failing()[:3])
+                    return
+                continues, last = continues + 1, sig
+                msgs.append({"role": "user", "content": render("alpha_code/continue_failing", checks=v.render()[-2000:])})
+                continue
+            if _NEXT.search(text[-300:]) and continues < int(JOB_CONTINUES):
+                continues += 1
+                msgs.append({"role": "user", "content": msg("alpha_code/continue")})
+                continue
+            return
+
     # ---- the whole objective ---------------------------------------------------------
     def run(self) -> RunResult:
         t0 = time.monotonic()
@@ -567,8 +698,11 @@ class ObjectiveProcess:
         # 1 perceive (tests only where there are tests; a big folder is not read whole)
         if self.tests is None:
             self.tests = self.ws.has_tests()
-        baseline = self.ws.run_tests() if self.tests else TestRun([], [], "no tests here", False, True)
+        full = self.verify_mode == "full"
+        baseline = self.ws.run_tests() if (self.tests and full) else \
+            TestRun([], [], "no tests here" if full else "no baseline: verification is sized to the change", False, full)
         before = self.ws.snapshot()
+        self._before = before
         files = self.ws.list_files(2000)
         scope = self.objective.statement + "\n" + "\n".join(files)
         if self.world is not None:
@@ -586,7 +720,7 @@ class ObjectiveProcess:
             self._felt()
         # 5 decide
         strategy = self.regulation.choose(self.arousal, self.affect) if self.regulation is not None else "proceed"
-        system = msg("alpha_code/coder")
+        system = msg("alpha_code/job") if self.system_key == "job" else msg("alpha_code/coder")
         if self.history:
             extra = (extra + "\n\n" if extra else "") + "This session so far (earlier messages, compact):\n" + self.history
         for part in (block, extra, self.guidance):
@@ -596,30 +730,38 @@ class ObjectiveProcess:
         msgs = [{"role": "system", "content": system}, {"role": "user", "content": first}]
         # 6-7 act and observe
         try:
-            self._loop(msgs, self.max_steps)
-            # 8 evaluate: exactly one review pass, shaped by foresight and lessons
-            if self.usage.total < self.budget and self.steps < self.max_steps and not self.stuck:
-                changed = sorted(p for p, t in self.ws.snapshot().items() if before.get(p) != t)
-                checks = [l.content.get("check", "") for l in matched if l.content.get("check")]
-                fore = self.imagination.foresee(changed, [], [s for p in self._procs for s in p.steps])
-                review = render("alpha_code/review_lessons", checks="; ".join(checks)) if checks else msg("alpha_code/review")
-                tail = [fore.render() if self.organs.imagination else "", strategy_text(strategy)]
-                review += "".join("\n" + t for t in tail if t)
-                msgs.append({"role": "user", "content": review})
+            if self.auto_continue:
+                self._work(msgs, matched, strategy)
+            else:
                 self._loop(msgs, self.max_steps)
-            # the objective stays alive while it is not met and the drives say so
-            if self.organs.drives and self.steps < self.max_steps and self.usage.total < self.budget and not self.stuck:
-                self.goals.check(self.ws)
-                if self.drives.keep_alive(self.goals.done(), self.budget - self.usage.total):
-                    msgs.append({"role": "user", "content": "The objective is not met yet: "
-                                 + "; ".join(self.goals.failing()) + ". Continue until it is."})
+                # 8 evaluate: exactly one review pass, shaped by foresight and lessons
+                if self.usage.total < self.budget and self.steps < self.max_steps and not self.stuck:
+                    changed = sorted(p for p, t in self.ws.snapshot().items() if before.get(p) != t)
+                    checks = [l.content.get("check", "") for l in matched if l.content.get("check")]
+                    fore = self.imagination.foresee(changed, [], [s for p in self._procs for s in p.steps])
+                    review = render("alpha_code/review_lessons", checks="; ".join(checks)) if checks else msg("alpha_code/review")
+                    tail = [fore.render() if self.organs.imagination else "", strategy_text(strategy)]
+                    review += "".join("\n" + t for t in tail if t)
+                    msgs.append({"role": "user", "content": review})
                     self._loop(msgs, self.max_steps)
+                # the objective stays alive while it is not met and the drives say so
+                if self.organs.drives and self.steps < self.max_steps and self.usage.total < self.budget and not self.stuck:
+                    self.goals.check(self.ws)
+                    if self.drives.keep_alive(self.goals.done(), self.budget - self.usage.total):
+                        msgs.append({"role": "user", "content": "The objective is not met yet: "
+                                     + "; ".join(self.goals.failing()) + ". Continue until it is."})
+                        self._loop(msgs, self.max_steps)
         except CortexError as e:
             if e.down:
                 raise
             msgs.append({"role": "user", "content": f"(the model refused: {e})"})
-        final = self.ws.run_tests() if self.tests else TestRun([], [], "no tests here", False, True)
-        self.ctx.test_runs.append(final)
+        if full:
+            final = self.ws.run_tests() if self.tests else TestRun([], [], "no tests here", False, True)
+            self.ctx.test_runs.append(final)
+            ver = None
+        else:
+            ver = self._verify() if self.verify_mode == "auto" else Verification("none")
+            final = ver.run or TestRun([], [], ver.render(), False, False)
         seen = list(self.ctx.test_runs)
         broken = discrepancy(baseline, seen)
         after = self.ws.snapshot()
@@ -630,7 +772,7 @@ class ObjectiveProcess:
                 if new is not None:
                     after[p] = new
         changed = sorted(p for p in set(before) | set(after) if before.get(p) != after.get(p))
-        criteria = self.goals.check(self.ws, final, broken)
+        criteria = self.goals.check(self.ws, final, broken) if full else self._criteria_from(ver, broken)
         # Reward, grounded in outcomes
         diff = unified(before, after)
         added = sum(1 for l in diff.splitlines() if l.startswith("+") and not l.startswith("+++"))
@@ -682,7 +824,8 @@ class ObjectiveProcess:
         return RunResult(ep, self.usage, self.box.calls, round(time.monotonic() - t0, 3), final, broken,
                          [l.id for l in matched], formed, msgs, [asdict(c) for c in criteria],
                          {"value": rw.value, "parts": rw.parts, "decision": rw.decision}, strategy,
-                         self.agency.refused, self.stuck)
+                         self.agency.refused, self.stuck, self.halt,
+                         asdict(ver) if ver is not None and ver.tier != "none" else {})
 
 
 def run_objective(statement: str, ws: Workspace, cortex: Cortex, internal: InternalModel, *, recall: str,
@@ -697,4 +840,4 @@ def run_objective(statement: str, ws: Workspace, cortex: Cortex, internal: Inter
     return ObjectiveProcess(statement, ws, cortex, internal, mind, recall=recall, learn=learn,
                             organs=organs or Organs.plasticity_only(), budget_tokens=budget_tokens,
                             max_steps=max_steps, memory_chars=memory_chars, tools=tools,
-                            outcome_from=outcome_from).run()
+                            outcome_from=outcome_from, gate=PermissionGate.open_for(str(ws.root))).run()

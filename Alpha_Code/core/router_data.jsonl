@@ -1,0 +1,138 @@
+{"text": "hi there!", "mode": "chat"}
+{"text": "hello", "mode": "chat"}
+{"text": "good morning alpha", "mode": "chat"}
+{"text": "thanks, that's great", "mode": "chat"}
+{"text": "thank you so much", "mode": "chat"}
+{"text": "nice work", "mode": "chat"}
+{"text": "what is Rust?", "mode": "chat"}
+{"text": "what's the difference between a process and a thread?", "mode": "chat"}
+{"text": "explain the CAP theorem to me", "mode": "chat"}
+{"text": "what do you think about microservices vs monoliths?", "mode": "chat"}
+{"text": "is Python or Go better for a CLI tool?", "mode": "chat"}
+{"text": "how are you doing today?", "mode": "chat"}
+{"text": "tell me a fun fact about compilers", "mode": "chat"}
+{"text": "what is a monad in simple terms", "mode": "chat"}
+{"text": "help me understand how transformers attention works", "mode": "chat"}
+{"text": "what did we accomplish yesterday?", "mode": "chat"}
+{"text": "let's discuss how we could improve authentication", "mode": "chat"}
+{"text": "I'm thinking about switching to Postgres, thoughts?", "mode": "chat"}
+{"text": "what are good books on distributed systems", "mode": "chat"}
+{"text": "can you recommend a good linter for TypeScript?", "mode": "chat"}
+{"text": "what's your opinion on tabs vs spaces", "mode": "chat"}
+{"text": "ok", "mode": "chat"}
+{"text": "cool", "mode": "chat"}
+{"text": "who made you?", "mode": "chat"}
+{"text": "what can you do?", "mode": "chat"}
+{"text": "what is dependency injection", "mode": "chat"}
+{"text": "how does garbage collection work in Java", "mode": "chat"}
+{"text": "brainstorm names for my new app", "mode": "chat"}
+{"text": "what's a good way to learn Rust?", "mode": "chat"}
+{"text": "explain big O notation", "mode": "chat"}
+{"text": "how does the session runner work in this repo?", "mode": "investigate"}
+{"text": "explain how process.py decides when to stop", "mode": "investigate"}
+{"text": "why did the tests fail?", "mode": "investigate"}
+{"text": "why did the implementation fail?", "mode": "investigate"}
+{"text": "where is the permission gate defined?", "mode": "investigate"}
+{"text": "find where we call run_tests", "mode": "investigate"}
+{"text": "what does the WorldModel class do?", "mode": "investigate"}
+{"text": "show me the files that import Emotion_Drive", "mode": "investigate"}
+{"text": "how does this project work?", "mode": "investigate"}
+{"text": "explain this error: KeyError 'mode' in session.py", "mode": "investigate"}
+{"text": "what's wrong with the login flow?", "mode": "investigate"}
+{"text": "review my last change", "mode": "investigate"}
+{"text": "look at backend.py and tell me what _tasks returns", "mode": "investigate"}
+{"text": "which tests cover the journal?", "mode": "investigate"}
+{"text": "list the settings that control the cortex", "mode": "investigate"}
+{"text": "is there any dead code in tools.py?", "mode": "investigate"}
+{"text": "summarize the README", "mode": "investigate"}
+{"text": "what does `discrepancy()` compute?", "mode": "investigate"}
+{"text": "debug why the desktop app shows a blank screen", "mode": "investigate"}
+{"text": "how many tools are in the catalog?", "mode": "investigate"}
+{"text": "where do we store session files?", "mode": "investigate"}
+{"text": "check if the API key is used anywhere in the logs", "mode": "investigate"}
+{"text": "what changed in the last commit?", "mode": "investigate"}
+{"text": "compare the two proof systems in this repo", "mode": "investigate"}
+{"text": "trace what happens when I send a message", "mode": "investigate"}
+{"text": "is the agent pool thread safe?", "mode": "investigate"}
+{"text": "what is causing the slow startup?", "mode": "investigate"}
+{"text": "read the spec and tell me what P0 includes", "mode": "investigate"}
+{"text": "audit the permissions module for security issues", "mode": "investigate"}
+{"text": "can you explain the function at line 420 of process.py", "mode": "investigate"}
+{"text": "how should we structure the ontology module?", "mode": "plan"}
+{"text": "plan the migration away from Emotion_Drive", "mode": "plan"}
+{"text": "design a task registry for background jobs", "mode": "plan"}
+{"text": "propose an architecture for the model router", "mode": "plan"}
+{"text": "what's the best approach to split tools.py?", "mode": "plan"}
+{"text": "outline the steps to add a Blender environment adapter", "mode": "plan"}
+{"text": "how would you implement context rollover?", "mode": "plan"}
+{"text": "make a plan for the rename to Herzian", "mode": "plan"}
+{"text": "write up a design for per-agent worktrees", "mode": "plan"}
+{"text": "how should we test the router?", "mode": "plan"}
+{"text": "give me a step by step plan to fix the flaky tests", "mode": "plan"}
+{"text": "think through how to make sessions resumable before changing anything", "mode": "plan"}
+{"text": "sketch the data model for the ontology", "mode": "plan"}
+{"text": "what would it take to support ROS?", "mode": "plan"}
+{"text": "plan out phase 1", "mode": "plan"}
+{"text": "how should the cognitive data fabric be organized?", "mode": "plan"}
+{"text": "draft an implementation plan for the job orchestrator", "mode": "plan"}
+{"text": "before you code it, how would you approach adding OAuth?", "mode": "plan"}
+{"text": "design the API for the instrument registry", "mode": "plan"}
+{"text": "propose a schema for model capability profiles", "mode": "plan"}
+{"text": "fix the failing login test", "mode": "execute"}
+{"text": "fix the failure", "mode": "execute"}
+{"text": "implement the approach we just discussed", "mode": "execute"}
+{"text": "add a dark mode toggle to settings", "mode": "execute"}
+{"text": "refactor the database connection layer", "mode": "execute"}
+{"text": "rename Alpha Code to Herzian Code in the UI", "mode": "execute"}
+{"text": "delete the Emotion_Drive folder", "mode": "execute"}
+{"text": "write tests for the journal", "mode": "execute"}
+{"text": "create a new module router.py", "mode": "execute"}
+{"text": "build the desktop app", "mode": "execute"}
+{"text": "install the dependencies", "mode": "execute"}
+{"text": "run the test suite", "mode": "execute"}
+{"text": "update the README with the new commands", "mode": "execute"}
+{"text": "change the button colour to blue", "mode": "execute"}
+{"text": "remove the Keep working button", "mode": "execute"}
+{"text": "make the sidebar collapsible", "mode": "execute"}
+{"text": "can you fix the bug in session.py?", "mode": "execute"}
+{"text": "could you add logging to the backend?", "mode": "execute"}
+{"text": "please implement the task registry", "mode": "execute"}
+{"text": "go ahead and do it", "mode": "execute"}
+{"text": "yes, do it", "mode": "execute"}
+{"text": "ok implement it", "mode": "execute"}
+{"text": "start P0", "mode": "execute"}
+{"text": "commit the changes", "mode": "execute"}
+{"text": "upgrade numpy to the latest version", "mode": "execute"}
+{"text": "convert the config loader to use pathlib", "mode": "execute"}
+{"text": "generate a migration for the new table", "mode": "execute"}
+{"text": "set up CI with GitHub Actions", "mode": "execute"}
+{"text": "move the helpers into utils.py", "mode": "execute"}
+{"text": "replace print statements with logging", "mode": "execute"}
+{"text": "build a todo app in React", "mode": "execute"}
+{"text": "create a CAD model of a bracket in FreeCAD", "mode": "execute"}
+{"text": "format the code with black", "mode": "execute"}
+{"text": "add type hints to tools.py", "mode": "execute"}
+{"text": "make the router faster", "mode": "execute"}
+{"text": "bump the version to 2.0", "mode": "execute"}
+{"text": "apply the fix you suggested", "mode": "execute"}
+{"text": "write a script that downloads the model", "mode": "execute"}
+{"text": "edit the yaml so the coder prompt is shorter", "mode": "execute"}
+{"text": "patch the null check in backend.py", "mode": "execute"}
+{"text": "Fix the auth bug", "mode": "execute"}
+{"text": "Build this application", "mode": "execute"}
+{"text": "Refactor this repository", "mode": "execute"}
+{"text": "Implement this feature", "mode": "execute"}
+{"text": "Help me understand this algorithm", "mode": "chat"}
+{"text": "Explain this error", "mode": "investigate"}
+{"text": "What do you think about this architecture?", "mode": "chat"}
+{"text": "How does this project work?", "mode": "investigate"}
+{"text": "yes", "prev": "I can add the toggle to Settings and wire it to the theme. Want me to do that?", "mode": "execute"}
+{"text": "sure", "prev": "Should I go ahead and refactor the loader?", "mode": "execute"}
+{"text": "do it", "prev": "The fix is to copy the dict before mutating it. Shall I apply it?", "mode": "execute"}
+{"text": "no, not yet", "prev": "Shall I apply the fix?", "mode": "chat"}
+{"text": "why?", "prev": "I would avoid a global lock here.", "mode": "chat"}
+{"text": "go on", "prev": "Here is the first half of the explanation of how recall works.", "mode": "investigate"}
+{"text": "and what about the backend?", "prev": "The desktop sends session.send over the websocket.", "mode": "investigate"}
+{"text": "sounds good, implement it", "prev": "Plan: 1) add registry 2) wire sessions 3) update UI", "mode": "execute"}
+{"text": "what does that mean?", "prev": "The gate defaults to bypass mode.", "mode": "chat"}
+{"text": "continue", "prev": "I changed router.py and session.py; the tests still fail in test_router.", "mode": "execute"}

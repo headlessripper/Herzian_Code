@@ -4,6 +4,7 @@ from Alpha_Code.organs.memory import EpisodeStore
 from Alpha_Code.organs.plasticity import LessonStore
 
 from .conftest import FakeCortex, FakeInternal, emb, reply, write
+from Alpha_Code.instruments.permissions import PermissionGate
 
 
 def _proc(tmp_path, script):
@@ -11,7 +12,8 @@ def _proc(tmp_path, script):
     f = FakeCortex(script)
     p = ObjectiveProcess("Find the bug", ws, f, FakeInternal(),
                          Mind(LessonStore(str(tmp_path / "l.json"), emb()), EpisodeStore(str(tmp_path / "e.jsonl"), emb())),
-                         recall="none", learn=False, organs=Organs(), tests=False)
+                         recall="none", learn=False, organs=Organs(), tests=False,
+                         gate=PermissionGate.open_for(str(ws.root)))
     return p, f
 
 

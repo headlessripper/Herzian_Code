@@ -97,6 +97,20 @@ class PermissionGate:
         host = urlparse(command).hostname if command.startswith(("http://", "https://")) else REGISTRY_HOST.get(tool)
         return bool(host) and any(host == s or host.endswith("." + s) for s in sites)
 
+    @classmethod
+    def open_for(cls, root: str) -> "PermissionGate":
+        """Everything allowed inside one folder: for sandboxes (the proof's throwaway repos, tests). Never the default."""
+        g = cls(mode="bypass")
+        g.set_folders([Folder(str(root), "run")])
+        return g
+
+    @classmethod
+    def read_only(cls, root: str) -> "PermissionGate":
+        """Reads inside one folder, nothing else: what a process gets when its caller gave no gate."""
+        g = cls(mode="plan")
+        g.set_folders([Folder(str(root), "read")])
+        return g
+
     def set_folders(self, folders: list[Folder]) -> None:
         self.folders = [Folder(str(Path(f.path).resolve()), f.access) for f in folders]
 
