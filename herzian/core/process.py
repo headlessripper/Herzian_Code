@@ -351,14 +351,16 @@ class ObjectiveProcess:
             last = (r.result or r.last or "").strip().replace("\n", " ")
             return f"{r.id} ({r.profile.role}) {r.state}, step {r.step}" + (f": {last[:300]}" if last else "")
 
-        def deploy_agent(agent, objective):
+        def deploy_agent(agent, objective, after=""):
             prof = next((a for a in _profiles() if a.id == agent or a.role == agent), None)
             if prof is None or prof.empty:
                 return f"error: no agent {agent} (see list_agents)"
             routed = self.route(agent) if getattr(self, "route", None) else None
             cortex = routed[1] if routed else self.cortex
             try:
-                r, fut = _pool().spawn(objective, cortex, self.ctx, profile=prof, on_step=getattr(self, "on_agent_step", None))
+                deps = [a.strip() for a in str(after or "").split(",") if a.strip()]
+                r, fut = _pool().spawn(objective, cortex, self.ctx, profile=prof, on_step=getattr(self, "on_agent_step", None),
+                                       after=deps)
             except RuntimeError as e:
                 return f"error: {e}"
             futs[r.id] = fut

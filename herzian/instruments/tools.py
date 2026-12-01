@@ -918,7 +918,10 @@ def _catalog() -> list[Tool]:
           ["objective"], "read", _hook("start_job"), "alpha"),
         T("delegate", "Give an objective to one of Alpha's agents (see list_agents).", _p(agent="agent id", objective="what to do"), ["agent", "objective"], "read", _hook("delegate"), "alpha"),
         T("spawn_subagent", "Deploy a subagent for a self-contained piece of work.", _p(objective="what to do", tools="comma-separated tool names"), ["objective"], "read", _hook("spawn_subagent"), "alpha"),
-        T("deploy_agent", "Send one of your agents (see list_agents) to do a job in the background and keep working; returns its run id.", _p(agent="agent id or role", objective="the job"), ["agent", "objective"], "read", _hook("deploy_agent"), "alpha"),
+        T("deploy_agent", "Send one of your agents (see list_agents) to do a job in the background and keep working; returns its run id. "
+          "An agent that edits works in its own git worktree and its change is merged back when it finishes. "
+          "`after`: run ids it must wait for (build a task graph).",
+          _p(agent="agent id or role", objective="the job", after="comma-separated run ids to wait for (optional)"), ["agent", "objective"], "read", _hook("deploy_agent"), "alpha"),
         T("agent_status", "How your deployed agents are doing: state, step and latest output (all, or one run id).", _p(id="run id (blank: all)"), [], "read", _hook("agent_status"), "alpha"),
         T("wait_agent", "Wait for a deployed agent (or all running ones) to finish, up to some seconds, and read its report.", _p(id="run id (blank: all running)", seconds="most seconds to wait"), [], "read", _hook("wait_agent"), "alpha"),
         T("stop_agent", "Stop a deployed agent by its run id.", _p(id="run id"), ["id"], "read", _hook("stop_agent"), "alpha"),

@@ -7,6 +7,7 @@ Organs never run inside an agent: an agent's result comes back to Alpha as an
 observation, and Alpha decides what to do with it."""
 from __future__ import annotations
 
+import os
 import threading
 import uuid
 from concurrent.futures import Future, ThreadPoolExecutor
@@ -85,6 +86,9 @@ class AgentRun:
     spawned_by: str = "alpha"
     last: str = ""
     log: list = field(default_factory=list)
+    worktree: str = ""                 # its own git worktree, when it edits a git repo
+    merge: str = ""                    # how its change came back: "merged ...", "conflict ...", ""
+    after: list = field(default_factory=list)      # run ids it waited for
 
 
 # Claude Code tool names (in plugin agents) -> Alpha's
@@ -155,12 +159,16 @@ class SubagentPool:
         self._pool = ThreadPoolExecutor(max_workers=self.cap)
         self.runs: dict[str, AgentRun] = {}
         self._stops: dict[str, threading.Event] = {}
+        self._futs: dict[str, Future] = {}
 
     def active(self) -> int:
         return sum(1 for r in self.runs.values() if r.state == "running")
 
     def spawn(self, objective: str, cortex: Cortex, ctx: ToolContext, tools: list[str] | None = None,
-              profile: AgentProfile | None = None, on_step=None, spawned_by: str = "alpha") -> tuple[AgentRun, Future]:
+              profile: AgentProfile | None = None, on_step=None, spawned_by: str = "alpha",
+              after: list[str] | None = None) -> tuple[AgentRun, Future]:
+        """Start an agent. `after`: run ids it waits for first (a task graph). An agent that edits a git
+        repo works in its own worktree and its change is merged back when it finishes."""
         if self.active() >= self.cap:
             raise RuntimeError(f"already running {self.cap} subagents")
         prof = profile or AgentProfile("subagent", "subagent", "A subagent Alpha deployed.", tools or EDIT + TEST)
@@ -171,8 +179,54 @@ class SubagentPool:
         self._stops[run.id] = stop
         # Its own context: its own test runs and hooks, so its work never counts as the lead's (background
         # processes stay shared so the Tasks pane can see and stop them). Its own worktree comes in P1.
-        own = ToolContext(ctx.ws, ctx.gate, ctx.ask, hooks=dict(ctx.hooks), background=ctx.background)
-        return run, self._pool.submit(run_agent, prof, objective, cortex, own, run, stop, on_step)
+        run.after = [a for a in (after or []) if a in self._futs]
+        waits = [self._futs[a] for a in run.after]
+        fut = self._pool.submit(self._run, prof, objective, cortex, ctx, run, stop, on_step, waits)
+        self._futs[run.id] = fut
+        return run, fut
+
+    def _run(self, prof, objective, cortex, ctx, run, stop, on_step, waits) -> AgentRun:
+        from . import worktrees as W
+        from .tools import Workspace
+        for w in waits:                                   # its dependencies first
+            try:
+                w.result()
+            except Exception:
+                pass
+        edits = any(t in prof.tools for t in ("write_file", "edit_file", "move_path", "make_dir"))
+        root = str(ctx.ws.root)
+        ws, base = ctx.ws, ""
+        if edits and W.AGENT_WORKTREES and W.is_repo(root):
+            try:
+                path, base = W.make(root, run.id)
+                ws, run.worktree = Workspace(path), path
+            except Exception as e:                        # no isolation possible: work in place, and say so
+                run.log.append(f"(no worktree: {e})")
+        own = ToolContext(ws, ctx.gate, ctx.ask, hooks=dict(ctx.hooks), background=ctx.background)
+        if run.worktree:
+            from .permissions import Folder
+            try:
+                ctx.gate.folders.append(Folder(run.worktree, "run"))
+            except Exception:
+                pass
+        run_agent(prof, objective, cortex, own, run, stop, on_step)
+        if run.worktree:
+            try:
+                ok, msg, patch = W.merge_back(root, run.worktree, base)
+                run.merge = msg
+                if ok:
+                    W.remove(root, run.worktree)
+                else:                                     # keep the patch; the lead decides
+                    keep = run.worktree + ".patch"
+                    with open(keep, "w", encoding="utf-8", newline="\n") as f:
+                        f.write(patch)
+                    run.merge += f" (patch kept at {keep})"
+            except Exception as e:
+                run.merge = f"merge failed: {e}"
+            run.result = (run.result or "") + f"\n[{run.merge}]"
+            if on_step:
+                on_step(run)
+        return run
 
     def stop(self, run_id: str) -> None:
         if run_id in self._stops:
