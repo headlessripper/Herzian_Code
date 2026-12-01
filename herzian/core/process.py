@@ -45,6 +45,7 @@ from ..organs.self import Identity, SelfModel, task_type
 from ..organs.world import WorldModel, mechanisms
 from .internal import InternalModel
 from .verify import Verification, Verifier
+from ..ontology import Ontology
 
 BUDGET_TOKENS = setting("ALPHA_AC_BUDGET_TOKENS", 12000, "Tokens (prompt + completion) one objective may spend.")
 MAX_STEPS = setting("ALPHA_AC_MAX_STEPS", 8, "Cortex calls one objective may make.")
@@ -97,6 +98,7 @@ class Mind:
     self_model: SelfModel | None = None
     identity: Identity | None = None
     regulation: Regulation | None = None
+    ontology: Ontology | None = None
 
     @classmethod
     def at(cls, state_dir: str, embedder=None) -> "Mind":
@@ -108,7 +110,7 @@ class Mind:
         return cls(LessonStore(p("lessons.json"), embedder), EpisodeStore(p("episodes.jsonl"), embedder),
                    ProjectMemory(p("project_memory.json"), embedder), ProceduralMemory(p("procedures.json"), embedder),
                    WorldModel(p("world_predictions.json")), SelfModel(p("self_model.json")),
-                   Identity(p("identity.json")), Regulation(p("regulation.json")))
+                   Identity(p("identity.json")), Regulation(p("regulation.json")), Ontology(p("ontology.sqlite")))
 
 
 OUTCOME_SOURCES = ("run", "verdict")
@@ -283,6 +285,12 @@ class ObjectiveProcess:
             return (f"files: {', '.join(p.files) or 'none'}; tests: {', '.join(p.tests) or 'none'}; "
                     f"hazards: {'; '.join(p.hazards) or 'none'}; confidence {p.confidence:.2f}")
 
+        def knowledge(name, ask="about"):
+            if m.ontology is None:
+                return "no knowledge store in this run"
+            from ..ontology.query import answer
+            return answer(m.ontology, self.project, str(name), str(ask or "about"))
+
         def check_criteria():
             if self.verify_mode != "full":
                 return self._verify().render()
@@ -417,7 +425,7 @@ class ObjectiveProcess:
         h.update(recall_output=recall_output, ask_for_picture=ask_for_picture, deploy_agent=deploy_agent,
                  agent_status=agent_status, wait_agent=wait_agent, stop_agent=stop_agent, use_skill=use_skill, read_skill_file=read_skill_file)
         h.update(ask_user=ask_user, recall=recall, note_decision=note_decision, note_constraint=note_constraint,
-                 predict_effects=predict_effects, check_criteria=check_criteria, list_agents=list_agents,
+                 predict_effects=predict_effects, check_criteria=check_criteria, knowledge=knowledge, list_agents=list_agents,
                  delegate=delegate, spawn_subagent=spawn_subagent)
 
     # ---- the tool loop ---------------------------------------------------------------
@@ -589,7 +597,7 @@ class ObjectiveProcess:
 
     def _verify(self) -> Verification:
         if self.verifier is None:
-            self.verifier = Verifier(self.ws, self.world, self.tests)
+            self.verifier = Verifier(self.ws, self.world, self.tests, self.mind.ontology, self.project)
         v = self.verifier.verify(self._changed())
         if v.run is not None and not v.cached:
             self.ctx.test_runs.append(v.run)
@@ -703,6 +711,13 @@ class ObjectiveProcess:
         scope = self.objective.statement + "\n" + "\n".join(files)
         if self.world is not None:
             self.world.build(self.ws)
+        if self.mind.ontology is not None:            # typed knowledge of the code, refreshed where files changed
+            try:
+                from ..ontology.code import CodeIndexer
+                st = CodeIndexer(self.mind.ontology).index(str(self.ws.root), self.project)
+                self._event("knowledge", files=st["files"], reindexed=st["reindexed"], entities=st["entities"])
+            except Exception as e:
+                self._event("note", text=f"(code knowledge not refreshed: {e})")
         # 2 remember
         block, matched = self._remember(scope)
         extra = self._context(scope)

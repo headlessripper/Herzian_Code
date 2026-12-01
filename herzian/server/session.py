@@ -39,7 +39,8 @@ CONVERSE_TOOL_CHARS = setting("ALPHA_AC_CONVERSE_TOOL_CHARS", 6000, "Characters 
 
 # What a conversation turn may use: reading the project, recalling, and handing work to a job.
 CONVERSE_TOOLS = ("read_file", "list_files", "glob", "grep", "outline", "find_symbol", "find_references", "read_readme",
-                  "tree", "file_info", "imports_of", "importers_of", "markdown_outline", "view_image", "recall", "start_job")
+                  "tree", "file_info", "imports_of", "importers_of", "markdown_outline", "view_image", "recall", "knowledge",
+                  "start_job")
 CONVERSE_MODES = {"chat": "a conversation", "investigate": "a question about the project",
                   "plan": "planning: propose an approach and its steps, change nothing"}
 
@@ -552,8 +553,17 @@ class Session:
             ctx.hooks["start_job"] = lambda objective: (escalate.append(str(objective)), "the job is starting")[1]
             ctx.hooks["recall"] = lambda query: self.b.engine.guidance(str(query), proj, person) or "(nothing relevant)"
             box = ToolBox(ctx, allowed=[n for n in CONVERSE_TOOLS if n in BY_NAME])
+            onto = self.b.mind.ontology
+            if onto is not None:
+                from ..ontology.code import CodeIndexer
+                from ..ontology.query import answer
+                try:
+                    CodeIndexer(onto).index(self.workdir, proj)
+                except Exception:
+                    pass
+                ctx.hooks["knowledge"] = lambda name, ask="about": answer(onto, proj, str(name), str(ask or "about"))
             box.loaded = [n for n in ("read_file", "list_files", "grep", "glob", "outline", "find_symbol", "read_readme",
-                                      "recall", "start_job") if box._ok(n)]
+                                      "knowledge", "recall", "start_job") if box._ok(n)]
             system = render("alpha_code/converse", mode=CONVERSE_MODES.get(route.mode, "a conversation"))
             recalled = self.b.engine.guidance(text, proj, person) if self.b.settings.get("alpha.remember") is not False else ""
             instr = session_options(self.b.settings)["guidance"]

@@ -74,9 +74,9 @@ def is_test(path: str) -> bool:
     return b.endswith(".py") and (b.startswith("test_") or b.endswith("_test.py"))
 
 
-def affected_tests(ws: Workspace, changed: list[str], world=None) -> list[str]:
-    """Test files a change can affect: changed test files, the world model's mapped tests, and
-    test files named after a changed module."""
+def affected_tests(ws: Workspace, changed: list[str], world=None, onto=None, project: str = "") -> list[str]:
+    """Test files a change can affect: changed test files, the world model's mapped tests, test files
+    named after a changed module, and (with the ontology) every test file that depends on it transitively."""
     out: list[str] = []
 
     def add(t: str) -> None:
@@ -95,6 +95,14 @@ def affected_tests(ws: Workspace, changed: list[str], world=None) -> list[str]:
                     add(t)
             except Exception:
                 pass
+    if onto is not None and code:
+        for c in code:
+            e = onto.get(c, project)
+            if e is None:
+                continue
+            for x in onto.closure(e, "depends_on", reverse=True):
+                if x.type == "software.TestFile":
+                    add(x.name)
     if code:
         names = {os.path.splitext(os.path.basename(c))[0] for c in code}
         for dp, dns, fns in os.walk(ws.root):
@@ -124,8 +132,8 @@ def syntax_errors(ws: Workspace, changed: list[str]) -> list[str]:
 class Verifier:
     """One per job: decides the tier, runs it, caches by content."""
 
-    def __init__(self, ws: Workspace, world=None, has_tests: bool | None = None):
-        self.ws, self.world = ws, world
+    def __init__(self, ws: Workspace, world=None, has_tests: bool | None = None, onto=None, project: str = ""):
+        self.ws, self.world, self.onto, self.project = ws, world, onto, project
         self.has_tests = ws.has_tests() if has_tests is None else has_tests
         self._cache: dict[str, Verification] = {}
         self.runs = 0                                  # test runs actually executed
@@ -149,7 +157,7 @@ class Verifier:
         risky = re.compile(VERIFY_RISKY)
         if len(code) >= int(VERIFY_FULL_FILES) or any(risky.search(c.replace(os.sep, "/")) for c in code):
             return "full", ["tests"]
-        tests = affected_tests(self.ws, changed, self.world)
+        tests = affected_tests(self.ws, changed, self.world, self.onto, self.project)
         if len(tests) > int(VERIFY_MAX_TESTS):
             return "full", ["tests"]
         return ("targeted", tests) if tests else ("syntax", [])

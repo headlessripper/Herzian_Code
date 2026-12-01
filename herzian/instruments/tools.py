@@ -901,6 +901,11 @@ def _catalog() -> list[Tool]:
         T("recall", "Recall what Alpha knows about this project (decisions, constraints, past episodes).", _p(query="what to recall"), ["query"], "read", _hook("recall"), "alpha", core=True),
         T("note_decision", "Record a decision and why, so Alpha keeps it.", _p(decision="the decision", why="why"), ["decision"], "read", _hook("note_decision"), "alpha"),
         T("note_constraint", "Record a project constraint Alpha must keep.", _p(constraint="the constraint"), ["constraint"], "read", _hook("note_constraint"), "alpha"),
+        T("knowledge", "Ask the project's typed knowledge (no model call): what a module/class/function is and where, "
+          "what depends on it, its tests, callers, callees, members; or list a type (Module, Class, Test, Dependency).",
+          _p(name="a file path, class or function name, or a type for ask=list",
+             ask="about | dependents | dependencies | tests | callers | callees | members | list | check"),
+          ["name"], "read", _hook("knowledge"), "alpha", core=True),
         T("predict_effects", "Predict which files and tests a change to a file will affect.", _p(path="file you will change"), ["path"], "read", _hook("predict_effects"), "alpha", core=True),
         T("ask_for_picture", "Ask the person for a picture you need to see: a screenshot of their screen or a window, or a camera photo (a whiteboard, a device, a sketch). They choose what to send; you see it on your next step.",
           _p(kind="screenshot or camera", why="what you need to see and why"), ["why"], "read", _hook("ask_for_picture"), "alpha"),
