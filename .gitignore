@@ -4,7 +4,7 @@ Alpha.gguf
 Llama-3-Groq-8B-Tool-Use-Q4_K_M.gguf
 *.json
 all-MiniLM-L12-v2/
-models/
+/models/
 
 # Runtime logs (Alpha's state/ IS committed; see the end of this file)
 logs/
