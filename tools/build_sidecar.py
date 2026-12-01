@@ -2,8 +2,8 @@
 
     .venv/Scripts/python -m tools.build_sidecar
 
-Output: desktop/src-tauri/sidecar/AlphaVectis/ (AlphaVectis.exe + _internal/), branded like Alpha Code (its icon, and
-Windows version info naming it AlphaVectis, the mind and harness of Alpha Code). Torch is left out: the MiniLM
+Output: desktop/src-tauri/sidecar/AlphaVectis/ (AlphaVectis.exe + _internal/), branded like Herzian Code (its icon, and
+Windows version info naming it AlphaVectis, the mind and harness of Herzian Code). Torch is left out: the MiniLM
 embedder runs in numpy (Memory_Drive.GraphMemory.embeddings.NumpyBertEmbedder), so the folder stays small.
 The shared .env and System_MSG/ go in; .env.local (this machine's values and API key) never does.
 """
@@ -26,7 +26,7 @@ LLAMA_OUT = os.path.join(ROOT, "desktop", "src-tauri", "llama")
 LLAMA_KEEP = ("llama-server.exe", "llama-server-impl.dll", "llama-common.dll", "llama.dll", "mtmd.dll", "libomp.dll",
               "cudart64_12.dll", "cublas64_12.dll", "cublasLt64_12.dll", "LICENSE-LLVM-OpenMP")
 WORK = os.path.join(ROOT, "build", "sidecar")
-NAME = "AlphaVectis"                      # the backend's name: Alpha's mind, organs and harness, behind Alpha Code
+NAME = "AlphaVectis"                      # the backend's name: Alpha's mind, organs and harness, behind Herzian Code
 ICON = os.path.join(ROOT, "desktop", "src-tauri", "icons", "icon.ico")
 
 
@@ -37,20 +37,20 @@ def app_version() -> str:
 
 
 def version_file() -> str:
-    """Windows version info, so Task Manager and Explorer show AlphaVectis as part of Alpha Code."""
+    """Windows version info, so Task Manager and Explorer show AlphaVectis as part of Herzian Code."""
     v = app_version()
     nums = tuple((list(map(int, v.split(".")[:3])) + [0, 0, 0])[:3]) + (0,)
     text = f"""VSVersionInfo(
   ffi=FixedFileInfo(filevers={nums}, prodvers={nums}, mask=0x3f, flags=0x0, OS=0x40004, fileType=0x1, subtype=0x0, date=(0, 0)),
   kids=[StringFileInfo([StringTable('040904B0', [
     StringStruct('CompanyName', 'Alpha'),
-    StringStruct('FileDescription', 'AlphaVectis - the mind of Alpha Code'),
+    StringStruct('FileDescription', 'AlphaVectis - the mind of Herzian Code'),
     StringStruct('FileVersion', '{v}'),
     StringStruct('InternalName', 'AlphaVectis'),
     StringStruct('OriginalFilename', 'AlphaVectis.exe'),
-    StringStruct('ProductName', 'Alpha Code'),
+    StringStruct('ProductName', 'Herzian Code'),
     StringStruct('ProductVersion', '{v}'),
-    StringStruct('LegalCopyright', 'Alpha Code')])]),
+    StringStruct('LegalCopyright', 'Herzian Code')])]),
     VarFileInfo([VarStruct('Translation', [1033, 1200])])])
 """
     os.makedirs(WORK, exist_ok=True)
@@ -58,7 +58,7 @@ def version_file() -> str:
     with open(path, "w", encoding="utf-8", newline="\n") as f:
         f.write(text)
     return path
-PACKAGES = ["Alpha_Code", "Core", "Emotion_Drive", "Executive_Drive", "Language_Drive", "Memory_Drive",
+PACKAGES = ["herzian", "Core", "Emotion_Drive", "Executive_Drive", "Language_Drive", "Memory_Drive",
             "Motivation_Drive", "Self_Drive", "websockets"]
 EXCLUDE = ["torch", "torchvision", "torchaudio", "transformers", "sentence_transformers", "llama_cpp", "tensorflow",
            "matplotlib", "IPython", "jupyter", "notebook", "pytest", "scipy", "sklearn", "pandas", "PyQt5", "tkinter",
@@ -112,7 +112,7 @@ def main() -> int:
             "--specpath", WORK, "--paths", ROOT,
             "--add-data", f"{os.path.join(ROOT, 'System_MSG')}{sep}System_MSG",
             "--add-data", f"{os.path.join(ROOT, '.env')}{sep}.",
-            "--add-data", f"{os.path.join(ROOT, 'Alpha_Code', 'plugins', 'bundled')}{sep}Alpha_Code/plugins/bundled",
+            "--add-data", f"{os.path.join(ROOT, 'herzian', 'plugins', 'bundled')}{sep}herzian/plugins/bundled",
             "--add-data", f"{model}{sep}models/{MODEL}"]
     for p in PACKAGES:
         args += ["--collect-submodules", p]

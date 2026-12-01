@@ -18,7 +18,7 @@ export class RpcError extends Error {
   }
 }
 
-/** The sidecar's answer while Alpha is still loading (Alpha_Code/server/app.py BOOTING). */
+/** The sidecar's answer while Alpha is still loading (herzian/server/app.py BOOTING). */
 export const BOOTING = -32001;
 export const BOOT_POLL_MS = env.BOOT_POLL_MS;
 
@@ -71,7 +71,7 @@ export class RpcClient {
   }
 
   private once<M extends MethodName>(method: M, params: Params<M>): Promise<Result<M>> {
-    if (this.state === "closed") return Promise.reject(new RpcError("disconnected", "Alpha Code isn't running"));
+    if (this.state === "closed") return Promise.reject(new RpcError("disconnected", "Herzian Code isn't running"));
     if (method === "events.subscribe") this.subscriptions.set(JSON.stringify(params), params as Params<"events.subscribe">);
     const id = this.nextId++;
     return new Promise<Result<M>>((resolve, reject) => {
@@ -101,7 +101,7 @@ export class RpcClient {
     if (s === "closed") {
       for (const [id, p] of this.pending) {
         clearTimeout(p.timer);
-        p.reject(new RpcError("disconnected", "Alpha Code isn't running"));
+        p.reject(new RpcError("disconnected", "Herzian Code isn't running"));
         this.pending.delete(id);
       }
     } else {

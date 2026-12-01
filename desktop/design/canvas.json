@@ -4,7 +4,7 @@
   "v": 1,
   "at": "2026-11-10T05:12:00Z"
  },
- "title": "Alpha Code Screens",
+ "title": "Herzian Code Screens",
  "launch": {
   "view": "canvas"
  },
@@ -254,7 +254,7 @@
  },
  "designSystems": [
   {
-   "title": "Alpha Code",
+   "title": "Herzian Code",
    "namespace": "alphacode",
    "artifact": "https://claude.ai/artifact/24MutJXK2Hx7WZWRnVFZ7W",
    "version": "1794286925-a3a6",

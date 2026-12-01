@@ -48,9 +48,9 @@ test("banner shows when disconnected", async () => {
   renderApp();
   await screen.findByRole("region", { name: "Pinned" });
   act(() => transport.setState("closed"));
-  expect(await screen.findByText("Alpha Code isn't running. Retrying…")).toBeInTheDocument();
+  expect(await screen.findByText("Herzian Code isn't running. Retrying…")).toBeInTheDocument();
   act(() => transport.setState("open"));
-  await waitFor(() => expect(screen.queryByText("Alpha Code isn't running. Retrying…")).toBeNull());
+  await waitFor(() => expect(screen.queryByText("Herzian Code isn't running. Retrying…")).toBeNull());
 });
 
 test("delete asks first", async () => {

@@ -47,7 +47,7 @@ class WikipediaSearcher:
 class BrowserSearcher:
     """The whole web, the way a person searches it: results from a search engine, then the page itself read in Alpha's
     own browser. `search_rows(query) -> [{title, url, snippet}]` and `read_url(url) -> text` are injected (Core wires
-    them to Alpha Code's browser), so this never reaches the network on its own. The inquirer has already checked the
+    them to Herzian Code's browser), so this never reaches the network on its own. The inquirer has already checked the
     query (privacy) and the hourly budget before it gets here."""
 
     def __init__(self, search_rows, read_url):

@@ -86,7 +86,7 @@ export function ModelsCanvas({ sessionId }: { sessionId: string }) {
               <div className="mdl-empty">
                 <Icon name="box" size={22} />
                 <b>No models on this computer yet</b>
-                <span className="muted">Download one from Hugging Face, or point Alpha Code at a folder of GGUF files (LM Studio's folder is found on its own).</span>
+                <span className="muted">Download one from Hugging Face, or point Herzian Code at a folder of GGUF files (LM Studio's folder is found on its own).</span>
                 <button type="button" className="btn pri sm" onClick={() => setTab("Discover")}><Icon name="search" size={14} /> Discover models</button>
               </div>
             )}
@@ -162,7 +162,7 @@ function Engine({ o, vram, onStop, onAutostart }: { o: ModelsOverview; vram: num
           : st.state === "error" ? <span className="tag r" title={st.error}>{st.error?.slice(0, 80) || "the model failed to load"}</span> : null}
         <label className="row mdl-toggle">
           <input type="checkbox" checked={!!st.autostart} onChange={e => onAutostart(e.target.checked)} />
-          <span>Load the last model when Alpha Code opens</span>
+          <span>Load the last model when Herzian Code opens</span>
         </label>
       </div>
     </div>

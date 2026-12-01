@@ -1,4 +1,4 @@
-/* Alpha Code screens. Layout and polish follow the Aretlyx desktop app; the colours are Alpha Code's own, in four themes.
+/* Herzian Code screens. Layout and polish follow the Aretlyx desktop app; the colours are Herzian Code's own, in four themes.
    Ember is the default (gold to coral accent, teal for the mind at work). Others: .t-aretlyx, .t-tide, .t-paper (light). */
 :root,.t-ember{
   --page:#050507;--bg:#09090B;--rail:#0C0C0F;--panel:#0E0E11;--card:#141418;--field:#121216;--raised:#18181D;--hover:#1A1A1F;--well:#0B0B0E;--deep:#08080A;--term:#08080A;

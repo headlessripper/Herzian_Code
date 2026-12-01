@@ -21,7 +21,7 @@ const TABS: [SettingsTab, string, IconName, string][] = [
   ["customize", "Customize", "blocks", "Connectors, skills and plugins. Alpha can also forge its own."],
   ["developer", "Developer", "globe", "Serve Alpha and its model to other apps and devices: an OpenAI-compatible API and a web chat."],
   ["environment", "Environment", "settings", "Every tunable Alpha reads at start: thresholds, budgets, model and server settings."],
-  ["appearance", "Appearance", "palette", "Alpha Code shares Aretlyx's layout and wears its own colours."],
+  ["appearance", "Appearance", "palette", "Herzian Code shares Aretlyx's layout and wears its own colours."],
 ];
 
 /** The settings overlay (Settings*.dc.html): six tabs on the left, the tab's sections on the right. */

@@ -42,7 +42,7 @@ export function Rail() {
   };
 
   return (
-    <nav className="rail" aria-label="Alpha Code">
+    <nav className="rail" aria-label="Herzian Code">
       <button type="button" className="logo" aria-label="New session" onClick={() => ui.go({ view: "new" })}>&#945;</button>
       {TOP.map(it => (
         <button key={it.key} type="button" className={active === it.key ? "rt on" : "rt"} aria-current={active === it.key ? "page" : undefined}

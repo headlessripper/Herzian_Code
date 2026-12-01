@@ -1,0 +1,708 @@
+"""One session: an objective process running in its own thread, mapped onto the
+desktop contract's shapes (SessionSummary, Mission, Turn, RecordEntry)."""
+from __future__ import annotations
+
+import json
+import os
+import threading
+import time
+import traceback
+
+from Core.config import setting
+from Core.system_msg import msg, render
+
+from ..contract import Objective, Criterion, new_id, now
+from ..core.internal import CortexInternal, NoInternal
+from ..core.process import Mind, ObjectiveProcess, Organs
+from ..core.router import Route
+from ..core.shortlist import shortlist
+from ..instruments.cortex import Cortex, CortexError, OpenAICortex
+from ..instruments.permissions import Folder, PermissionGate
+from ..instruments.profiles import SMALL_WINDOW, is_valid_call
+from ..instruments.tools import BY_NAME, ToolBox, ToolContext, Workspace
+from ..organs.self import PRINCIPLES
+from .policy import guard_web_copies, session_options
+
+SESSION_MAX_STEPS = setting("ALPHA_AC_SESSION_MAX_STEPS", 200, "Model calls one job may make before it pauses and says so.")
+SESSION_BUDGET_TOKENS = setting("ALPHA_AC_SESSION_BUDGET_TOKENS", 2000000, "Tokens one job may spend before it pauses and says so.")
+SESSION_MAX_MINUTES = setting("ALPHA_AC_SESSION_MAX_MINUTES", 240, "Minutes one job may run before it pauses and says so.")
+TERM_HISTORY = setting("ALPHA_AC_TERM_HISTORY", 200, "Alpha's commands one session's Terminal pane keeps (oldest drop first).")
+TERM_OUTPUT_CHARS = setting("ALPHA_AC_TERM_OUTPUT_CHARS", 20000, "Characters of one command's output the Terminal pane keeps.")
+TERM_TOOLS = ("run_command", "run_tests")
+HISTORY_CHARS = setting("ALPHA_AC_HISTORY_CHARS", 6000, "Characters of the session's earlier conversation a new run starts with.")
+ASK_TIMEOUT_S = setting("ALPHA_AC_ASK_TIMEOUT_S", 3600.0, "Seconds Alpha waits for the person to answer a permission ask.")
+GUIDANCE_CHARS = setting("ALPHA_AC_GUIDANCE_CHARS", 8000,
+                         "Characters of guidance (the person's instructions, skills, recalled memory, app guide) a job's prompt carries.")
+CONVERSE_STEPS = setting("ALPHA_AC_CONVERSE_STEPS", 12, "Model calls one conversation turn may make (read-only tools).")
+CONVERSE_TURNS = setting("ALPHA_AC_CONVERSE_TURNS", 12, "Earlier messages a conversation turn sees, as real messages.")
+CONVERSE_TOOL_CHARS = setting("ALPHA_AC_CONVERSE_TOOL_CHARS", 6000, "Characters of one tool result a conversation turn shows the model.")
+
+# What a conversation turn may use: reading the project, recalling, and handing work to a job.
+CONVERSE_TOOLS = ("read_file", "list_files", "glob", "grep", "outline", "find_symbol", "find_references", "read_readme",
+                  "tree", "file_info", "imports_of", "importers_of", "markdown_outline", "view_image", "recall", "start_job")
+CONVERSE_MODES = {"chat": "a conversation", "investigate": "a question about the project",
+                  "plan": "planning: propose an approach and its steps, change nothing"}
+
+
+LINE_CHARS = 160
+
+
+def budgeted(parts: list, limit: int) -> str:
+    """Parts in priority order, each `text` or `(text, own cap)`, each cut to what is left of the budget.
+    Long lines are shortened first, so a list keeps all its entries before any is dropped."""
+    out, left = [], int(limit)
+    for p in parts:
+        text, cap = (p if isinstance(p, tuple) else (p, limit))
+        if not text or left <= 0:
+            continue
+        if len(text) > cap:
+            text = "\n".join(l if len(l) <= LINE_CHARS else l[:LINE_CHARS - 1] + "…" for l in text.splitlines())
+        room = min(int(cap), left)
+        piece = text if len(text) <= room else text[:max(0, room - 1)] + "…"
+        out.append(piece)
+        left -= len(piece) + 2
+    return "\n\n".join(out)
+
+
+def _elapsed(start: float, end: float | None = None) -> str:
+    s = int((end or time.time()) - start)
+    return f"{s // 60}m {s % 60:02d}s" if s >= 60 else f"{s}s"
+
+
+def _group(stamp: float) -> str:
+    age = time.time() - stamp
+    return "Today" if age < 86400 else "This week" if age < 7 * 86400 else "Older"
+
+
+class Session:
+    def __init__(self, backend, objective: str, project: str, cortex_id: str, mode: str,
+                 constraints: list[str] | None = None, sid: str | None = None):
+        self.b = backend
+        self.id = sid or new_id("s")
+        self.project = project
+        self.workdir = project                  # its own git worktree when Settings ask for one
+        self.person = ""                        # who drives it: "" here, or a Remote Control device
+        self.landed: float | None = None
+        self.cortex_id = cortex_id
+        self.title = objective.strip().splitlines()[0][:80] if objective.strip() else "New session"
+        self.objective_text = objective
+        self.constraints = list(constraints or [])
+        self.pinned = self.archived = False
+        self.status = "idle"
+        self.started = self.updated = time.time()
+        self.ended: float | None = None
+        self.turns: list[dict] = []
+        self.record: list[dict] = []
+        self.side: list[dict] = []
+        self.step = 0
+        self.gate = PermissionGate(mode=mode)
+        backend.grant(self.gate, project)
+        self.mode = mode
+        self.asks: dict[str, tuple[threading.Event, list]] = {}
+        self.proc: ObjectiveProcess | None = None
+        self.thread: threading.Thread | None = None
+        self.stop_ev, self.pause_ev = threading.Event(), threading.Event()
+        self.queue: list[str] = []
+        self._tool_start: dict[str, float] = {}
+        self.criteria: list[dict] = []
+        self.detail = ""
+        self.limits = {"max_steps": SESSION_MAX_STEPS, "max_minutes": SESSION_MAX_MINUTES}
+        self.term: list[dict] = []              # Alpha's commands and their output, for the Terminal pane
+        self.attachments: list[str] = []       # files, images and folders attached to the objective
+        self.context: dict = {}                 # the context meter: used / window / compactions / saved tokens
+        self.usage_total = 0                    # tokens this session has spent, all runs
+        self._spent_before = 0
+        self.touched: dict = {}                 # files Alpha changed: path -> text before (Changes without git)
+        self.pool = None                        # this session's agents and subagents (SubagentPool)
+        self.running = ""                       # what the live thread is doing: "job" | "converse" | ""
+        self.route: dict = {}                   # how the router read the last message
+        self._timed_out = False
+
+    # ---- persistence ----------------------------------------------------------------------
+    SAVED = ("id", "project", "cortex_id", "title", "objective_text", "constraints", "pinned", "archived",
+             "status", "started", "updated", "ended", "turns", "record", "side", "step", "mode", "criteria",
+             "detail", "queue")
+    OPTIONAL = {"term": list, "workdir": str, "landed": lambda: None, "person": str, "attachments": list,
+                "context": dict, "usage_total": int, "touched": dict}                   # added later: older session files lack them
+
+    def to_dict(self) -> dict:
+        return {k: getattr(self, k) for k in (*self.SAVED, *self.OPTIONAL)}
+
+    @classmethod
+    def from_dict(cls, backend, d: dict) -> "Session":
+        missing = [k for k in cls.SAVED if k not in d]
+        if missing:
+            raise ValueError(f"session file lacks {', '.join(missing)}")
+        s = cls(backend, d["objective_text"], d["project"], d["cortex_id"], d["mode"], d["constraints"], d["id"])
+        for k in cls.SAVED:
+            setattr(s, k, d[k])
+        for k, make in cls.OPTIONAL.items():
+            setattr(s, k, d.get(k, make()))
+        s.workdir = s.workdir or s.project
+        backend.grant(s.gate, s.project, s.workdir)
+        if s.status in ("running", "waiting"):
+            s._interrupted()
+        return s
+
+    def _interrupted(self) -> None:
+        """Herzian Code stopped while this session ran: say so, expire open asks, and list
+        what the journal shows as started but never finished."""
+        from ..journal import Journal
+        for i, t in enumerate(self.turns):
+            if t.get("askId") and "answered" not in t:
+                self.turns[i] = {**t, "answered": "expired"}
+        jp = self.b.journal_path(self.id)
+        open_ = Journal(jp).unfinished() if os.path.exists(jp) else []
+        what = "".join(f"\n- {e.kind} {e.detail.get('path') or e.detail.get('command') or ''}".rstrip()
+                       for e in open_)
+        text = ("Herzian Code stopped while this session was running, so the run ended early." +
+                (f" These actions started and were never confirmed:{what}\nI will check the files before "
+                 f"repeating any of them." if open_ else " No action was left half done.") +
+                " Send a message to continue.")
+        self.turns.append({"kind": "alpha", "id": new_id("t"), "step": self.step, "text": text})
+        self.status, self.detail = "failed", "interrupted: Herzian Code stopped during the run"
+        self.ended = self.ended or self.updated
+        self.queue = []
+
+    def save(self) -> None:
+        self.b.save_session(self)
+
+    # ---- contract shapes -----------------------------------------------------------------
+    def summary(self) -> dict:
+        return {"id": self.id, "title": self.title, "project": self.project, "status": self.status,
+                "pinned": self.pinned, "archived": self.archived,
+                "updatedAt": time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(self.updated)),
+                "elapsed": _elapsed(self.started, self.ended), "group": _group(self.updated),
+                **({"detail": self.detail} if self.detail else {})}
+
+    def mission(self) -> dict:
+        rec = self.record
+        return {"objective": self.objective_text, "criteria": self.criteria, "route": self.route,
+                "plan": {"steps": [], "current": 0}, "now": self.detail or self.status,
+                "step": self.step, "maxSteps": self.limits["max_steps"], "costUsd": 0.0,
+                "minutes": round((time.time() - self.started) / 60, 1), "maxMinutes": self.limits["max_minutes"],
+                "cortex": self.b.cortex_ref(self.cortex_id),
+                "counts": {"decisions": sum(1 for r in rec if r["kind"] == "decision"),
+                           "constraints": sum(1 for r in rec if r["kind"] == "constraint"),
+                           "specialists": 0}}
+
+    def full(self) -> dict:
+        return {"summary": self.summary(), "mission": self.mission(), "turns": self.turns, "mode": self.mode,
+                "context": self.context_view(),
+                "branch": self.b.git(self.workdir, "rev-parse", "--abbrev-ref", "HEAD") or "",
+                "worktree": self.workdir, "record": self.record}
+
+    def context_view(self) -> dict:
+        c = dict(self.context or {})
+        if not c.get("window"):
+            try:
+                c["window"] = self.b.cortex(self.cortex_id).context_window()
+            except Exception:
+                c["window"] = 0
+        return {"used": int(c.get("used", 0)), "window": int(c.get("window", 0)), "compactions": int(c.get("compactions", 0)),
+                "saved": int(c.get("saved", 0)), "spent": int(self.usage_total)}
+
+    def history_text(self) -> str:
+        """The session's conversation so far, newest kept: what the person asked, what Alpha said and did."""
+        lines: list[str] = []
+        tools: list[str] = []
+        for t in self.turns:
+            k = t.get("kind")
+            if k == "user":
+                if tools:
+                    lines.append("  (Alpha used: " + ", ".join(tools[-8:]) + ")")
+                    tools = []
+                lines.append("Person: " + str(t.get("text", ""))[:800])
+            elif k == "alpha":
+                lines.append("Alpha: " + str(t.get("text", ""))[:800])
+            elif k == "tool":
+                tools.append(f"{t.get('tool')} {t.get('target', '')}".strip())
+        if tools:
+            lines.append("  (Alpha used: " + ", ".join(tools[-8:]) + ")")
+        if len(lines) <= 1:
+            return ""
+        text = "\n".join(lines[:-1] if lines[-1].startswith("Person:") else lines)   # the newest message comes as the objective
+        return text if len(text) <= HISTORY_CHARS else "…" + text[-int(HISTORY_CHARS):]
+
+    # ---- events -------------------------------------------------------------------------
+    def _touch(self) -> None:
+        self.updated = time.time()
+        self.save()
+        self.b.emit({"type": "session.summary", "summary": self.summary()})
+
+    def _turn(self, turn: dict) -> None:
+        for i, t in enumerate(self.turns):
+            if t["id"] == turn["id"]:
+                self.turns[i] = turn
+                break
+        else:
+            self.turns.append(turn)
+        self.save()
+        self.b.emit({"type": "turn", "sessionId": self.id, "turn": turn}, self.id)
+
+    def add_record(self, kind: str, text: str, by: str = "alpha", status: str = "unverified") -> dict:
+        e = {"id": new_id("rec"), "kind": kind, "text": text, "by": by, "step": self.step, "status": status}
+        self.record.append(e)
+        self.save()
+        self.b.emit({"type": "record", "sessionId": self.id, "entry": e}, self.id)
+        return e
+
+    def _on_event(self, ev) -> None:
+        body = ev.body
+        if ev.kind == "context":
+            self.context = {k: body.get(k, self.context.get(k, 0)) for k in ("used", "window", "compactions", "saved")}
+            if "spent" in body:
+                self.usage_total = self._spent_before + int(body["spent"])
+            self.b.emit({"type": "context", "sessionId": self.id, "context": self.context_view()}, self.id)
+            return
+        if ev.kind == "affect":                      # the job's feeling, live: Alpha's one affect, mid-task
+            self.b.emit({"type": "alpha.mind", "sessionId": self.id, "feeling": self.b.engine.name(body["valence"], body["arousal"]),
+                         "valence": body["valence"], "arousal": body["arousal"], "outcome": "working"})
+            return
+        if ev.kind == "action":
+            self.step = self.proc.steps if self.proc else self.step
+            self._tool_start[body["id"]] = time.time()
+            self.detail = f"{body['tool']} {body['arguments'].get('path', '')}".strip()
+            if body["tool"] in TERM_TOOLS:
+                self._term_start(body["id"], body["tool"], body["arguments"])
+        elif ev.kind == "observation":
+            aid = body["action_id"]
+            ms = int((time.time() - self._tool_start.pop(aid, time.time())) * 1000)
+            self._turn({"kind": "tool", "id": aid, "step": self.step, "tool": body["tool"],
+                        "target": self.detail.partition(" ")[2], "ms": ms, "expected": "",
+                        "got": body["output"][:400], "surprise": body["status"] == "failed"})
+            if body["tool"] in TERM_TOOLS:
+                self._term_end(aid, body["output"], body["status"])
+            if body["status"] == "failed" and "failed the same way" in body["output"]:
+                self.b.emit({"type": "notify", "kind": "surprise", "sessionId": self.id,
+                             "title": "Alpha is surprised", "body": f"{body['tool']} keeps failing; it is changing approach"})
+            if body["tool"] in ("write_file", "edit_file", "append_file"):
+                self.b.emit({"type": "changes", "sessionId": self.id}, self.id)
+        elif ev.kind == "note" and body.get("text"):
+            self._turn({"kind": "alpha", "id": new_id("t"), "step": self.step, "text": body["text"]})
+        elif ev.kind == "learned":
+            c = body.get("content", {})
+            e = self.add_record("procedure", c.get("rule", ""), "alpha", "unverified")
+            self._turn({"kind": "learned", "id": new_id("t"), "step": self.step, "entry": e,
+                        "from": c.get("mistake", "")})
+        elif ev.kind == "outcome":
+            self.criteria = [{"id": c["id"], "label": c["label"], "command": c["command"], "last": c["last"]}
+                             for c in body.get("criteria", [])]
+        self.b.emit({"type": "mission", "sessionId": self.id, "mission": self.mission()}, self.id)
+        self._touch()
+
+    # ---- the Terminal pane ------------------------------------------------------------------
+    def _term_start(self, aid: str, tool: str, args: dict) -> None:
+        command = (args.get("command") or "") if tool == "run_command" else f"pytest -q {args.get('target') or 'tests'}"
+        e = {"id": aid, "command": command, "cwd": self.workdir, "output": "", "status": "running", "at": now()}
+        self.term = [*self.term, e][-TERM_HISTORY:]
+        self.b.emit({"type": "terminal.command", "sessionId": self.id, "id": aid, "command": command,
+                     "cwd": self.workdir}, self.id)
+
+    def _term_end(self, aid: str, output: str, status: str) -> None:
+        for i, e in enumerate(self.term):
+            if e["id"] == aid and e["status"] == "running":
+                out = output if len(output) <= TERM_OUTPUT_CHARS else output[:TERM_OUTPUT_CHARS] + "\n… (cut)"
+                self.term[i] = {**e, "output": out, "status": "failed" if status == "failed" else "ok"}
+                self.b.emit({"type": "terminal.output", "sessionId": self.id, "id": aid, "output": out,
+                             "status": self.term[i]["status"]}, self.id)
+                return
+
+    # ---- permission asks ------------------------------------------------------------------
+    def _ask(self, req) -> str:
+        ev, box = threading.Event(), []
+        self.asks[req.id] = (ev, box)
+        self.status = "waiting"
+        self._touch()
+        self._turn({"kind": "ask", "id": "turn-" + req.id, "askId": req.id, "step": self.step,
+                    "title": f"{req.tool} wants to {req.perm}", "reason": req.why, "command": req.command,
+                    "why": req.why, "always": req.always})
+        self.b.emit({"type": "notify", "kind": "needsMe", "sessionId": self.id, "title": "Alpha needs your permission",
+                     "body": f"{req.tool}: {req.command}", "askId": req.id})
+        ev.wait(ASK_TIMEOUT_S)
+        choice = box[0] if box else "deny"
+        self.status = "running"
+        for t in self.turns:
+            if t.get("askId") == req.id:
+                self._turn({**t, "answered": choice})
+        self._touch()
+        return choice
+
+    def answer(self, ask_id: str, choice: str) -> None:
+        if ask_id in self.asks:
+            ev, box = self.asks.pop(ask_id)
+            box.append(choice)
+            ev.set()
+
+    # ---- running ---------------------------------------------------------------------
+    def start(self, text: str | None = None, attachments: list[str] | None = None) -> None:
+        """Start a job on `text` (the router already said it is work)."""
+        if self.thread is not None and self.thread.is_alive():
+            if text and self.running == "job" and self.proc is not None:
+                self.proc.inbox.append(self._with_attachments(text, attachments))
+            elif text:
+                self.queue.append(text)
+            return
+        self.running = "job"
+        if text:
+            self.objective_text = text
+            self.attachments = list(attachments or [])
+            self.title = self.title if self.turns else text.splitlines()[0][:80]
+        self.stop_ev.clear()
+        self.thread = threading.Thread(target=self._run, name=f"session-{self.id}", daemon=True)
+        self.thread.start()
+
+    def _run(self) -> None:
+        self.status, self.ended, self.detail = "running", None, ""
+        self._timed_out = False
+        self._touch()
+        self.b.tasks.upsert(f"{self.id}:alpha", kind="session", sessionId=self.id, title=self.title, status="running",
+                            detail="working", started=time.time())
+        try:
+            cortex = self.b.cortex(self.cortex_id)
+            internal = self.b.internal()
+            mind: Mind = self.b.mind
+            ws = Workspace(self.workdir)
+            from ..instruments.attachments import digest
+            att = digest(self.attachments) if self.attachments else None
+            statement = self.objective_text + ("\n\n" + att.text if att and att.text else "")
+            obj = Objective(new_id("obj"), statement, [], list(self.constraints))   # checks come from what changes
+            st = self.b.settings
+            opts = session_options(st, max_steps=SESSION_MAX_STEPS, budget_tokens=SESSION_BUDGET_TOKENS,
+                                   max_minutes=SESSION_MAX_MINUTES)
+            self.limits = {"max_steps": opts["max_steps"], "max_minutes": opts["max_minutes"]}
+            self.gate.set_command_rules(st.get("code.allowedCommands"), st.get("code.alwaysAsk"))
+            # Perceive: what this job brings to Alpha's mind goes into the harness's guidance.
+            recalled = self.b.engine.guidance(self.objective_text, os.path.basename(self.project), self.b.memory_person(self)) \
+                if opts["recall"] != "none" else ""
+            try:
+                window = int(cortex.context_window())
+            except Exception:
+                window = 0
+            small = bool(window) and window <= int(SMALL_WINDOW)
+            # Highest priority first; the app guide is dropped for small windows (its tools are in their specs).
+            g = int(GUIDANCE_CHARS) // (2 if small else 1)
+            guidance = budgeted([(opts["guidance"], g // 4), (recalled, g // 4), (self.b.skill_guidance(), g * 3 // 8),
+                                 ("" if small else msg("alpha_code/app_guide"), g // 4)], g)
+            history = self.history_text()
+            if small and len(history) > int(HISTORY_CHARS) // 3:
+                history = "…" + history[-(int(HISTORY_CHARS) // 3):]
+            self._spent_before = int(self.usage_total)
+            self.proc = ObjectiveProcess(obj, ws, cortex, internal, mind, recall=opts["recall"], learn=opts["learn"],
+                                         organs=Organs(), budget_tokens=opts["budget_tokens"],
+                                         max_steps=opts["max_steps"], gate=self.gate, ask=self._ask,
+                                         journal_path=self.b.journal_path(self.id), emit=self._on_event,
+                                         stop=self.stop_ev, ask_person=self._ask_person, guidance=guidance,
+                                         mood=self.b.engine.mood(), history=history,
+                                         skills=self.b.skill_map(), skill_dirs=self.b.skill_files(),
+                                         outputs_dir=os.path.join(self.b.home, "outputs", self.id),
+                                         verify="auto", auto_continue=True, system_key="job")
+            mid = cortex.model_id
+            self.proc.on_tool_call = lambda name, ok, err: self.b.profiles.record(mid, ok, err)
+            ws.touched.update(getattr(self, "touched", None) or {})     # Changes keeps every run's edits
+            self.proc.paused = self.pause_ev
+            self.proc.ask_picture = self._ask_picture
+            self.proc._pool = self.b.session_pool(self)                 # agents and subagents show while they work
+            self.proc.agent_profiles = self.b.agent_profiles()
+            self.proc.on_agent_step = lambda r: self.b.agent_step(self, r)
+            if att is not None:
+                self.proc.images = att.images
+            box = self.proc.box.tools
+            box.update({t.name: t for t in self.b.mcp_tools()})
+            if opts["forge"]:                         # Forge tools: make new ones; approved ones are at hand
+                box.update({t.name: t for t in [self.b.forge.tool(self.id), *self.b.forge.approved()]})
+            if opts["computer"]:
+                from ..instruments.computer import COMPUTER_TOOLS
+                box.update({t.name: t for t in COMPUTER_TOOLS})
+            if not opts["webIntoFiles"]:
+                guard_web_copies(box)
+            self.gate.set_trusted_sites(opts["sites"])
+            if opts["route"]:
+                self.proc.route = lambda agent: self.b.route_specialist(agent, self.cortex_id)
+                self.proc.on_specialist = lambda agent, cid, ok: self.b.record_specialist(agent, cid or self.cortex_id, ok)
+            for name in opts["denied"]:
+                box.pop(name, None)
+            shortlist(self.proc.box, statement, self.b.profiles.max_tools(mid, window))
+            clock = threading.Timer(opts["max_minutes"] * 60, self._time_up)
+            clock.daemon = True
+            clock.start()
+            try:
+                res = self.proc.run()
+            finally:
+                clock.cancel()
+            self.touched = dict(ws.touched)
+            failing = [c["label"] for c in res.criteria if c["last"] != "pass"]
+            halt = res.halt
+            if halt == "stopped" and self._timed_out:
+                halt = f"time limit reached ({opts['max_minutes']} min)"
+            if res.discrepancy:
+                self.status, self.detail = "failed", f"broke {len(res.discrepancy)} test(s)"
+            elif halt:                                   # paused, with the reason; a message resumes it
+                self.status, self.detail = "idle", halt
+            elif failing:
+                self.status, self.detail = "idle", "checks failing: " + ", ".join(failing)
+            if self.status == "idle" and self.detail != "waiting for your answer":
+                self._turn({"kind": "alpha", "id": new_id("t"), "step": self.step,
+                            "text": f"Paused: {self.detail}. Send a message and I will carry on from here."})
+            else:
+                self.status = "done"
+                self.detail = f"{res.usage.total} tokens, {res.tool_calls} tool calls" + (
+                    f", verified ({res.verification.get('tier')})" if res.verification else "")
+        except CortexError as e:
+            self.status, self.detail = "failed", f"model: {e}"
+            self._turn({"kind": "alpha", "id": new_id("t"), "step": self.step, "text": f"The model failed: {e}"})
+        except Exception as e:                       # a crashed objective is reported, never silent
+            self.status, self.detail = "failed", str(e)
+            self._turn({"kind": "alpha", "id": new_id("t"), "step": self.step,
+                        "text": "Alpha hit an internal error:\n" + traceback.format_exc()[-1500:]})
+        self.ended = time.time()
+        self.running = ""
+        self._touch()
+        self.b.tasks.finish(f"{self.id}:alpha", {"done": "done", "failed": "failed"}.get(self.status, "stopped"),
+                            self.detail if self.status == "done" else "paused: " + self.detail)
+        # Reflect: the outcome trains Alpha's mind (world model, value, feeling) and becomes a lived memory.
+        if self.b.settings.get("alpha.remember") is not False:
+            used = sorted({t["tool"] for t in self.turns if t.get("kind") == "tool" and t.get("tool")})[:6]
+            rec = self.b.engine.experience(self.objective_text, os.path.basename(self.project), self.status, self.detail,
+                                           used, person=self.b.memory_person(self), session=self.id,
+                                           inner=self.proc.inner() if self.proc is not None else None)
+            if rec:
+                self.b.emit({"type": "alpha.mind", "sessionId": self.id, "feeling": rec["feeling"],
+                             "valence": rec.get("valence"), "arousal": rec.get("arousal"),
+                             "surprise": rec["surprise"], "rpe": rec["rpe"], "outcome": rec["outcome"]})
+        crit = self.criteria or []
+        passed = sum(1 for c in crit if c.get("last") == "pass")
+        body = {"done": "Done", "review": "Ready for review", "failed": "Stopped", "idle": "Paused"}.get(self.status, self.status)
+        if crit:
+            body += f" · {passed}/{len(crit)} checks pass"
+        if self.detail:
+            body += f" · {self.detail}"
+        self.b.emit({"type": "notify", "kind": "jobDone", "sessionId": self.id, "title": self.title, "body": body})
+        if any(c.get("last") == "fail" for c in crit):
+            self.b.emit({"type": "notify", "kind": "testFails", "sessionId": self.id, "title": "A watched test fails",
+                         "body": ", ".join(c["label"] for c in crit if c.get("last") == "fail")})
+        if self.status == "done" and self.b.settings.get("code.prAuto"):
+            self.b.emit({"type": "notify", "kind": "needsMe", "sessionId": self.id, "title": "Checks pass: open a PR?",
+                         "body": "Push the branch and open a pull request from the Changes pane."})
+        self._drain()
+
+    def _time_up(self) -> None:
+        self._timed_out = True
+        self.stop_ev.set()
+
+    def _drain(self) -> None:
+        """Messages that came while the thread was busy: handle the next once this thread ends."""
+        if not self.queue:
+            return
+        me = threading.current_thread()
+
+        def nxt():
+            me.join()
+            if self.queue:
+                self.dispatch(self.queue.pop(0))
+        threading.Thread(target=nxt, name=f"session-{self.id}-next", daemon=True).start()
+
+    # ---- routing: talk or work --------------------------------------------------------
+    def _prev_reply(self) -> str:
+        for t in reversed(self.turns[:-1] if self.turns and self.turns[-1].get("kind") == "user" else self.turns):
+            if t.get("kind") == "alpha":
+                return str(t.get("text", ""))
+        return ""
+
+    def dispatch(self, text: str, attachments: list[str] | None = None) -> Route:
+        """A new message with nothing running: the router decides whether it is talk or work."""
+        router = getattr(self.b, "router", None)
+        route = router.route(text, self._prev_reply()) if router is not None else Route("execute", 1.0, "off", "no router")
+        self.route = route.to_dict()
+        self.b.emit({"type": "route", "sessionId": self.id, "route": self.route}, self.id)
+        if route.mode == "execute":
+            self.start(text, attachments)
+        else:
+            self.stop_ev.clear()
+            self.running = "converse"
+            self.thread = threading.Thread(target=self._converse, args=(text, attachments, route),
+                                           name=f"session-{self.id}-talk", daemon=True)
+            self.thread.start()
+        return route
+
+    def _history_msgs(self) -> list[dict]:
+        """The conversation so far as real messages (the newest user message excluded), tool use as a note."""
+        out: list[dict] = []
+        turns = self.turns[:-1] if self.turns and self.turns[-1].get("kind") == "user" else self.turns
+        for t in turns:
+            k = t.get("kind")
+            if k == "user":
+                out.append({"role": "user", "content": str(t.get("text", ""))[:2000]})
+            elif k == "alpha":
+                out.append({"role": "assistant", "content": str(t.get("text", ""))[:2000]})
+        out = out[-int(CONVERSE_TURNS):]
+        while out and out[0]["role"] != "user":
+            out.pop(0)
+        return out
+
+    def _converse(self, text: str, attachments: list[str] | None, route: Route) -> None:
+        """A conversation turn: the model answers, reading the project if it needs to. No job, no tests.
+        If it calls start_job, the work starts as a job right after."""
+        self.status, self.ended, self.detail = "running", None, route.mode
+        self._touch()
+        escalate: list[str] = []
+        try:
+            cortex = self.b.cortex(self.cortex_id)
+            ctx = ToolContext(Workspace(self.workdir), self.gate, self._ask)
+            proj, person = os.path.basename(self.project), self.b.memory_person(self)
+            ctx.hooks["start_job"] = lambda objective: (escalate.append(str(objective)), "the job is starting")[1]
+            ctx.hooks["recall"] = lambda query: self.b.engine.guidance(str(query), proj, person) or "(nothing relevant)"
+            box = ToolBox(ctx, allowed=[n for n in CONVERSE_TOOLS if n in BY_NAME])
+            box.loaded = [n for n in ("read_file", "list_files", "grep", "glob", "outline", "find_symbol", "read_readme",
+                                      "recall", "start_job") if box._ok(n)]
+            system = render("alpha_code/converse", mode=CONVERSE_MODES.get(route.mode, "a conversation"))
+            recalled = self.b.engine.guidance(text, proj, person) if self.b.settings.get("alpha.remember") is not False else ""
+            instr = session_options(self.b.settings)["guidance"]
+            extra = budgeted([instr, recalled], int(GUIDANCE_CHARS) // 2)
+            if extra:
+                system += "\n\n" + extra
+            msgs = [{"role": "system", "content": system}, *self._history_msgs(),
+                    {"role": "user", "content": self._with_attachments(text, attachments)}]
+            reply_text, spent = "", 0
+            for _ in range(int(CONVERSE_STEPS)):
+                if self.stop_ev.is_set():
+                    break
+                r = cortex.chat(msgs, box.specs())
+                spent += r.usage.total
+                if not r.tool_calls:
+                    reply_text = r.content or ""
+                    break
+                msgs.append({"role": "assistant", "content": r.content, "tool_calls": [
+                    {"id": c.id, "type": "function", "function": {"name": c.name, "arguments": json.dumps(c.arguments)}}
+                    for c in r.tool_calls]})
+                for c in r.tool_calls:
+                    t0 = time.time()
+                    out = box.dispatch(c)
+                    ok, err = is_valid_call(c, out)
+                    self.b.profiles.record(cortex.model_id, ok, err)
+                    if c.name != "start_job":
+                        self._turn({"kind": "tool", "id": new_id("t"), "step": 0, "tool": c.name,
+                                    "target": str(c.arguments.get("path") or c.arguments.get("pattern") or c.arguments.get("query") or "")[:120],
+                                    "ms": int((time.time() - t0) * 1000), "expected": "", "got": out[:400],
+                                    "surprise": out.startswith("error:")})
+                    cut = int(CONVERSE_TOOL_CHARS)
+                    msgs.append({"role": "tool", "tool_call_id": c.id, "content": out if len(out) <= cut else out[:cut] + "\n[... cut]"})
+                if escalate:
+                    break
+            else:
+                reply_text = reply_text or "(I ran out of steps for this answer; ask me to continue or to start a job.)"
+            self.usage_total = int(self.usage_total) + spent
+            if escalate:
+                note = (reply_text.strip() + "\n\n" if reply_text.strip() else "") + "Starting work: " + escalate[0]
+                self._turn({"kind": "alpha", "id": new_id("t"), "step": self.step, "text": note})
+            elif reply_text:
+                self._turn({"kind": "alpha", "id": new_id("t"), "step": self.step, "text": reply_text})
+            self.status, self.detail = "idle", ""
+        except CortexError as e:
+            self.status, self.detail = "failed", f"model: {e}"
+            self._turn({"kind": "alpha", "id": new_id("t"), "step": self.step, "text": f"The model failed: {e}"})
+        except Exception as e:
+            self.status, self.detail = "failed", str(e)
+            self._turn({"kind": "alpha", "id": new_id("t"), "step": self.step,
+                        "text": "Alpha hit an internal error:\n" + traceback.format_exc()[-1500:]})
+        self.running = ""
+        self.ended = time.time()
+        self._touch()
+        if escalate and self.status != "failed":
+            me = threading.current_thread()
+
+            def go():
+                me.join()
+                self.start(escalate[0] + "\n\n(The person asked: " + text[:1500] + ")")
+            threading.Thread(target=go, name=f"session-{self.id}-job", daemon=True).start()
+        else:
+            self._drain()
+
+    def _ask_person(self, question: str, why: str) -> str:
+        """Inquiry decided this question is consequential: ask through the side thread."""
+        ev, box = threading.Event(), []
+        aid = new_id("q")
+        self.asks[aid] = (ev, box)
+        self.side.append({"role": "alpha", "text": f"{question}\n({why})" if why else question})
+        self.b.emit({"type": "sidechat", "sessionId": self.id, "message": self.side[-1]}, self.id)
+        self.b.emit({"type": "notify", "kind": "needsMe", "sessionId": self.id, "title": "Alpha has a question", "body": question})
+        self._pending_question = aid
+        ev.wait(ASK_TIMEOUT_S)
+        return box[0] if box else ""
+
+    def _ask_picture(self, kind: str, why: str) -> str:
+        """Alpha asked for a screenshot or a camera photo: the app opens the capture with Alpha's words; wait for it."""
+        ev, box = threading.Event(), []
+        pid = new_id("pic")
+        self.pictures = getattr(self, "pictures", {})
+        self.pictures[pid] = (ev, box)
+        title = "Alpha asked for a photo" if kind == "camera" else "Alpha asked for a screenshot"
+        self.b.emit({"type": "notify", "kind": "needsMe", "sessionId": self.id, "title": title, "body": why,
+                     "screenshot": kind == "screenshot", "camera": kind == "camera", "pictureId": pid})
+        ev.wait(ASK_TIMEOUT_S)
+        self.pictures.pop(pid, None)
+        return box[0] if box else ""
+
+    def give_picture(self, pid: str, path: str) -> bool:
+        """The person's answer to a picture ask: the saved file's path, or "" when they declined."""
+        got = getattr(self, "pictures", {}).get(pid)
+        if got is None:
+            return False
+        got[1].append(path if path and os.path.isfile(path) else "")
+        got[0].set()
+        return True
+
+    @staticmethod
+    def _with_attachments(text: str, attachments: list[str] | None):
+        """The person's message as the model gets it: their words, what they attached read to text, and images."""
+        if not attachments:
+            return text
+        from ..instruments.attachments import digest
+        d = digest(attachments)
+        full = text + ("\n\n" + d.text if d.text else "")
+        return [{"type": "text", "text": full}, *d.images] if d.images else full
+
+    def send(self, text: str, person: str | None = None, attachments: list[str] | None = None) -> None:
+        if person is not None:
+            self.person = person
+        if self.b.settings.get("alpha.remember") is not False:
+            self.b.engine.told(text, os.path.basename(self.project), self.b.memory_person(self), self.id)
+        turn = {"kind": "user", "id": new_id("t"), "text": text}
+        if attachments:
+            turn["attachments"] = list(attachments)
+        self._turn(turn)
+        if self.thread is not None and self.thread.is_alive():
+            if self.running == "job" and self.proc is not None:
+                self.proc.inbox.append(self._with_attachments(text, attachments))
+            else:
+                self.queue.append(text)
+        else:
+            self.dispatch(text, attachments)
+
+    def side_send(self, text: str) -> None:
+        self.side.append({"role": "user", "text": text})
+        self.b.emit({"type": "sidechat", "sessionId": self.id, "message": self.side[-1]}, self.id)
+        q = getattr(self, "_pending_question", None)
+        if q and q in self.asks:
+            self._pending_question = None
+            self.answer(q, text)
+            return
+        threading.Thread(target=self._side_reply, args=(text,), daemon=True).start()
+
+    def _side_reply(self, text: str) -> None:
+        try:
+            cortex = self.b.cortex(self.cortex_id)
+            sys = render("alpha_code/server_chat", principles="\n".join(f"- {p}" for p in PRINCIPLES))
+            hist = [{"role": "assistant" if m["role"] == "alpha" else "user", "content": m["text"]} for m in self.side[-12:]]
+            r = cortex.chat([{"role": "system", "content": sys}] + hist)
+            reply = r.content or "(no answer)"
+        except CortexError as e:
+            reply = f"(the model is not answering: {e})"
+        self.side.append({"role": "alpha", "text": reply})
+        self.b.emit({"type": "sidechat", "sessionId": self.id, "message": self.side[-1]}, self.id)
+
+    def stop(self) -> None:
+        self.stop_ev.set()
+        self.pause_ev.clear()
+        for aid in list(self.asks):
+            self.answer(aid, "deny")

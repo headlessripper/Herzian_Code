@@ -1,4 +1,8 @@
-# Alpha
+# Herzian Code by Zashiron
+
+Herzian Code is an agentic development platform: the connected LLM is in charge and writes the code; **AlphaMind** (memory, ontology, routing, verification, learning) makes it more capable. The redesign is specified in [`docs/superpowers/specs/2026-12-01-herzian-code-redesign-design.md`](docs/superpowers/specs/2026-12-01-herzian-code-redesign-design.md). The Python package is `herzian`; settings keep the `ALPHA_` prefix.
+
+## Background: Alpha
 
 Alpha is an attempt to grow a **synthetic mind**: one unified, brain-inspired cognitive architecture that remembers, wants, feels, predicts, acts and learns from what happens. It is not an AI assistant and not a coding agent with memory attached.
 
@@ -34,8 +38,8 @@ An honest summary, kept current:
 | **The mind** (`Main.py`) | Works. A conversation in the terminal, with 6 drives and about 25 organs wired into one turn. |
 | **Memory** | **Proven.** A fact told once survives a night and a restart (proven against the bare model). Alpha also knows whose fact it is when two people share a computer: 9/10, against 2/10 for model + vector store. See [PROOF.md](PROOF.md). |
 | **The other organs** | Built and unit-tested, but **not yet proven** to change an outcome. Almost all of them are shaped around a single chat turn. |
-| **Alpha Code desktop app** (`desktop/`) | Built on a mock backend: Tauri 2 + React, all 21 approved screens. It lives on branch `Alpha_Code` and has not been run live as an installed app yet. |
-| **Alpha Code backend** | Specified, not built. Spec: [`2026-11-10-alpha-code-backend-design.md`](docs/superpowers/specs/2026-11-10-alpha-code-backend-design.md). The first build is the 30-minute proof: [`2026-11-10-alpha-code-30-minute-proof.md`](docs/superpowers/plans/2026-11-10-alpha-code-30-minute-proof.md). |
+| **Herzian Code desktop app** (`desktop/`) | Built on a mock backend: Tauri 2 + React, all 21 approved screens. It lives on branch `herzian` and has not been run live as an installed app yet. |
+| **Herzian Code backend** | Specified, not built. Spec: [`2026-11-10-alpha-code-backend-design.md`](docs/superpowers/specs/2026-11-10-alpha-code-backend-design.md). The first build is the 30-minute proof: [`2026-11-10-alpha-code-30-minute-proof.md`](docs/superpowers/plans/2026-11-10-alpha-code-30-minute-proof.md). |
 
 Nothing is claimed ("Alpha learns on its own") until the matching proof says PROVEN.
 
@@ -77,12 +81,12 @@ The code is organised like the brain it models: one **drive** per brain system, 
 
 When idle, Alpha reads, wanders and dreams. Sleep consolidates and replays.
 
-### Alpha Code: the same mind, working on objectives
+### Herzian Code: the same mind, working on objectives
 
-Alpha Code turns the mind from processing conversations into processing **objectives, actions, observations, consequences and experiences**. A task is one persistent cognitive process, and each step is a moment inside it.
+Herzian Code turns the mind from processing conversations into processing **objectives, actions, observations, consequences and experiences**. A task is one persistent cognitive process, and each step is a moment inside it.
 
 ```
- Tauri app (desktop/)  --JSON-RPC over WebSocket-->  Alpha Code sidecar (Python, bundled with the app)
+ Tauri app (desktop/)  --JSON-RPC over WebSocket-->  Herzian Code sidecar (Python, bundled with the app)
                                                       |
    Environment adapters      software first; MiniGrid as a check that the contract stays general
         ^  cognitive contract: Objective · Observation · Action · Outcome · Permission
@@ -122,7 +126,7 @@ The claims:
 
 A claim is PROVEN when Alpha wins more paired trials, exact McNemar p < 0.05. The verdict goes to [PROOF.md](PROOF.md) and every transcript to `Proof/evidence/`. `python -m tools.memory_soak` checks, without a model, that personal facts survive months of reading and sleep.
 
-### Next: the Alpha Code standard
+### Next: the Herzian Code standard
 
 The full standard is in the spec. In short, it is a **lesion study**.
 
@@ -148,7 +152,7 @@ The full standard is in the spec. In short, it is a **lesion study**.
 
 ## Roadmap
 
-**Programme A: Alpha Code** (now). The order Nate set:
+**Programme A: Herzian Code** (now). The order Nate set:
 
 0. **The 30-minute proof:** Alpha fails on repo A, forms a lesson, and avoids the same trap on a different repo B in a fresh session, unreminded. Rolling the lesson back brings the mistake back.
 1. **The cognitive contract**, plus a minimal set of instruments (one cortex adapter, the file, shell, git and test tools) and the permission gate.
@@ -192,7 +196,7 @@ Each phase was a standalone, tested subsystem with a spec in `docs/superpowers/s
 | 11–12 | The gridworld's lessons in the living mind (volatility, curiosity from progress, interleaved sleep, aversion); always-learning prediction |
 | 13–15 | Predictive recall, audit fixes, memory provenance, people, consolidation, follow-ups |
 | 16 | The old dashboards replaced by `Proof/`; false learning signals fixed; memory degradation found and fixed |
-| Alpha Code | Plan 2: the desktop app on a mock backend (branch `Alpha_Code`). Plan 3: the backend and its proof (specified) |
+| Herzian Code | Plan 2: the desktop app on a mock backend (branch `herzian`). Plan 3: the backend and its proof (specified) |
 
 ---
 
@@ -202,7 +206,7 @@ Each phase was a standalone, tested subsystem with a spec in `docs/superpowers/s
 - **Cortex (for now):** a GGUF model through llama-cpp-python, or llama.cpp's llama-server, the default: Qwen3.5-9B (`python -m tools.cortex_server`).
 - **Embeddings:** `all-MiniLM-L12-v2`, local.
 - **Speech:** OpenVox, fully offline.
-- **Alpha Code app:** Tauri 2, React 18, TypeScript, xterm.js, 3d-force-graph. See [`desktop/README.md`](desktop/README.md).
+- **Herzian Code app:** Tauri 2, React 18, TypeScript, xterm.js, 3d-force-graph. See [`desktop/README.md`](desktop/README.md).
 
 ---
 
@@ -217,7 +221,7 @@ Emotion_Drive/        Affect, Arousal, Regulation
 Self_Drive/           Identity, SelfModel
 Language_Drive/       LLMRunner (the cortex interface)
 Proof/                the proof harness: claims, contestants, statistics, evidence/
-desktop/              the Alpha Code desktop app (Tauri + React), on branch Alpha_Code
+desktop/              the Herzian Code desktop app (Tauri + React), on branch herzian
 Main.py               talk to Alpha in the terminal
 state/                the live individual's memories and identity (committed)
 models/               GGUF models and the embedder (not in git)
@@ -252,7 +256,7 @@ Run the tests:
 
 ### The machine
 
-Alpha runs on one laptop, the Legion (RTX 4060, 8 GB). It serves the cortex and runs the mind and the Alpha Code desktop app (`desktop/`; see `desktop/README.md`).
+Alpha runs on one laptop, the Legion (RTX 4060, 8 GB). It serves the cortex and runs the mind and the Herzian Code desktop app (`desktop/`; see `desktop/README.md`).
 
 One-time setup:
 1. Unzip llama.cpp's Windows CUDA build (`llama-*-bin-win-cuda-12.4-x64.zip` and `cudart-llama-bin-win-cuda-12.4-x64.zip`) into `tools/llama.cpp/`.

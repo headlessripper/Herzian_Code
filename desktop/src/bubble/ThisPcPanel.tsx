@@ -20,7 +20,7 @@ const same = (a: string, b: string) => a.replace(/[\\/]+$/, "").toLowerCase() ==
   || base(a).toLowerCase() === base(b).toLowerCase();
 
 /** Bubble.dc.html "This PC": the projects Alpha works in (branch, uncommitted files, last commit, sessions and their
- *  worktrees), the folders Alpha Code may use with each one's access, and stale worktrees to prune. Run asks first. */
+ *  worktrees), the folders Herzian Code may use with each one's access, and stale worktrees to prune. Run asks first. */
 export function ThisPcPanel({ side, top, onClose }: { side: "left" | "right"; top: number; onClose: () => void }) {
   const c = useBackend();
   const go = useUi(s => s.go);

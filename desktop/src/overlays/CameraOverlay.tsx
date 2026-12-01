@@ -46,7 +46,7 @@ export function CameraOverlay() {
         if (live) setCams(all);
         setNote(null);
       })
-      .catch(e => { if (live) setNote(e?.name === "NotAllowedError" ? "Camera access was refused. Allow it for Alpha Code in Windows Settings > Privacy > Camera." : e?.name === "NotFoundError" ? "No camera found on this PC." : `Could not open the camera: ${String(e?.message ?? e)}`); });
+      .catch(e => { if (live) setNote(e?.name === "NotAllowedError" ? "Camera access was refused. Allow it for Herzian Code in Windows Settings > Privacy > Camera." : e?.name === "NotFoundError" ? "No camera found on this PC." : `Could not open the camera: ${String(e?.message ?? e)}`); });
     return () => { live = false; stream?.getTracks().forEach(t => t.stop()); };
   }, [cam]);
 

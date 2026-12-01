@@ -1,4 +1,4 @@
-// This PC: the folders Alpha Code may touch, and the one gate every file
+// This PC: the folders Herzian Code may touch, and the one gate every file
 // command goes through. Adapted from Reclip's local_files.rs: folders come in
 // through the system picker (or a path the person typed in Settings), are
 // remembered in the app's config dir as folders.json, and each carries an
@@ -84,7 +84,7 @@ pub fn check_in(folders: &[Folder], path: &str, need: Access) -> Result<PathBuf,
 }
 
 /// The folders the person's own list adds to: their user folder, whole (read, edit, run), and every drive
-/// to read, so Alpha Code can open any folder or file on the computer.
+/// to read, so Herzian Code can open any folder or file on the computer.
 pub fn with_implicit(mut list: Vec<Folder>, home: Option<PathBuf>, drives: Vec<PathBuf>) -> Vec<Folder> {
   if let Some(h) = home {
     list.push(Folder { path: h.to_string_lossy().into_owned(), access: Access::Run, pinned: false });

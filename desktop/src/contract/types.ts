@@ -1,5 +1,5 @@
 // The UI-backend contract: the only data shapes the UI knows. The mock backend
-// implements it now; `python -m Alpha_Code serve` implements it later.
+// implements it now; `python -m herzian serve` implements it later.
 
 export type SessionStatus = "running" | "waiting" | "review" | "done" | "failed" | "idle";
 export type PermissionMode = "plan" | "default" | "accept-edits" | "bypass";

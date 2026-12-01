@@ -104,7 +104,7 @@ const BOARDS: [string, Board, [string, string, string]][] = [
   ["SettingsCapabilities", { settings: "capabilities" }, ["What Alpha may do on this PC. Learning can narrow these, never widen them.", "Bridge: keep this PC awake", "Change system settings"]],
   ["SettingsAlpha", { settings: "alpha" }, ["One mind across every session and every cortex.", "Forget everything about me", "Remember across sessions"]],
   ["SettingsCustomize", { settings: "customize" }, ["Connectors, skills and plugins. Alpha can also forge its own.", "Add MCP server", "New skill"]],
-  ["SettingsAppearance", { settings: "appearance" }, ["Alpha Code shares Aretlyx's layout and wears its own colours.", "Match Windows", "Where Terminal, Changes and the rest sit"]],
+  ["SettingsAppearance", { settings: "appearance" }, ["Herzian Code shares Aretlyx's layout and wears its own colours.", "Match Windows", "Where Terminal, Changes and the rest sit"]],
 ];
 
 test("there is one case per approved board", () => {

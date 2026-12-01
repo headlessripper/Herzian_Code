@@ -51,10 +51,10 @@ const MIN_SIDE: u32 = 120;
 const DOT: char = '\u{b7}';
 
 fn is_self(title: &str) -> bool {
-  title == "Alpha Code" || title.starts_with(&format!("Alpha Code {DOT}"))
+  title == "Herzian Code" || title.starts_with(&format!("Herzian Code {DOT}"))
 }
 
-/// The screens, then the windows worth showing (titled, visible, a real size), front-most first. Alpha Code's own
+/// The screens, then the windows worth showing (titled, visible, a real size), front-most first. Herzian Code's own
 /// window is listed too (marked), so it can be captured like any other.
 #[tauri::command]
 pub async fn shot_targets() -> Result<Vec<Target>, String> {
@@ -140,7 +140,7 @@ fn targets_self(kind: &str, id: u32) -> bool {
     .map(|w| is_self(&w.title().unwrap_or_default())).unwrap_or(false)
 }
 
-/// Hide the main window, capture, show it again; save a PNG and return its path. Capturing Alpha Code's own window
+/// Hide the main window, capture, show it again; save a PNG and return its path. Capturing Herzian Code's own window
 /// keeps it shown (the overlay has stepped aside by then).
 #[tauri::command]
 pub async fn shot_capture(app: AppHandle, kind: String, id: u32, rect: Option<[u32; 4]>) -> Result<String, String> {

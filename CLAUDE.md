@@ -1,4 +1,6 @@
-# Working on Alpha
+# Working on Herzian Code (by Zashiron)
+
+The product was renamed from Alpha Code to **Herzian Code**; the package is `herzian/` (was `Alpha_Code/`). The LLM is the cognitive authority; AlphaMind supports it. Settings keep the `ALPHA_` prefix and live state stays in `state/alpha_code/`. Plan: `docs/superpowers/specs/2026-12-01-herzian-code-redesign-design.md`.
 
 Notes for Claude sessions on any machine (loaded automatically from the repo root).
 

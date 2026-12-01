@@ -67,9 +67,9 @@ Each claim from either review, checked against the code.
 | F7 | **Background tasks assembled at query time.** `_tasks()` rebuilds the list from live sessions, background procs and pool runs on each call; sessions appear only while running/waiting; nothing durable (`server/backend.py:1020-1051`). | as cited |
 | F8 | **World model is repo-only.** Imports, dependencies, mutable state, test impact. | `organs/world.py` |
 | F9 | **Learning is end-of-task text.** Plasticity forms a textual lesson via the internal model after the objective (`process.py:653`, `organs/plasticity.py:198,230`); lessons come back as prompt text. | as cited |
-| F10 | **Contract and journal are the best foundations.** `contract.py` (Objective, Action, Observation, Outcome, Permission, PlanStep, TaskState, Event); `journal.py` write-ahead action log with uncertain-state detection. | `Alpha_Code/contract.py`, `Alpha_Code/journal.py` |
+| F10 | **Contract and journal are the best foundations.** `contract.py` (Objective, Action, Observation, Outcome, Permission, PlanStep, TaskState, Event); `journal.py` write-ahead action log with uncertain-state detection. | `herzian/contract.py`, `herzian/journal.py` |
 | F11 | **Large orchestration files.** `Core/Alpha.py` 1808 lines, `server/backend.py` 1687, `instruments/tools.py` 1004, `core/process.py` 700. | `wc -l` |
-| F12 | **Two proof systems.** `Proof/` and `Alpha_Code/proof/`. | tree |
+| F12 | **Two proof systems.** `Proof/` and `herzian/proof/`. | tree |
 | F13 | **No ontology exists.** GraphMemory has concepts, links, activation, provenance and embeddings, but no type system. | `Memory_Drive/GraphMemory/` |
 
 ### 2.2 Claims corrected
@@ -235,7 +235,7 @@ and P0.5 (tool shortlisting). Integration facts from the Cactus docs:
 
 **Measured 2026-12-01 (P0 build):** zero-shot Needle 3 tool-calling routed 3 of 9 probe messages
 correctly with confidence 0.07–0.31, so it is not used as a router zero-shot. Built instead
-(`Alpha_Code/core/router.py`): rules first, then a nearest-neighbour vote over Needle 3
+(`herzian/core/router.py`): rules first, then a nearest-neighbour vote over Needle 3
 embeddings (dim 3072) of `router_data.jsonl` (138 labelled messages). Leave-one-out: rules 92%,
 Needle vote alone 62%, combined 92% four-way; **work-vs-talk 100%**. All remaining errors are
 chat↔investigate, which cost nothing because both lanes get the same read-only tools. The vote
@@ -493,7 +493,7 @@ outcomes; merged proof system; cross-model retention, transfer and long-session 
 
 ### Rename (cross-cutting)
 
-Product strings, desktop app, package (`Alpha_Code` → `herzian`), env prefix (`ALPHA_AC_*` →
+Product strings, desktop app, package (`herzian` → `herzian`), env prefix (`ALPHA_AC_*` →
 `HERZIAN_*`, with a compatibility read of the old names for one release), README, CLAUDE.md.
 Do it at the start of P1 so new code uses the new names; P0 stays on the old names to keep diffs
 small.

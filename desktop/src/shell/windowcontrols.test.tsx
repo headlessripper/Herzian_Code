@@ -35,7 +35,7 @@ test("a pane in its own window has its controls", async () => {
 test("the bubble keeps the window's controls in a Window sub-bubble of their own", async () => {
   renderApp();
   await screen.findAllByText("CSV importer: quoted newlines");
-  const bubble = screen.getByRole("button", { name: /Alpha Code bubble/ });
+  const bubble = screen.getByRole("button", { name: /Herzian Code bubble/ });
   fireEvent.keyDown(bubble, { key: "Enter" });
   const sub = await screen.findByRole("button", { name: "Window" });
   expect(screen.queryByRole("button", { name: "Minimize" })).toBeNull();

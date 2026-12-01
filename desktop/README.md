@@ -1,6 +1,6 @@
-# Alpha Code desktop
+# Herzian Code desktop
 
-The Tauri 2 + React app for Alpha Code: sessions with a mission, the pane dock (Terminal, Changes, Browser, Files, Tasks, Side chat), the Agents, Memory (3D) and Tools canvases, Settings, and the floating bubble.
+The Tauri 2 + React app for Herzian Code: sessions with a mission, the pane dock (Terminal, Changes, Browser, Files, Tasks, Side chat), the Agents, Memory (3D) and Tools canvases, Settings, and the floating bubble.
 
 - Plan: `docs/superpowers/plans/2026-11-10-alpha-code-desktop-app.md`
 - Spec: `docs/superpowers/specs/2026-11-05-alpha-code-desktop-ui-design.md`
@@ -90,4 +90,4 @@ Permission settings follow one rule: the backend may narrow them but never widen
 
 ## Switching to the real backend
 
-Run `python -m Alpha_Code serve` and point `VITE_ALPHA_CODE_URL` at it (Plan 3). The mock's cases in `mock/backend.test.ts` become the contract test for the real server.
+Run `python -m herzian serve` and point `VITE_ALPHA_CODE_URL` at it (Plan 3). The mock's cases in `mock/backend.test.ts` become the contract test for the real server.

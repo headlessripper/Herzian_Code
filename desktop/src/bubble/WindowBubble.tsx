@@ -240,7 +240,7 @@ export function WindowBubble() {
           })}
         </AnimatePresence>
         <button type="button" className={`bubble${open ? " open" : ""}${drag ? " dragging" : ""}`} style={{ width: SIZE, height: SIZE }}
-          aria-label={`Alpha Code bubble: ${running} running, ${waiting} waiting`} aria-expanded={open}
+          aria-label={`Herzian Code bubble: ${running} running, ${waiting} waiting`} aria-expanded={open}
           onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp}
           onPointerCancel={onPointerCancel} onLostPointerCapture={() => { if (press.current?.moved) onPointerCancel(); }}
           onKeyDown={e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setOpen(v => !v); } }}>

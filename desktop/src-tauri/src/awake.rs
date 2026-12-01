@@ -64,7 +64,7 @@ impl Awake {
     #[cfg(all(unix, not(target_os = "macos")))]
     {
       let child = std::process::Command::new("systemd-inhibit")
-        .args(["--what=idle:sleep", "--who=Alpha Code", "--why=Alpha is working", "--mode=block", "sleep", "infinity"])
+        .args(["--what=idle:sleep", "--who=Herzian Code", "--why=Alpha is working", "--mode=block", "sleep", "infinity"])
         .stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null())
         .spawn().ok();
       Self { child }

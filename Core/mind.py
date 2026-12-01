@@ -208,7 +208,7 @@ class AlphaMind:
         memory: GraphMemory | None = None,
     ) -> None:
         # --- Phase 1: persistent associative memory (replaces the wiped store) --
-        # A host that already holds an embedder (Alpha Code) hands in its own GraphMemory.
+        # A host that already holds an embedder (Herzian Code) hands in its own GraphMemory.
         self.memory = memory if memory is not None else GraphMemory(memory_path)
 
         # --- Phase 4 (optional): language cortex fills the open seams -----------

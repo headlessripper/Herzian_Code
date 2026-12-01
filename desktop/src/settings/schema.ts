@@ -64,7 +64,7 @@ export const SETTINGS: SettingDef[] = [
   { key: "notify.toolReview", tab: "notifications", section: "Tell me when", label: "A forged tool is ready for review", type: "switch" },
   { key: "notify.surprise", tab: "notifications", section: "Tell me when", label: "A specialist is surprised", hint: "Usually handled without you", type: "switch" },
   { key: "notify.morning", tab: "notifications", section: "Tell me when", label: "Morning summary", hint: "What sleep consolidated, what changed in memory", type: "switch" },
-  { key: "notify.os", tab: "notifications", section: "How", label: "Windows notifications", hint: "Even when Alpha Code is minimised", type: "switch" },
+  { key: "notify.os", tab: "notifications", section: "How", label: "Windows notifications", hint: "Even when Herzian Code is minimised", type: "switch" },
   { key: "notify.sound", tab: "notifications", section: "How", label: "Sound", type: "select", options: ["Soft chime", "Ping", "None"] },
   { key: "notify.badge", tab: "notifications", section: "How", label: "Badge on the bubble", hint: "A count of what waits on you", type: "switch" },
   { key: "notify.onlyAway", tab: "notifications", section: "How", label: "Only when I'm away from the app", type: "switch" },

@@ -1,5 +1,5 @@
 // `npm run mock`: the mock backend on a local WebSocket, speaking the same JSON-RPC 2.0
-// the app will speak to `python -m Alpha_Code serve`. Each connection gets its own state.
+// the app will speak to `python -m herzian serve`. Each connection gets its own state.
 import { WebSocketServer } from "ws";
 import { createMockBackend } from "./backend";
 import { mockEnv } from "./env";

@@ -104,7 +104,7 @@ def _local_env_file() -> str | None:
 
 
 def user_env_path() -> str | None:
-    """The person's own overrides, written by Alpha Code's Settings > Environment: ALPHA_USER_ENV_FILE, else
+    """The person's own overrides, written by Herzian Code's Settings > Environment: ALPHA_USER_ENV_FILE, else
     settings.env in the app's home (ALPHA_CODE_HOME), else .env.user beside .env. None when an explicit env file
     was chosen (tests see code defaults only)."""
     chosen = os.environ.get("ALPHA_USER_ENV_FILE")
@@ -223,7 +223,7 @@ def _fmt_value(v) -> str:
 
 # ---- discovery + file generation ------------------------------------------------
 PACKAGES = ["Core", "Emotion_Drive", "Executive_Drive", "Language_Drive", "Memory_Drive",
-            "Motivation_Drive", "Self_Drive", "Proof", "Alpha_Code"]
+            "Motivation_Drive", "Self_Drive", "Proof", "herzian"]
 TOOL_MODULES = ["tools.pc_eval", "tools.pc_capacity", "tools.pc_pretrain", "tools.pc_curricula",
                 "tools.quarantine_state", "tools.cortex_server", "tools.build_sidecar", "Main"]
 _SKIP = ("tests", "demo", "__main__", "conftest")
@@ -235,7 +235,7 @@ def import_all() -> list[str]:
     failed = []
     if ROOT not in sys.path:
         sys.path.insert(0, ROOT)
-    # A checkout may not carry every part (main has no Alpha_Code app): what is not there is not a failure.
+    # A checkout may not carry every part (main has no herzian app): what is not there is not a failure.
     here = lambda name: os.path.exists(os.path.join(ROOT, *name.split(".")) + ".py") or os.path.isdir(os.path.join(ROOT, *name.split(".")))  # noqa: E731
     names = [n for n in TOOL_MODULES if here(n)]
     for pkg in PACKAGES:

@@ -1,6 +1,6 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
-  "productName": "Alpha Code",
+  "productName": "Herzian Code",
   "version": "0.2.0",
   "identifier": "com.alpha.code",
   "build": {
@@ -13,7 +13,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "Alpha Code",
+        "title": "Herzian Code by Zashiron",
         "width": 1280,
         "height": 720,
         "minWidth": 960,

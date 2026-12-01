@@ -34,7 +34,7 @@ function Field({ label, value, onSave, width = 160, placeholder, type = "text" }
   return <input className="field" aria-label={label} type={type} value={v} placeholder={placeholder} style={{ width }} onChange={e => setV(e.target.value)} onBlur={commit} onKeyDown={e => { if (e.key === "Enter") commit(); }} />;
 }
 
-/** Settings > Developer: Alpha served to other apps and devices (Alpha_Code/server/devserver.py). */
+/** Settings > Developer: Alpha served to other apps and devices (herzian/server/devserver.py). */
 export function DeveloperTab() {
   const c = useBackend();
   const tick = useTick();

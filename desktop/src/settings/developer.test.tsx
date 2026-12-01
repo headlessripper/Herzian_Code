@@ -38,7 +38,7 @@ describe("developer server", () => {
     await waitFor(() => expect(within(dlg).queryByRole("listitem", { name: "Key my phone" })).toBeNull());
   });
 
-  it("refuses Alpha Code's own port", async () => {
+  it("refuses Herzian Code's own port", async () => {
     const dlg = await open("developer");
     const port = await within(dlg).findByLabelText("Port");
     fireEvent.change(port, { target: { value: "7841" } });

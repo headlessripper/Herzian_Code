@@ -77,7 +77,7 @@ pub fn launch(resources: Option<&Path>, data: &Path, port: u16, env: &dyn Fn(&st
   }
   let root = root(env("ALPHA_CODE_ROOT"));
   let py = python(&root, env("ALPHA_CODE_PYTHON"));
-  let mut a = vec!["-m".to_string(), "Alpha_Code".to_string()];
+  let mut a = vec!["-m".to_string(), "herzian".to_string()];
   a.extend(args);
   Launch { program: py, args: a, cwd: root, envs: Vec::new() }
 }
@@ -213,7 +213,7 @@ mod tests {
   #[test]
   fn root_defaults_to_the_repo_this_was_built_from() {
     let r = root(None);
-    assert!(r.join("Alpha_Code").join("__main__.py").exists(), "{}", r.display());
+    assert!(r.join("herzian").join("__main__.py").exists(), "{}", r.display());
     assert_eq!(root(Some("C:/elsewhere".into())), PathBuf::from("C:/elsewhere"));
     assert_eq!(root(Some(String::new())), r);
   }
@@ -247,7 +247,7 @@ mod tests {
     let dev = |k: &str| if k == "ALPHA_CODE_ROOT" { Some("C:/repo".to_string()) } else { None };
     let d = launch(Some(&dir), &data, 7841, &dev);
     assert!(d.program.starts_with("C:/repo"));
-    assert_eq!(&d.args[..2], &["-m", "Alpha_Code"]);
+    assert_eq!(&d.args[..2], &["-m", "herzian"]);
     // no package: the repo it was built from
     assert!(launch(None, &data, 7841, &none).args.starts_with(&["-m".to_string()]));
     let _ = std::fs::remove_dir_all(&dir);

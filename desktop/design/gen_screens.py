@@ -1,4 +1,4 @@
-"""Generate the Alpha Code screen artboards (Aretlyx desktop language, Alpha Code themes)."""
+"""Generate the Herzian Code screen artboards (Aretlyx desktop language, Herzian Code themes)."""
 import json, os, sys
 
 OUT = sys.argv[1]  # .../screens/project
@@ -82,7 +82,7 @@ def page(name, title, body, w=1440, h=900):
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>Alpha Code: %s</title>
+<title>Herzian Code: %s</title>
 <script src="./support.js"></script>
 <link rel="stylesheet" href="ac.css">
 </head>
@@ -109,7 +109,7 @@ def rail(on='code'):
     items = [('code', 'Code', 'terminal', 'Main.dc.html', ''), ('agents', 'Agents', 'workflow', 'Agents.dc.html', 'run'),
              ('memory', 'Memory', 'brain', 'Memory.dc.html', ''), ('tools', 'Tools', 'wrench', 'Tools.dc.html', 'wait'),
              None, ('pc', 'This PC', 'monitor', 'Bubble.dc.html', ''), ('bridge', 'Bridge', 'cpu', 'Bubble.dc.html', '')]
-    h = '<nav class="rail" aria-label="Alpha Code"><a class="logo" href="Empty.dc.html" aria-label="Alpha Code home">&#945;</a>'
+    h = '<nav class="rail" aria-label="Herzian Code"><a class="logo" href="Empty.dc.html" aria-label="Herzian Code home">&#945;</a>'
     for it in items:
         if it is None:
             h += '<div class="rdiv"></div>'; continue
@@ -586,7 +586,7 @@ def bubble():
             '<b style="font-weight:600">Alpha needs you</b><span class="muted" style="margin-left:auto;font-size:12px">Windows notification · now</span></div>'
             '<div style="font-size:13.5px;margin:8px 0 12px;color:var(--text-2)">Upgrade httpx: tests pass. Alpha wants to push and open a PR on nategreat/csvio.</div>'
             '<div class="row"><button class="btn pri sm" type="button">Allow</button><button class="btn sm" type="button">Open session</button><button class="btn sm ghost" type="button">Later</button></div></div>' +
-            fan + '<div class="bubble" style="left:1500px;top:340px" aria-label="Alpha Code bubble: 1 running, 1 waiting"><span class="ring"></span><span class="logo" style="width:38px;height:38px">&#945;</span>'
+            fan + '<div class="bubble" style="left:1500px;top:340px" aria-label="Herzian Code bubble: 1 running, 1 waiting"><span class="ring"></span><span class="logo" style="width:38px;height:38px">&#945;</span>'
             '<span style="position:absolute;top:-4px;right:-4px;width:18px;height:18px;border-radius:50%;background:var(--wait);color:var(--on-acc);font:600 11px/18px var(--sans);text-align:center">1</span></div></div>')
     page('Bubble.dc.html', 'bubble', body, 1600, 760)
 
@@ -691,7 +691,7 @@ def all_settings():
                              sr('A forged tool is ready for review', '', sw(True, 'Forged tool')),
                              sr('A specialist is surprised', 'Usually handled without you', sw(False, 'Specialist surprised')),
                              sr('Morning summary', 'What sleep consolidated, what changed in memory', sw(True, 'Morning summary'))]) +
-        sec('How', [sr('Windows notifications', 'Even when Alpha Code is minimised', sw(True, 'Windows notifications')),
+        sec('How', [sr('Windows notifications', 'Even when Herzian Code is minimised', sw(True, 'Windows notifications')),
                     sr('Sound', '', '<span class="pill" style="height:34px">%s Soft chime %s</span>' % (I('volume', 14, 'color:var(--acc)'), I('down', 13, 'color:var(--text-3)'))),
                     sr('Badge on the bubble', 'A count of what waits on you', sw(True, 'Bubble badge')),
                     sr('Only when I\'m away from the app', '', sw(False, 'Only when away')),
@@ -746,7 +746,7 @@ def all_settings():
                 '<span style="height:14px;width:22px;border-radius:4px;background:var(--mind)"></span><span style="margin-left:auto;height:14px;width:36px;border-radius:5px;background:var(--grad)"></span></div></div></div>') % cls
         return ('<div class="col" style="gap:8px"><div style="border-radius:14px;padding:3px;border:2px solid %s">%s</div><div class="row"><b style="font-weight:600;font-size:13.5px">%s</b>%s</div>'
                 '<span class="muted" style="font-size:12px;margin-top:-6px">%s</span></div>') % ('var(--acc)' if on else 'transparent', prev, name, '<span class="tag v" style="margin-left:auto">on</span>' if on else '', sub)
-    settings('SettingsAppearance.dc.html', 'Appearance', 'Appearance', 'Alpha Code shares Aretlyx\'s layout and wears its own colours.',
+    settings('SettingsAppearance.dc.html', 'Appearance', 'Appearance', 'Herzian Code shares Aretlyx\'s layout and wears its own colours.',
         sec('Theme', ['<div style="display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px">' + theme_card('t-ember', 'Ember', 'gold to coral; teal mind', True) +
                       theme_card('t-aretlyx', 'Aretlyx', 'violet to cyan, the sibling app') + theme_card('t-tide', 'Tide', 'teal to blue') + theme_card('t-paper', 'Paper', 'light, warm') + '</div>',
                       sr('Match Windows', 'Paper by day, your dark theme at night', sw(False, 'Match Windows'))]) +

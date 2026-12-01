@@ -15,7 +15,7 @@ export async function openPaneWindow(pane: PaneId, sessionId: string): Promise<v
   const label = `pane-${pane}-${sessionId}`.replace(/[^a-zA-Z0-9\-/:_]/g, "_");
   const existing = await WebviewWindow.getByLabel(label);
   if (existing) { await existing.setFocus(); return; }
-  new WebviewWindow(label, { url, width: 720, height: 800, decorations: false, title: `Alpha Code · ${pane}` });
+  new WebviewWindow(label, { url, width: 720, height: 800, decorations: false, title: `Herzian Code · ${pane}` });
 }
 
 /** Opens a web page in its own native window (the browser pane, popped out). */

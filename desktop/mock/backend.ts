@@ -1,5 +1,5 @@
 // The mock backend: implements the contract (src/contract) over the boards' data, and plays
-// a timed script of events so every screen moves the way it will with the real Alpha Code.
+// a timed script of events so every screen moves the way it will with the real Herzian Code.
 import type { AppEvent } from "../src/contract/events";
 import type { ConnState, Transport } from "../src/rpc/client";
 import type {
@@ -371,7 +371,7 @@ export function createMockBackend(opts: MockOptions = {}): MockBackend {
     },
     "models.autostart": p => { if (p.on != null) run = { ...run, autostart: p.on }; return { autostart: run.autostart, last: run.last ?? null }; },
     "models.search": p => S.HF_REPOS.filter(r => (!p.query || r.repo.toLowerCase().includes(String(p.query).toLowerCase())) && (!p.vision || r.vision)),
-    "env.list": () => ({ file: "C:/Users/you/AppData/Roaming/Alpha Code/alpha_code/settings.env", items: envItems }),
+    "env.list": () => ({ file: "C:/Users/you/AppData/Roaming/Herzian Code/alpha_code/settings.env", items: envItems }),
     "env.set": p => {
       const it = envItems.find(x => x.key === p.key) ?? fault(-32000, `${p.key} is not one of Alpha's settings`);
       if (p.value == null || p.value === "") { it.value = it.default; it.source = "default"; return it; }
@@ -382,7 +382,7 @@ export function createMockBackend(opts: MockOptions = {}): MockBackend {
     },
     "dev.status": () => dev,
     "dev.configure": p => {
-      if (p.patch.port === 7841) fault(-32000, "7841 is Alpha Code's own backend; pick another port");
+      if (p.patch.port === 7841) fault(-32000, "7841 is Herzian Code's own backend; pick another port");
       dev = { ...dev, config: { ...dev.config, ...p.patch } };
       if ("enabled" in p.patch) dev.running = !!p.patch.enabled;
       dev.local = `http://127.0.0.1:${dev.config.port}`;
@@ -439,7 +439,7 @@ export function createMockBackend(opts: MockOptions = {}): MockBackend {
     },
     "models.delete": p => {
       const i = models.findIndex(x => x.path === p.path);
-      if (i < 0 || !models[i].own) fault(-32000, "only models Alpha Code downloaded can be deleted here; remove the folder instead");
+      if (i < 0 || !models[i].own) fault(-32000, "only models Herzian Code downloaded can be deleted here; remove the folder instead");
       models.splice(i, 1);
       return {};
     },

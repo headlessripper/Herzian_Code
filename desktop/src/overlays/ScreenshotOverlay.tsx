@@ -58,7 +58,7 @@ export function ScreenshotOverlay() {
   const [note, setNote] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [picking, setPicking] = useState(false);
-  const [aside, setAside] = useState(false);     // stepped out of the way while Alpha Code's own window is captured
+  const [aside, setAside] = useState(false);     // stepped out of the way while Herzian Code's own window is captured
   const drag = useRef<Pt | null>(null);
   const [src, setSrc] = useState<string | null>(null);
   useEffect(() => {

@@ -1,4 +1,4 @@
-// This PC folders: what Alpha Code may read, edit or run in. Rust keeps the list and gates every file command.
+// This PC folders: what Herzian Code may read, edit or run in. Rust keeps the list and gates every file command.
 import { invoke } from "./tauri";
 
 export type Access = "read" | "edit" | "run";

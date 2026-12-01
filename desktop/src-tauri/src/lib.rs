@@ -1,4 +1,4 @@
-// Alpha Code's side on this computer. Each module owns one kind of access;
+// Herzian Code's side on this computer. Each module owns one kind of access;
 // the commands are registered in `run`.
 
 pub mod awake;
@@ -68,7 +68,7 @@ pub fn run() {
       sidecar::sidecar_status, sidecar::sidecar_restart,
     ])
     .build(tauri::generate_context!())
-    .expect("error while building Alpha Code")
+    .expect("error while building Herzian Code")
     .run(|app, event| {
       if let tauri::RunEvent::Exit = event {
         use tauri::Manager;
