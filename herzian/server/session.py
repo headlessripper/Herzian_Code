@@ -255,9 +255,8 @@ class Session:
                 self.usage_total = self._spent_before + int(body["spent"])
             self.b.emit({"type": "context", "sessionId": self.id, "context": self.context_view()}, self.id)
             return
-        if ev.kind == "affect":                      # the job's feeling, live: Alpha's one affect, mid-task
-            self.b.emit({"type": "alpha.mind", "sessionId": self.id, "feeling": self.b.engine.name(body["valence"], body["arousal"]),
-                         "valence": body["valence"], "arousal": body["arousal"], "outcome": "working"})
+        if ev.kind == "signals":                     # the job's health and risk, live
+            self.b.emit({"type": "signals", "sessionId": self.id, "health": body["health"], "risk": body["risk"]}, self.id)
             return
         if ev.kind == "action":
             self.step = self.proc.steps if self.proc else self.step
@@ -393,7 +392,7 @@ class Session:
                                          max_steps=opts["max_steps"], gate=self.gate, ask=self._ask,
                                          journal_path=self.b.journal_path(self.id), emit=self._on_event,
                                          stop=self.stop_ev, ask_person=self._ask_person, guidance=guidance,
-                                         mood=self.b.engine.mood(), history=history,
+                                         history=history,
                                          skills=self.b.skill_map(), skill_dirs=self.b.skill_files(),
                                          outputs_dir=os.path.join(self.b.home, "outputs", self.id),
                                          verify="auto", auto_continue=True, system_key="job")

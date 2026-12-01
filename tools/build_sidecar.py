@@ -58,8 +58,7 @@ def version_file() -> str:
     with open(path, "w", encoding="utf-8", newline="\n") as f:
         f.write(text)
     return path
-PACKAGES = ["herzian", "Core", "Emotion_Drive", "Executive_Drive", "Language_Drive", "Memory_Drive",
-            "Motivation_Drive", "Self_Drive", "websockets"]
+PACKAGES = ["herzian", "Core", "Memory_Drive", "websockets"]
 EXCLUDE = ["torch", "torchvision", "torchaudio", "transformers", "sentence_transformers", "llama_cpp", "tensorflow",
            "matplotlib", "IPython", "jupyter", "notebook", "pytest", "scipy", "sklearn", "pandas", "PyQt5", "tkinter",
            # voice (Language_Drive's speech organs): the backend never loads them

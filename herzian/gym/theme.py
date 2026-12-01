@@ -10,7 +10,7 @@ from __future__ import annotations
 import random
 from dataclasses import dataclass, field
 
-from Proof.claims import invent
+from ..proof.claims import invent
 
 HELPERS = ("apply_overrides", "merge_into", "with_overrides", "patched")
 UTILS = ("util", "helpers", "tools")

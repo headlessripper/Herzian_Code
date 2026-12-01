@@ -7,9 +7,9 @@ from herzian.instruments.cortex import ToolCall
 from herzian.instruments.permissions import Folder, PermissionGate
 from herzian.instruments.tools import TestRun, ToolBox, ToolContext
 from herzian.organs.agency import Agency
-from herzian.organs.emotion import Affect, Arousal, Regulation
+from herzian.organs.signals import Health, Regulation, Risk
 from herzian.organs.executive import Goals, Imagination, Inquiry
-from herzian.organs.motivation import Drives, Reward
+from herzian.organs.evaluation import Reward
 from herzian.organs.self import Identity, SelfModel, task_type
 from herzian.organs.world import WorldModel
 
@@ -80,15 +80,6 @@ def test_inquiry_asks_only_when_it_matters():
 
 # ---- Drives and Reward ---------------------------------------------------------------------
 
-def test_drives_keep_preservation_under_budget_pressure():
-    d = Drives()
-    d.pressure(1.0)
-    assert d.preserve >= 0.6 and d.economy == 1.0
-    d.on_regression()
-    assert d.preserve > 0.6
-    assert Drives().keep_alive(False, 100) and not Drives().keep_alive(True, 100)
-
-
 def test_reward_does_not_count_surface_success():
     base = TestRun(["t::a", "t::b"], [], "")
     deleted = TestRun(["t::a"], [], "")              # a test vanished; nothing fails
@@ -107,7 +98,7 @@ def test_reward_penalises_regressions_and_judges_the_decision_separately():
 # ---- Affect, Arousal, Regulation -----------------------------------------------------------
 
 def test_arousal_rises_with_surprise_and_decays():
-    a, f = Arousal(), Affect()
+    a, f = Risk(), Health()
     for _ in range(3):
         a.update(f.register(True, False))
     assert a.bucket() == "high" and f.negative_run == 3
@@ -118,7 +109,7 @@ def test_arousal_rises_with_surprise_and_decays():
 
 def test_regulation_learns_away_from_a_strategy_that_does_not_pay(tmp_path):
     r = Regulation(str(tmp_path / "reg.json"))
-    hi, f = Arousal(0.9), Affect()
+    hi, f = Risk(0.9), Health()
     first = r.choose(hi, f)
     for _ in range(4):
         r.learn("high", first, -1.0)
@@ -127,9 +118,9 @@ def test_regulation_learns_away_from_a_strategy_that_does_not_pay(tmp_path):
 
 
 def test_regulation_does_not_repeat_a_failing_strategy_after_a_negative_run():
-    r, f = Regulation(), Affect(negative_run=2)
+    r, f = Regulation(), Health(negative_run=2)
     r.last = "verify_more"
-    assert r.choose(Arousal(0.9), f) != "verify_more"
+    assert r.choose(Risk(0.9), f) != "verify_more"
 
 
 # ---- Identity and SelfModel ---------------------------------------------------------------

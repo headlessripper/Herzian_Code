@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import random
 
-from Proof.claims import invent
+from ..proof.claims import invent
 
 from .theme import PYTEST_INI, Task, make_task as theme_task
 

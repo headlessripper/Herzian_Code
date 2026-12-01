@@ -292,7 +292,7 @@ def _report() -> str:
 def main(argv=None) -> int:
     """python -m herzian.proof.governance prereg|run|report"""
     import argparse
-    from Proof.run import commit
+    from .vcs import commit
     ap = argparse.ArgumentParser(prog="python -m herzian.proof.governance")
     ap.add_argument("cmd", choices=("prereg", "run", "report"))
     a = ap.parse_args(argv)

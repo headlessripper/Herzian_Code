@@ -113,10 +113,10 @@ def test_the_inner_feeling_starts_from_alphas_mood_and_reports_each_shift(tmp_pa
     seen = []
     p = ObjectiveProcess(T.statement, ws, f, FakeInternal(), Mind(lessons, episodes), recall="none", learn=False,
                          organs=Organs(), emit=seen.append, mood=(-0.4, 0.7), gate=PermissionGate.open_for(str(ws.root)))
-    assert (p.affect.valence, p.arousal.level) == (-0.4, 0.7)
+    assert (p.health.valence, p.risk.level) == (-0.4, 0.7)
     p.run()
     felt = [e.body for e in seen if e.kind == "affect"]
     assert felt and set(felt[-1]) == {"valence", "arousal"}
     assert p.inner() == (felt[-1]["valence"], felt[-1]["arousal"])
     assert ObjectiveProcess(T.statement, ws, f, FakeInternal(), Mind(lessons, episodes), recall="none", learn=False,
-                            organs=Organs.plasticity_only(), mood=(-0.4, 0.7)).affect.valence == 0.0
+                            organs=Organs.plasticity_only(), mood=(-0.4, 0.7)).health.valence == 0.0

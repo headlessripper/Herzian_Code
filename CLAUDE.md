@@ -18,9 +18,11 @@ Notes for Claude sessions on any machine (loaded automatically from the repo roo
 - **Never touch live `state/` from tests or tools.** `Proof` sandboxes every trial through `ALPHA_STATE_DIR`.
 
 ## Useful commands
-- Talk to Alpha: `.venv/Scripts/python Main.py` (terminal; the web UI and console were removed in Phase 16).
+- Run Herzian Code's backend: `.venv/Scripts/python -m herzian` (the desktop app in `desktop/` talks to it).
 - Fast tests: `.venv/Scripts/python -m pytest -q`
-- Proof (cortex up): `.venv/Scripts/python -m Proof run --trials 10` -> `PROOF.md` + `Proof/evidence/`. Alpha vs bare model vs model+vector store, exact McNemar.
-- Memory soak (no model): `.venv/Scripts/python -m tools.memory_soak --days 90`
+- Proof (cortex up): `.venv/Scripts/python -m herzian.proof` (the legacy `Proof/` package was retired in P1).
+- Tool-use eval of the configured model: `.venv/Scripts/python -m herzian.instruments.profiles eval`.
 
-Design docs: `docs/superpowers/specs/` and `docs/superpowers/plans/` (latest is Phase 7.5).
+Design docs: `docs/superpowers/specs/` and `docs/superpowers/plans/`; the current plan is the Herzian redesign spec (2026-12-01).
+
+Retired in P1: `Core/Alpha.py`, `Core/mind.py`, `Main.py`, `Proof/`, and the Emotion, Executive, Language, Motivation and Self drives. `Memory_Drive` stays. Jobs use operational signals (`herzian/organs/signals.py`: Health, Risk, Regulation) and `organs/evaluation.py` (Reward).

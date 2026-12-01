@@ -49,7 +49,7 @@ def test_a_clean_run_learns_a_procedure_and_updates_the_ledgers(tmp_path):
 
 def test_a_regression_lowers_reward_and_forms_a_lesson(tmp_path):
     p, _, mind = _proc(tmp_path, [_write(naive_solution(T)), reply("done"), reply("done")],
-                       Organs(drives=False))
+                       Organs(signals=False))
     r = p.run()
     assert r.discrepancy and r.reward["value"] < 1 and r.lesson_formed
     assert mind.lessons.get(r.lesson_formed).status == "provisional"

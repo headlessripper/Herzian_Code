@@ -1,11 +1,11 @@
-"""The Emotion drive in a task: Affect, Arousal and Regulation (spec §4.4).
+"""Operational signals of a job (replacing the retired Emotion drive): Health, Risk, Regulation.
 
-  Affect      the evaluative signal an event raises: a running valence from prediction
-              outcomes (expected success that failed is negative, and so on).
-  Arousal     how activated cognition should be: rises with how significant surprises are,
-              decays when things go as predicted.
-  Regulation  how Alpha adjusts its strategy. It chooses between proceeding, verifying more
-              and changing strategy. The choice is learned: each (arousal level, strategy)
+  Health      how the job is going: a running score from check outcomes (an expected pass that
+              failed is negative); `negative_run` counts failures in a row.
+  Risk        how careful the job should be: rises with hazards the world model sees and with
+              surprising outcomes, decays when things go as predicted.
+  Regulation  how the job adjusts its strategy. It chooses between proceeding, verifying more
+              and changing strategy. The choice is learned: each (risk level, strategy)
               pair keeps a value updated from Reward, so a strategy that does not pay stops
               being chosen. Repeating the same failing strategy is what it learns away from
               (no thrashing in retry loops).
@@ -18,8 +18,8 @@ from Core.config import setting
 
 from .store import load_json, save_json
 
-AROUSAL_DECAY = setting("ALPHA_AC_AROUSAL_DECAY", 0.6, "How much arousal remains after an unsurprising event.")
-AROUSAL_HIGH = setting("ALPHA_AC_AROUSAL_HIGH", 0.5, "Arousal at which cognition counts as highly activated.")
+RISK_DECAY = setting("ALPHA_AC_RISK_DECAY", 0.6, "How much of a job's risk level remains after an unsurprising event.")
+RISK_HIGH = setting("ALPHA_AC_RISK_HIGH", 0.5, "Risk level at which a job counts as high-risk.")
 REGULATION_RATE = setting("ALPHA_AC_REGULATION_RATE", 0.3, "Learning rate of the regulation value table.")
 REGULATION_PRIOR = setting("ALPHA_AC_REGULATION_PRIOR", 0.5, "Starting value of a strategy never tried.")
 
@@ -27,7 +27,7 @@ STRATEGIES = ("proceed", "verify_more", "change_strategy")
 
 
 @dataclass
-class Affect:
+class Health:
     valence: float = 0.0
     negative_run: int = 0
 
@@ -41,15 +41,15 @@ class Affect:
 
 
 @dataclass
-class Arousal:
+class Risk:
     level: float = 0.0
 
     def update(self, surprise: float) -> float:
-        self.level = min(1.0, self.level * AROUSAL_DECAY + abs(surprise) * (1 - AROUSAL_DECAY))
+        self.level = min(1.0, self.level * RISK_DECAY + abs(surprise) * (1 - RISK_DECAY))
         return self.level
 
     def bucket(self) -> str:
-        return "high" if self.level >= AROUSAL_HIGH else "low"
+        return "high" if self.level >= RISK_HIGH else "low"
 
 
 @dataclass
@@ -68,12 +68,12 @@ class Regulation:
         return self.values.get(f"{bucket}|{s}", REGULATION_PRIOR + (0.05 if s == "proceed" and bucket == "low" else 0)
                                + (0.05 if s == "verify_more" and bucket == "high" else 0))
 
-    def choose(self, arousal: Arousal, affect: Affect) -> str:
-        """The best-valued strategy for this arousal level. After a run of negative
+    def choose(self, risk: Risk, health: Health) -> str:
+        """The best-valued strategy for this risk level. After a run of negative
         outcomes, a strategy that just failed is not chosen again (no thrashing)."""
-        b = arousal.bucket()
+        b = risk.bucket()
         options = list(STRATEGIES)
-        if affect.negative_run >= 2 and self.last in options and len(options) > 1:
+        if health.negative_run >= 2 and self.last in options and len(options) > 1:
             options.remove(self.last)
         best = max(options, key=lambda s: (self._v(b, s), -STRATEGIES.index(s)))
         self.last = best

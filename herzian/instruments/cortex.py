@@ -20,7 +20,19 @@ import uuid
 from dataclasses import dataclass, field
 
 from Core.config import setting
-from Language_Drive.LLMRunner.remote import API_KEY, TIMEOUT_S, URL, _one_system_first
+
+# The llama-server cortex (moved here from the retired Language_Drive).
+URL = setting("ALPHA_LLM_URL", "http://127.0.0.1:8080", "Base URL of the llama-server cortex (backend remote).")
+API_KEY = setting("ALPHA_LLM_API_KEY", "", "API key for the llama-server cortex; keep it in .env.local.")
+TIMEOUT_S = setting("ALPHA_LLM_TIMEOUT_S", 300.0, "Seconds to wait for the remote cortex.")
+
+
+def _one_system_first(messages):
+    """Fold every system message into a single leading one: newer chat templates (Qwen3.5) refuse a
+    second system message."""
+    system = [m.get("content") or "" for m in messages if m.get("role") == "system"]
+    rest = [m for m in messages if m.get("role") != "system"]
+    return ([{"role": "system", "content": "\n\n".join(s for s in system if s)}] if system else []) + rest
 
 MAX_TOKENS = setting("ALPHA_AC_MAX_TOKENS", 4096, "Reply token budget per cortex call in Herzian Code (a whole file written in one tool call must fit).")
 TEMPERATURE = setting("ALPHA_AC_TEMPERATURE", 0.2, "Sampling temperature for Herzian Code's cortex calls.")

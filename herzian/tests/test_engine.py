@@ -25,18 +25,6 @@ def _b(tmp_path, replies=None):
     return b, f
 
 
-def test_a_job_is_one_cycle_that_moves_feeling_and_is_remembered(tmp_path):
-    e = _engine(tmp_path)
-    before = e.state()
-    rec = e.experience("Fix quoted newlines in read_csv", "csvio", "done", "3/3 checks", ["edit_file", "run_tests"])
-    assert rec["action"] == "code_task" and rec["outcome"] == "assisted"
-    after = e.state()
-    assert after["memories"] > before["memories"] and after["concepts"] > 0
-    assert after["cycles"][0]["objective"].startswith("Fix quoted newlines")
-    bad = e.experience("Fix quoted newlines again", "csvio", "failed")
-    assert bad["outcome"] == "code_task_failed" and bad["rpe"] < rec["rpe"]
-
-
 def test_recall_brings_what_was_told_into_the_guidance(tmp_path):
     e = _engine(tmp_path)
     e.told("Always use LF line endings in csvio", "csvio")
@@ -118,27 +106,3 @@ def test_mentions_are_names_not_filler():
     assert mentions_of("Fix the read_csv parser for quoted newlines", ["csvio"])[:3] == ["csvio", "read_csv", "parser"]
 
 
-def test_the_jobs_inner_feeling_flows_back_into_alphas_one_affect(tmp_path):
-    e = _engine(tmp_path)
-    v0, a0 = e.mood()
-    calm = e.experience("Tidy the README", "docs", "done")
-    e2 = _engine(tmp_path / "b")
-    tense = e2.experience("Tidy the README", "docs", "done", inner=(-0.9, 0.95))
-    assert tense["valence"] < calm["valence"] and tense["arousal"] > calm["arousal"]
-    assert e.name(0.8, 0.9) != e.name(-0.8, 0.9)
-    assert isinstance(v0, float) and isinstance(a0, float)
-
-
-def test_a_session_streams_its_feeling_and_ends_in_alphas_affect(tmp_path):
-    b, _ = _b(tmp_path, [reply("", [("run_tests", {})]) for _ in range(4)])
-    seen = []
-    b._emit = lambda ev, sid=None: seen.append(ev)
-    b.m_settings_set("code.budgets", ["2 steps"])
-    t = make_task(3, "A")
-    write(tmp_path / "proj", t.files)
-    sid = b.m_session_create(t.statement, str(tmp_path / "proj"), "llama-server", "bypass")["id"]
-    b.sessions[sid].thread.join(120)
-    minds = [e for e in seen if e.get("type") == "alpha.mind"]
-    live = [e for e in minds if e["outcome"] == "working"]
-    assert live and all(isinstance(e["feeling"], str) and "valence" in e for e in live)
-    assert minds[-1]["outcome"] != "working" and minds[-1]["valence"] is not None

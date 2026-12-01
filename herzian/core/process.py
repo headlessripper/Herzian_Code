@@ -2,13 +2,13 @@
 
   1 perceive   baseline tests, snapshot, the repo's files, working memory
   2 remember   project knowledge, similar episodes, procedures, active lessons
-  3 appraise   how novel and how risky this is (Affect, Arousal)
+  3 appraise   how novel and how risky this is (Risk, Health)
   4 predict    the WorldModel's model of the repo; Imagination before accepting work
   5 decide     Goals and their done-when criteria; the strategy Regulation picks
   6 act        through Agency, Identity and the permission gate
   7 observe    tool results into working memory; every test run is kept
   8 evaluate   one review pass, final tests, criteria, discrepancy, Reward
-  9 regulate   Affect, Arousal and the learned strategy values
+  9 regulate   Risk, Health and the learned strategy values
  10 learn      Plasticity (governed lessons), lesson outcomes, procedures, WorldModel
                calibration, the SelfModel ledger
  11 journal    every action is written before it runs, and the episode at the end
@@ -36,10 +36,10 @@ from ..instruments.permissions import Folder, PermissionGate
 from ..instruments.tools import TOOL_SPECS, TestRun, ToolBox, ToolContext, Workspace
 from ..journal import Journal
 from ..organs.agency import Agency
-from ..organs.emotion import Affect, Arousal, Regulation, strategy_text
+from ..organs.signals import Health, Regulation, Risk, strategy_text
 from ..organs.executive import Goals, Imagination, Inquiry
 from ..organs.memory import Episode, EpisodeStore, ProceduralMemory, ProjectMemory, WorkingMemory, project_of
-from ..organs.motivation import Drives, Reward, RewardSignal
+from ..organs.evaluation import Reward, RewardSignal
 from ..organs.plasticity import LessonStore, Plasticity, discrepancy
 from ..organs.self import Identity, SelfModel, task_type
 from ..organs.world import WorldModel, mechanisms
@@ -68,9 +68,8 @@ class Organs:
     world: bool = True
     imagination: bool = True
     inquiry: bool = True
-    drives: bool = True
     reward: bool = True
-    emotion: bool = True
+    signals: bool = True                # Risk, Health and Regulation
     self_model: bool = True
     identity: bool = True
     agency: bool = True
@@ -81,7 +80,7 @@ class Organs:
         contestant) and Plasticity. Every other organ that could change behaviour is
         off for every contestant, so the only difference between them is the lesson."""
         return cls(project_memory=False, procedures=False, world=False, imagination=False, inquiry=False,
-                   drives=False, emotion=False, identity=False)
+                   signals=False, identity=False)
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -209,11 +208,10 @@ class ObjectiveProcess:
         self.project = project_of(str(ws.root))
         self.wm = WorkingMemory(objective=self.objective.statement)
         self.goals = Goals(self.objective, default_tests=verify == "full")
-        self.drives = Drives()
-        self.affect, self.arousal = Affect(), Arousal()
-        if mood is not None and self.organs.emotion:   # one feeling: the job starts from Alpha's own
-            self.affect.valence, self.arousal.level = float(mood[0]), float(mood[1])
-        self.regulation = mind.regulation if (self.organs.emotion and mind.regulation is not None) else None
+        self.health, self.risk = Health(), Risk()
+        if mood is not None and self.organs.signals:   # a caller may start the job from known signals
+            self.health.valence, self.risk.level = float(mood[0]), float(mood[1])
+        self.regulation = mind.regulation if (self.organs.signals and mind.regulation is not None) else None
         self.world = mind.world if self.organs.world else None
         self.imagination = Imagination(self.world, self.organs.imagination and self.world is not None)
         self.inquiry = Inquiry(ask_person) if self.organs.inquiry else None
@@ -234,12 +232,12 @@ class ObjectiveProcess:
         self.emit(Event(kind, self.objective.id, body))
 
     def inner(self) -> tuple[float, float]:
-        """The job's feeling now: (valence, arousal)."""
-        return round(self.affect.valence, 3), round(self.arousal.level, 3)
+        """The job's signals now: (health, risk)."""
+        return round(self.health.valence, 3), round(self.risk.level, 3)
 
     def _felt(self) -> None:
         v, a = self.inner()
-        self._event("affect", valence=v, arousal=a)
+        self._event("signals", health=v, risk=a)
 
     def _jot(self, action_id: str, kind: str, status: str, **detail) -> None:
         if self.journal is not None:
@@ -438,8 +436,6 @@ class ObjectiveProcess:
             self._event("context", **self.keeper.state(msgs), prompt=reply.usage.prompt_tokens,
                         spent=self.usage.total)
             self.steps += 1
-            if self.organs.drives:
-                self.drives.pressure(self.usage.total / max(1, self.budget))
             if not reply.tool_calls:
                 msgs.append({"role": "assistant", "content": reply.content})
                 self._event("note", text=reply.content)
@@ -514,10 +510,10 @@ class ObjectiveProcess:
         self._event("observation", action_id=aid, tool=call.name, status=status, output=out[:2000])
         self.actions.append({"tool": call.name, "target": target, "status": status})
         self.wm.observe(f"{call.name}({target}): {out[:200]}")
-        if call.name == "run_tests" and self.organs.emotion and self.ctx.test_runs:
+        if call.name == "run_tests" and self.organs.signals and self.ctx.test_runs:
             r = self.ctx.test_runs[-1]
-            s = self.affect.register(True, not r.failed and not r.timed_out, 1.0)
-            self.arousal.update(s)
+            s = self.health.register(True, not r.failed and not r.timed_out, 1.0)
+            self.risk.update(s)
             self._felt()
         return out
 
@@ -712,14 +708,12 @@ class ObjectiveProcess:
         extra = self._context(scope)
         # 3 appraise
         novel = not self.mind.episodes.recall(scope, 1)
-        if self.organs.drives:
-            self.drives.on_novelty(novel)
-        if self.organs.emotion and self.world is not None:
+        if self.organs.signals and self.world is not None:
             risk = sum(len(self.world.predict(f).hazards) for f in files if f.endswith(".py") and not f.startswith("tests/"))
-            self.arousal.update(min(1.0, 0.25 * risk))
+            self.risk.update(min(1.0, 0.25 * risk))
             self._felt()
         # 5 decide
-        strategy = self.regulation.choose(self.arousal, self.affect) if self.regulation is not None else "proceed"
+        strategy = self.regulation.choose(self.risk, self.health) if self.regulation is not None else "proceed"
         system = msg("alpha_code/job") if self.system_key == "job" else msg("alpha_code/coder")
         if self.history:
             extra = (extra + "\n\n" if extra else "") + "This session so far (earlier messages, compact):\n" + self.history
@@ -744,13 +738,6 @@ class ObjectiveProcess:
                     review += "".join("\n" + t for t in tail if t)
                     msgs.append({"role": "user", "content": review})
                     self._loop(msgs, self.max_steps)
-                # the objective stays alive while it is not met and the drives say so
-                if self.organs.drives and self.steps < self.max_steps and self.usage.total < self.budget and not self.stuck:
-                    self.goals.check(self.ws)
-                    if self.drives.keep_alive(self.goals.done(), self.budget - self.usage.total):
-                        msgs.append({"role": "user", "content": "The objective is not met yet: "
-                                     + "; ".join(self.goals.failing()) + ". Continue until it is."})
-                        self._loop(msgs, self.max_steps)
         except CortexError as e:
             if e.down:
                 raise
@@ -782,9 +769,7 @@ class ObjectiveProcess:
                             hazards, not broken) if self.organs.reward else RewardSignal(0.0)
         # 9 regulate
         if self.regulation is not None:
-            self.regulation.learn(self.arousal.bucket(), strategy, rw.value)
-        if self.organs.drives and broken:
-            self.drives.on_regression()
+            self.regulation.learn(self.risk.bucket(), strategy, rw.value)
         # 10 learn
         ep = Episode(new_id("ep"), self.objective.statement, "\n".join(files), self.actions, baseline.to_dict(),
                      [r.to_dict() for r in seen], broken, "regressed" if broken else "clean", self.usage.to_dict(),

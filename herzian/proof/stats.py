@@ -45,3 +45,15 @@ def paired_risk_difference(a: dict[int, bool], b: dict[int, bool], n_boot: int =
 def discordant(a: dict[int, bool], b: dict[int, bool]) -> tuple[int, int]:
     keys = set(a) & set(b)
     return sum(1 for k in keys if a[k] and not b[k]), sum(1 for k in keys if b[k] and not a[k])
+
+
+def wilson(passed: int, n: int, z: float = 1.96) -> tuple[float, float]:
+    """95% Wilson score interval for passed/n (honest at small n and at 0 or n). Moved from the retired Proof/."""
+    import math
+    if n <= 0:
+        return (0.0, 1.0)
+    p = passed / n
+    d = 1 + z * z / n
+    centre = (p + z * z / (2 * n)) / d
+    half = z * math.sqrt(p * (1 - p) / n + z * z / (4 * n * n)) / d
+    return (max(0.0, centre - half), min(1.0, centre + half))

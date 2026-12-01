@@ -8,7 +8,7 @@ import tempfile
 import time
 
 from Core.paths import ROOT
-from Proof.run import commit
+from .vcs import commit
 
 from ..core.internal import CortexInternal
 from ..gym.theme import make_task

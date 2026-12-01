@@ -12,7 +12,7 @@ import os
 import sys
 import tempfile
 
-from Proof.run import commit
+from .vcs import commit
 
 from .experiment import EXPERIMENTS, Arm, cortex_named, family, load_prereg, pending, read_rows, render, \
     stage_a, write_prereg

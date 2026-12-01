@@ -1,7 +1,7 @@
 """PROOF_CODE.md: what the run shows, and what it does not."""
 from __future__ import annotations
 
-from Proof.stats import wilson
+from .stats import wilson
 
 from .stats import ALPHA, BOOTSTRAP, discordant, holm, mcnemar_one_sided, paired_risk_difference
 from .trial import CONTESTANTS
