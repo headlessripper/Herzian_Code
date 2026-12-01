@@ -45,6 +45,24 @@ def _resolve(mod: str, rel_from: str, level: int, files: set[str]) -> str | None
     return None
 
 
+def _sig(node) -> str:
+    if isinstance(node, ast.ClassDef):
+        return "class(" + ", ".join(ast.unparse(b) for b in node.bases)[:120] + ")"
+    a = node.args
+    names = [x.arg for x in a.posonlyargs + a.args if x.arg not in ("self", "cls")]
+    if a.vararg:
+        names.append("*" + a.vararg.arg)
+    names += [x.arg for x in a.kwonlyargs]
+    if a.kwarg:
+        names.append("**" + a.kwarg.arg)
+    return "(" + ", ".join(names)[:160] + ")"
+
+
+def _doc(node) -> str:
+    d = ast.get_docstring(node) or ""
+    return d.strip().splitlines()[0][:200] if d.strip() else ""
+
+
 class CodeIndexer:
     def __init__(self, onto: Ontology):
         self.o = onto
@@ -116,20 +134,21 @@ class CodeIndexer:
         for node in tree.body:
             if isinstance(node, ast.ClassDef):
                 cname = f"{rel}::{node.name}"
-                self.o.add(cname, "software.Class", project, {"file": rel, "line": node.lineno}, "code")
+                self.o.add(cname, "software.Class", project, {"file": rel, "line": node.lineno, "sig": _sig(node),
+                                                              "doc": _doc(node)}, "code")
                 self.o.relate(rel, "defines", cname, project, source="code")
                 for sub in node.body:
                     if isinstance(sub, (ast.FunctionDef, ast.AsyncFunctionDef)):
                         mname = f"{cname}.{sub.name}"
                         t = "software.Test" if typ == "software.TestFile" and sub.name.startswith("test") else "software.Method"
-                        self.o.add(mname, t, project, {"file": rel, "line": sub.lineno}, "code")
+                        self.o.add(mname, t, project, {"file": rel, "line": sub.lineno, "sig": _sig(sub), "doc": _doc(sub)}, "code")
                         self.o.relate(rel, "defines", mname, project, source="code")
                         if t == "software.Method":
                             self.o.relate(mname, "member_of", cname, project, source="code")
             elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 fname = f"{rel}::{node.name}"
                 t = "software.Test" if typ == "software.TestFile" and node.name.startswith("test") else "software.Function"
-                self.o.add(fname, t, project, {"file": rel, "line": node.lineno}, "code")
+                self.o.add(fname, t, project, {"file": rel, "line": node.lineno, "sig": _sig(node), "doc": _doc(node)}, "code")
                 self.o.relate(rel, "defines", fname, project, source="code")
 
     # ---- pass 2: relations between entities (after every module of the batch exists) -------------

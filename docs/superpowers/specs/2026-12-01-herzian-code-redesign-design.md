@@ -480,6 +480,16 @@ Cognitive Data Fabric + LLM boundary (pull-based context); model router + first 
 code-entity population; retire Emotion/Motivation/Language; consolidate Executive/Self; one mind;
 agent orchestration (isolated, async, task graph).
 
+**Built (2026-12-01):** rename to `herzian`; legacy mind and drives retired; ontology v1
+(`herzian/ontology`, `knowledge` tool); fabric + pull-based context (`core/fabric.py`); agent
+worktrees with three-way merge-back and `after=` dependencies; model router (`herzian/models`:
+roles summarize/review/extract/embed_code over specialist server → internal model → none, with
+stats; `python -m herzian.models status`), compaction summaries and an independent diff review by
+a specialist, semantic `code_search`, `tools/specialist_server.py` (GPU only when VRAM allows),
+and the Needle 3 fine-tune pipeline (`python -m herzian.models.needle_tune train`) feeding a tuned
+router judge. Not yet run: the Needle fine-tune itself (needs `cactus-compute[train]`) and the
+specialist GGUFs (download LFM2.5-350M and Qwen3-Embedding-0.6B into `models/`).
+
 ### P2 — Long sessions and universality
 
 Persistent jobs with checkpoints, context rollover and cross-model resume; instrument registry;

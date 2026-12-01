@@ -40,7 +40,7 @@ CONVERSE_TOOL_CHARS = setting("ALPHA_AC_CONVERSE_TOOL_CHARS", 6000, "Characters 
 # What a conversation turn may use: reading the project, recalling, and handing work to a job.
 CONVERSE_TOOLS = ("read_file", "list_files", "glob", "grep", "outline", "find_symbol", "find_references", "read_readme",
                   "tree", "file_info", "imports_of", "importers_of", "markdown_outline", "view_image", "recall", "knowledge",
-                  "start_job")
+                  "code_search", "start_job")
 CONVERSE_MODES = {"chat": "a conversation", "investigate": "a question about the project",
                   "plan": "planning: propose an approach and its steps, change nothing"}
 
@@ -409,6 +409,7 @@ class Session:
                 return "\n\n".join(p for p in parts if p and p != "(nothing relevant)") or "(nothing relevant)"
             self.proc.ctx.hooks["recall"] = recall
             self.proc.paused = self.pause_ev
+            self.proc.models = self.b.models
             self.proc.ask_picture = self._ask_picture
             self.proc._pool = self.b.session_pool(self)                 # agents and subagents show while they work
             self.proc.agent_profiles = self.b.agent_profiles()
@@ -570,8 +571,11 @@ class Session:
                 except Exception:
                     pass
                 ctx.hooks["knowledge"] = lambda name, ask="about": answer(onto, proj, str(name), str(ask or "about"))
+                from ..models.specialists import embed
+                from ..ontology.search import search
+                ctx.hooks["code_search"] = lambda query: search(onto, proj, str(query), lambda t: embed(self.b.models, t))
             box.loaded = [n for n in ("read_file", "list_files", "grep", "glob", "outline", "find_symbol", "read_readme",
-                                      "knowledge", "recall", "start_job") if box._ok(n)]
+                                      "knowledge", "code_search", "recall", "start_job") if box._ok(n)]
             system = render("alpha_code/converse", mode=CONVERSE_MODES.get(route.mode, "a conversation"))
             recalled = self.b.engine.guidance(text, proj, person) if self.b.settings.get("alpha.remember") is not False else ""
             instr = session_options(self.b.settings)["guidance"]

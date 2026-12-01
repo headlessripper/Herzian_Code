@@ -11,7 +11,7 @@ SHORTLIST_EXTRA = setting("ALPHA_AC_SHORTLIST_EXTRA", 4, "Tools beyond the essen
 
 # Kept first when a toolset is trimmed: the tools almost every job uses.
 ESSENTIAL = ("read_file", "edit_file", "write_file", "list_files", "grep", "glob", "run_command", "run_tests",
-             "outline", "find_symbol", "knowledge", "recall_output", "tool_search", "use_skill", "ask_user")
+             "outline", "find_symbol", "knowledge", "code_search", "recall_output", "tool_search", "use_skill", "ask_user")
 WEB = ("web_search", "browse", "browser_click", "browser_type", "browser_read", "web_fetch")
 _WEB_CUES = re.compile(r"https?://|\bwww\.|\bweb(?:site|page)?\b|\bbrowser?\b|\bonline\b|\binternet\b|\bsearch (?:the )?web\b|"
                        r"\bgoogle\b|\burl\b|\bdocs? (?:site|page)\b|\blatest version\b|\bnpm\b|\bpypi\b", re.I)

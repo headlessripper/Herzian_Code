@@ -186,6 +186,7 @@ class ObjectiveProcess:
         self.last_verification: Verification | None = None
         self.halt = ""                      # why a job stopped short of done (budget, a question, no progress)
         self.fabric = Fabric()              # typed events and numeric signals shared by the job's parts
+        self.models = None                  # the specialist model router (herzian/models); the session sets it
         self._before: dict | None = None
         self.outcome_from = outcome_from
         self.guidance = guidance            # the person's standing instructions (enabled skills)
@@ -229,6 +230,7 @@ class ObjectiveProcess:
         from .context import ContextKeeper
         window = getattr(cortex, "context_window", lambda: 32768)()
         self.keeper = ContextKeeper(window, outputs_dir, emit=lambda d: self._event("context", **d))
+        self.keeper.summarize = self._summarize
         self._install_hooks()
 
     # ---- events and journal --------------------------------------------------------------
@@ -295,6 +297,13 @@ class ObjectiveProcess:
                 return "no knowledge store in this run"
             from ..ontology.query import answer
             return answer(m.ontology, self.project, str(name), str(ask or "about"))
+
+        def code_search(query):
+            if m.ontology is None:
+                return "no knowledge store in this run"
+            from ..models.specialists import embed
+            from ..ontology.search import search
+            return search(m.ontology, self.project, str(query), lambda texts: embed(self.models, texts))
 
         def check_criteria():
             if self.verify_mode != "full":
@@ -432,7 +441,7 @@ class ObjectiveProcess:
         h.update(recall_output=recall_output, ask_for_picture=ask_for_picture, deploy_agent=deploy_agent,
                  agent_status=agent_status, wait_agent=wait_agent, stop_agent=stop_agent, use_skill=use_skill, read_skill_file=read_skill_file)
         h.update(ask_user=ask_user, recall=recall, note_decision=note_decision, note_constraint=note_constraint,
-                 predict_effects=predict_effects, check_criteria=check_criteria, knowledge=knowledge, list_agents=list_agents,
+                 predict_effects=predict_effects, check_criteria=check_criteria, knowledge=knowledge, code_search=code_search, list_agents=list_agents,
                  delegate=delegate, spawn_subagent=spawn_subagent)
 
     # ---- the tool loop ---------------------------------------------------------------
@@ -666,11 +675,32 @@ class ObjectiveProcess:
             return f"step limit reached ({self.steps} model calls)"
         return ""
 
+    def _summarize(self, text: str) -> str | None:
+        """Compaction's summary of the work so far, by a specialist model (never the primary LLM)."""
+        from ..models.specialists import summarize
+        return summarize(self.models, text, self.objective.statement)
+
+    def _specialist_review(self, changed: list[str]) -> str:
+        """An independent read of the diff by a specialist model: findings only, as structured lines."""
+        if self.models is None or self._before is None:
+            return ""
+        from ..models.specialists import review_diff
+        now = {p: t for p, t in self.ws.snapshot().items() if p in changed}
+        diff = unified({p: self._before.get(p, "") for p in changed}, {p: now.get(p, "") for p in changed})
+        found = review_diff(self.models, self.objective.statement, diff)
+        if found is None:
+            return ""
+        self._event("review", findings=[f.__dict__ for f in found])
+        if not found:
+            return "Independent review by a specialist model: no defects found."
+        return "Independent review by a specialist model (check each; it can be wrong):" + "".join(
+            chr(10) + f.render() for f in found)
+
     def _review_prompt(self, changed: list[str], matched: list, strategy: str, ver: Verification) -> str:
         checks = [l.content.get("check", "") for l in matched if l.content.get("check")]
         fore = self.imagination.foresee(changed, [], [s for p in self._procs for s in p.steps])
         review = render("alpha_code/review_lessons", checks="; ".join(checks)) if checks else msg("alpha_code/review")
-        tail = [fore.render() if self.organs.imagination else "", strategy_text(strategy),
+        tail = [fore.render() if self.organs.imagination else "", strategy_text(strategy), self._specialist_review(changed),
                 "Verification of your change so far:\n" + ver.render()[-2000:]]
         return review + "".join("\n" + t for t in tail if t)
 

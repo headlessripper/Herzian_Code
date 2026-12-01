@@ -112,6 +112,10 @@ class Backend:
         self.tasks = TaskRegistry(self._p("tasks.json"), lambda: self.emit({"type": "tasks.changed"}))
         self.profiles = ModelProfiles(self._p("model_profiles.json"))
         self.router = Router(cache_dir=self._p("router"))       # Needle 3 loads in warm(); rules until then
+        from ..models import build_models
+        self.models = build_models(self.home, internal=self.internal,
+                                   needle=lambda: self.router._vote.embedder if self.router._vote is not None else None,
+                                   graph_embedder=self.mind.lessons.embedder)
         self._load_sessions()
         self.engine = Engine(self.home, self.mind.lessons.embedder)
         self.forge = Forge(self)

@@ -906,6 +906,9 @@ def _catalog() -> list[Tool]:
           _p(name="a file path, class or function name, or a type for ask=list",
              ask="about | dependents | dependencies | tests | callers | callees | members | list | check"),
           ["name"], "read", _hook("knowledge"), "alpha", core=True),
+        T("code_search", "Find code by meaning, not by exact text: 'where do we retry failed requests'. Ranks the project's "
+          "classes and functions by similarity (an embedding model, no LLM call).", _p(query="what the code does"),
+          ["query"], "read", _hook("code_search"), "alpha", core=True),
         T("predict_effects", "Predict which files and tests a change to a file will affect.", _p(path="file you will change"), ["path"], "read", _hook("predict_effects"), "alpha", core=True),
         T("ask_for_picture", "Ask the person for a picture you need to see: a screenshot of their screen or a window, or a camera photo (a whiteboard, a device, a sketch). They choose what to send; you see it on your next step.",
           _p(kind="screenshot or camera", why="what you need to see and why"), ["why"], "read", _hook("ask_for_picture"), "alpha"),

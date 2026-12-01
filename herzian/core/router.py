@@ -32,6 +32,9 @@ ROUTER_MIN_MARGIN = setting("ALPHA_AC_ROUTER_MIN_MARGIN", 0.15,
 ROUTER_K = setting("ALPHA_AC_ROUTER_K", 7, "Nearest labelled examples the embedding vote uses.")
 ROUTER_CHARS = setting("ALPHA_AC_ROUTER_CHARS", 600, "Characters of the message (and the previous reply) the router reads.")
 NEEDLE_WEIGHTS = setting("ALPHA_AC_NEEDLE_WEIGHTS", "", "Needle 3 .cact weights file ('' = Cactus's own download).")
+NEEDLE_ROUTER_WEIGHTS = setting("ALPHA_AC_NEEDLE_ROUTER_WEIGHTS", "",
+                                "A Needle 3 .cact fine-tuned to route (herzian/models/needle_tune.py); '' = not used.")
+NEEDLE_ROUTER_MIN_CONF = setting("ALPHA_AC_NEEDLE_ROUTER_MIN_CONF", 0.6, "Least confidence of the tuned Needle router for it to decide.")
 
 MODES = ("chat", "investigate", "plan", "execute")
 DATA = Path(__file__).with_name("router_data.jsonl")
@@ -203,8 +206,29 @@ class EmbeddingVote:
         return ranked[0][0], ranked[0][1] - ranked[1][1], share
 
 
+class NeedleClassifier:
+    """The fine-tuned Needle 3 routing as a tool call: four route tools, one call back."""
+
+    def __init__(self, weights: str):
+        os.environ["CACTUS_TELEMETRY"] = "0"
+        import cactus
+        from ..models.needle_tune import ROUTE_TOOLS
+        self._lock = threading.Lock()
+        tools = [{"type": "function", "function": t} for t in ROUTE_TOOLS]
+        self.agent = cactus.Cactus(tools=tools, weights=weights, stateless=True)
+
+    def classify(self, text: str, prev: str = "") -> tuple[str, float]:
+        from ..models.needle_tune import query_text
+        with self._lock:
+            r = self.agent.complete(query_text(" ".join(text.split())[:int(ROUTER_CHARS)], prev), max_new_tokens=48)
+        calls = r.get("function_calls") or []
+        name = calls[0].get("name") if calls else ""
+        conf = r.get("confidence")
+        return (name if name in MODES else "", 0.7 if conf is None else float(conf))   # local tunes have no confidence head
+
+
 class Router:
-    """rules first; the embedding vote where the rules are unsure. Never raises."""
+    """rules first; then the tuned Needle classifier (when configured), then the embedding vote. Never raises."""
 
     def __init__(self, mode: str | None = None, cache_dir: str | None = None, embedder=None):
         self.mode = (mode or ROUTER).lower()
@@ -214,9 +238,15 @@ class Router:
         self._tried = False
         self._lock = threading.Lock()
         self.error = ""
+        self._clf: NeedleClassifier | None = None
 
     def warm(self) -> None:
         """Load Needle 3 and the example embeddings (seconds the first time); safe to call in a thread."""
+        if self.mode == "auto" and NEEDLE_ROUTER_WEIGHTS:
+            try:
+                self._clf = NeedleClassifier(NEEDLE_ROUTER_WEIGHTS)
+            except Exception as e:
+                self.error = f"tuned router: {type(e).__name__}: {e}"
         self._voter()
 
     def _voter(self) -> EmbeddingVote | None:
@@ -237,6 +267,16 @@ class Router:
         r = rules(text, prev)
         if r.confidence >= float(ROUTER_RULE_STRONG):
             return r
+        clf = self._clf
+        if clf is not None:
+            try:
+                mode, conf = clf.classify(text, prev)
+                if mode and conf >= float(NEEDLE_ROUTER_MIN_CONF):
+                    if mode == "execute" and r.mode != "execute" and conf < 0.85:
+                        return Route("investigate", conf, "needle-tuned", "leans to work; looking first")
+                    return Route(mode, conf, "needle-tuned", "fine-tuned Needle 3")
+            except Exception as e:
+                self.error = f"{type(e).__name__}: {e}"
         v = self._vote                    # only once warm() has loaded it: a message never waits on Needle's boot
         if v is not None:
             try:

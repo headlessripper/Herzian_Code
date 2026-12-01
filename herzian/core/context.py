@@ -155,6 +155,14 @@ class ContextKeeper:
                                      + "".join(f"\n-> {tc['function']['name']}({tc['function'].get('arguments', '')[:300]})"
                                                for tc in m.get("tool_calls") or [])
                                      for m in middle))
+        summary = None
+        if getattr(self, "summarize", None) is not None:      # a specialist's summary of what is compacted away
+            try:
+                summary = self.summarize(self.recall(oid))
+            except Exception:
+                summary = None
+        if summary:
+            progress = progress + chr(10) + chr(10) + "Summary of the earlier work (by a specialist model):" + chr(10) + summary
         note = {"role": "user", "content": (
             f"(Context compacted to stay inside the window. What happened so far, from Alpha's own record; the "
             f"full earlier conversation is saved as {oid} — recall_output({oid}) — and every tool result keeps "
