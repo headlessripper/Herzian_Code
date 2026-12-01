@@ -29,7 +29,7 @@ SESSION_MAX_MINUTES = setting("ALPHA_AC_SESSION_MAX_MINUTES", 240, "Minutes one 
 TERM_HISTORY = setting("ALPHA_AC_TERM_HISTORY", 200, "Alpha's commands one session's Terminal pane keeps (oldest drop first).")
 TERM_OUTPUT_CHARS = setting("ALPHA_AC_TERM_OUTPUT_CHARS", 20000, "Characters of one command's output the Terminal pane keeps.")
 TERM_TOOLS = ("run_command", "run_tests")
-HISTORY_CHARS = setting("ALPHA_AC_HISTORY_CHARS", 6000, "Characters of the session's earlier conversation a new run starts with.")
+HISTORY_CHARS = setting("ALPHA_AC_HISTORY_CHARS", 2500, "Characters of the session's earlier conversation a new job starts with (older turns: recall).")
 ASK_TIMEOUT_S = setting("ALPHA_AC_ASK_TIMEOUT_S", 3600.0, "Seconds Alpha waits for the person to answer a permission ask.")
 GUIDANCE_CHARS = setting("ALPHA_AC_GUIDANCE_CHARS", 8000,
                          "Characters of guidance (the person's instructions, skills, recalled memory, app guide) a job's prompt carries.")
@@ -373,7 +373,8 @@ class Session:
             self.limits = {"max_steps": opts["max_steps"], "max_minutes": opts["max_minutes"]}
             self.gate.set_command_rules(st.get("code.allowedCommands"), st.get("code.alwaysAsk"))
             # Perceive: what this job brings to Alpha's mind goes into the harness's guidance.
-            recalled = self.b.engine.guidance(self.objective_text, os.path.basename(self.project), self.b.memory_person(self)) \
+            # Pull, not push: a one-line pointer; the memories themselves come through the recall tool.
+            recalled = self.b.engine.headline(self.objective_text, os.path.basename(self.project), self.b.memory_person(self)) \
                 if opts["recall"] != "none" else ""
             try:
                 window = int(cortex.context_window())
@@ -400,6 +401,13 @@ class Session:
             mid = cortex.model_id
             self.proc.on_tool_call = lambda name, ok, err: self.b.profiles.record(mid, ok, err)
             ws.touched.update(getattr(self, "touched", None) or {})     # Changes keeps every run's edits
+            own_recall = self.proc.ctx.hooks.get("recall")
+            proj, person = os.path.basename(self.project), self.b.memory_person(self)
+
+            def recall(query, _own=own_recall):              # project memory + AlphaMind's graph memory, on demand
+                parts = [_own(query) if _own else "", self.b.engine.guidance(str(query), proj, person)]
+                return "\n\n".join(p for p in parts if p and p != "(nothing relevant)") or "(nothing relevant)"
+            self.proc.ctx.hooks["recall"] = recall
             self.proc.paused = self.pause_ev
             self.proc.ask_picture = self._ask_picture
             self.proc._pool = self.b.session_pool(self)                 # agents and subagents show while they work

@@ -44,6 +44,7 @@ from ..organs.plasticity import LessonStore, Plasticity, discrepancy
 from ..organs.self import Identity, SelfModel, task_type
 from ..organs.world import WorldModel, mechanisms
 from .internal import InternalModel
+from .fabric import Fabric
 from .verify import Verification, Verifier
 from ..ontology import Ontology
 
@@ -184,6 +185,7 @@ class ObjectiveProcess:
         self.verifier: Verifier | None = None
         self.last_verification: Verification | None = None
         self.halt = ""                      # why a job stopped short of done (budget, a question, no progress)
+        self.fabric = Fabric()              # typed events and numeric signals shared by the job's parts
         self._before: dict | None = None
         self.outcome_from = outcome_from
         self.guidance = guidance            # the person's standing instructions (enabled skills)
@@ -231,6 +233,7 @@ class ObjectiveProcess:
 
     # ---- events and journal --------------------------------------------------------------
     def _event(self, kind: str, **body) -> None:
+        self.fabric.publish(kind, **body)              # typed, in-process; the UI stream is one subscriber
         self.emit(Event(kind, self.objective.id, body))
 
     def inner(self) -> tuple[float, float]:
@@ -239,6 +242,8 @@ class ObjectiveProcess:
 
     def _felt(self) -> None:
         v, a = self.inner()
+        self.fabric.signal("health", v)
+        self.fabric.signal("risk", a)
         self._event("signals", health=v, risk=a)
 
     def _jot(self, action_id: str, kind: str, status: str, **detail) -> None:
@@ -523,7 +528,21 @@ class ObjectiveProcess:
             s = self.health.register(True, not r.failed and not r.timed_out, 1.0)
             self.risk.update(s)
             self._felt()
+        out += self._caution(call, target, status)
         return out
+
+    def _caution(self, call: ToolCall, target: str, status: str) -> str:
+        """AlphaMind speaks only when a signal crosses its threshold: a structured one-liner on the tool
+        result, once per file, instead of standing prose in every prompt (spec §3.5)."""
+        if status != "done" or call.name not in ("write_file", "edit_file") or not self.predictions:
+            return ""
+        p = self.predictions[-1]
+        if p.path != target or not p.hazards:
+            return ""
+        level = min(1.0, 0.35 * len(p.hazards) + (0.3 if self.health.negative_run >= 2 else 0.0) + 0.2 * self.risk.level)
+        self.fabric.signal("hazard:" + target, level)
+        tests = (" Affected tests: " + ", ".join(p.tests[:5]) + ".") if p.tests else ""
+        return self.fabric.note_for("hazard:" + target, f"caution on {target}: {p.hazards[0][:300]}{tests}", level)
 
     def _repeat_check(self, call: ToolCall, out: str) -> str:
         """The same error coming back means the approach is wrong, not unlucky: say so to the

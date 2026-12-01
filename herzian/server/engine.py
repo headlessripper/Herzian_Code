@@ -114,6 +114,15 @@ class Engine:
         lines += [f"- {m}" for m in r["memories"]]
         return "\n".join(lines)
 
+    def headline(self, objective: str, project: str, person: str | None = None) -> str:
+        """Pull, not push: one line naming what memory holds on this, so the model can call recall."""
+        r = self.recall(f"{project} {objective}", person)
+        if not r["concepts"] and not r["memories"]:
+            return ""
+        about = ", ".join(r["concepts"][:6]) or "this"
+        return (f"Memory holds {len(r['memories'])} related item(s) about {about}. "
+                "Call recall with a query to read them before relying on them.")
+
     # ---- reflect ------------------------------------------------------------------------------
     def experience(self, objective: str, project: str, status: str, detail: str = "", tools: list[str] | None = None,
                    person: str = "", session: str = "", inner=None) -> dict | None:
