@@ -1,0 +1,16 @@
+# Source is LF everywhere (CLAUDE.md); Windows checkouts must not flip it.
+* text=auto eol=lf
+*.png binary
+*.jpg binary
+*.ico binary
+*.icns binary
+*.gguf binary
+*.sqlite binary
+*.pt binary
+*.npy binary
+*.npz binary
+*.pdf binary
+*.zip binary
+*.exe binary
+*.dll binary
+*.cact binary

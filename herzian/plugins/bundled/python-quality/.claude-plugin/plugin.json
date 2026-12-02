@@ -1,0 +1,7 @@
+{
+  "name": "python-quality",
+  "displayName": "Python quality",
+  "description": "Type hints, ruff and mypy before calling work done.",
+  "version": "1.0.0",
+  "license": "MIT"
+}

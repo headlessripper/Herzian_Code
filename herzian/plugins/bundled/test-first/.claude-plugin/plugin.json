@@ -1,0 +1,7 @@
+{
+  "name": "test-first",
+  "displayName": "Test first",
+  "description": "Write the failing test before the fix; never weaken a test to pass.",
+  "version": "1.0.0",
+  "license": "MIT"
+}

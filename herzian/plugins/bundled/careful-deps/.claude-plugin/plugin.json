@@ -1,0 +1,7 @@
+{
+  "name": "careful-deps",
+  "displayName": "Careful dependencies",
+  "description": "No new dependency without saying why and pinning it.",
+  "version": "1.0.0",
+  "license": "MIT"
+}

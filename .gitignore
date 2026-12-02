@@ -87,3 +87,7 @@ build_sidecar.log
 /checkpoints/
 state/alpha_code/needle/*.safetensors
 state/alpha_code/needle/*.jsonl
+
+# Bundled plugin manifests ship with the app (the *.json rule above would hide them)
+!herzian/plugins/bundled/**/.claude-plugin/
+!herzian/plugins/bundled/**/*.json

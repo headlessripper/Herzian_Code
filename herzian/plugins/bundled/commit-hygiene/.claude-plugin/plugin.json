@@ -1,0 +1,7 @@
+{
+  "name": "commit-hygiene",
+  "displayName": "Commit hygiene",
+  "description": "Small commits with clear messages and LF line endings.",
+  "version": "1.0.0",
+  "license": "MIT"
+}

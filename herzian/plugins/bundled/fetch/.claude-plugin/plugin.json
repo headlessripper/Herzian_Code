@@ -1,0 +1,7 @@
+{
+  "name": "fetch",
+  "displayName": "Web fetch (MCP)",
+  "description": "The reference MCP fetch server: read any web page as markdown. Needs uv.",
+  "version": "1.0.0",
+  "license": "MIT"
+}

@@ -1,0 +1,7 @@
+{
+  "name": "memory-graph",
+  "displayName": "Knowledge graph (MCP)",
+  "description": "The reference MCP memory server: a local knowledge graph. Needs Node.",
+  "version": "1.0.0",
+  "license": "MIT"
+}
