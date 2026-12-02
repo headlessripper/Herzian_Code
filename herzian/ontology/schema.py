@@ -3,8 +3,12 @@
 Three layers: an upper ontology shared by every domain, domain ontologies (software first), and the
 operational ontology of Herzian itself. Types are dotted names; a type's parent makes `is_a`
 transitive. Relations carry a domain and range (checked with `is_a`) and whether they are
-transitive or must stay acyclic. The schema is open: an unknown type is stored as `Entity` with
-low confidence, so new kinds of things can be recorded before they are modelled.
+transitive or must stay acyclic.
+
+What is written here is only the seed. The schema an Ontology uses is data that grows (store.py, learn.py):
+types and relations it has never seen are recorded, promoted to real types once the evidence repeats, placed
+under the parent their relations and their names point to, and relations widen their domain and range as they
+are used. The functions below take the live tables; without them they read the seed.
 """
 from __future__ import annotations
 
@@ -22,7 +26,9 @@ TYPES: dict[str, tuple[str | None, str]] = {
     "State": ("Entity", "how something is at a time"),
     "Property": ("Entity", "a quality or setting of something"),
     "Resource": ("Object", "something used to get work done"),
-    "Place": ("Entity", "where something is"),
+    "Space": ("Entity", "a region or extent"),
+    "Place": ("Space", "where something is"),
+    "Time": ("Entity", "a moment or a span of time"),
     "Person": ("Agent", "a human"),
     # software domain
     "software.Repository": ("Object", "a project folder under version control"),
@@ -36,6 +42,17 @@ TYPES: dict[str, tuple[str | None, str]] = {
     "software.Dependency": ("Resource", "an external package the code imports"),
     "software.Setting": ("Property", "a tunable the code reads"),
     "software.Failure": ("State", "a test or command failing"),
+    "software.Bug": ("State", "a defect in the code"),
+    "software.API": ("Object", "an interface others call: an HTTP endpoint, a public module surface"),
+    "software.Build": ("Process", "compiling, bundling or packaging"),
+    # 3D and CAD (the Blender environment fills these in)
+    "cad.Document": ("Object", "a 3D or CAD file"),
+    "cad.Scene": ("Object", "a scene inside a 3D document"),
+    "cad.Object": ("Object", "something placed in a scene"),
+    "cad.Camera": ("cad.Object", "a camera in a scene"),
+    "cad.Light": ("cad.Object", "a light in a scene"),
+    "cad.Mesh": ("Resource", "geometry an object shows"),
+    "cad.Material": ("Resource", "how a surface looks"),
     # Herzian's own world
     "herzian.Model": ("Agent", "a language or specialist model"),
     "herzian.Agent": ("Agent", "a worker the lead model dispatches"),
@@ -46,6 +63,10 @@ TYPES: dict[str, tuple[str | None, str]] = {
     "herzian.Job": ("Process", "a unit of work"),
     "herzian.Capability": ("Property", "something an agent, model or tool can do"),
     "herzian.Permission": ("Property", "what an action is allowed to do"),
+    "herzian.Task": ("Process", "a step of a job"),
+    "herzian.ExecutionState": ("State", "where a job or an action stands"),
+    "herzian.Episode": ("Event", "a job as it was lived"),
+    "herzian.Lesson": ("Resource", "something learned from an outcome"),
 }
 
 
@@ -74,32 +95,47 @@ RELATIONS: dict[str, Relation] = {r.name: r for r in [
     Relation("provides", "Entity", "herzian.Capability", inverse="provided_by"),
     Relation("causes", "Event", "Entity", inverse="caused_by"),
     Relation("related_to", "Entity", "Entity", inverse="related_to"),
+    Relation("offers", "herzian.Instrument", "herzian.Tool", inverse="offered_by", description="an instrument offers a tool"),
+    Relation("runs_in", "Entity", "herzian.Environment", inverse="hosts", description="acts or lives in an environment"),
+    Relation("concerns", "Entity", "Entity", inverse="concerned_in", description="a lesson or episode is about something"),
+    Relation("affects", "software.Bug", "Object", inverse="affected_by"),
+    Relation("produces", "Process", "Object", inverse="produced_by", description="a build or job makes an artifact"),
+    Relation("has_material", "cad.Object", "cad.Material", inverse="material_of"),
+    Relation("shows", "cad.Object", "cad.Mesh", inverse="shown_by"),
+    Relation("same_as", "Entity", "Entity", inverse="same_as", description="two names for one thing (entity resolution)"),
 ]}
 
 
-def ancestors(t: str) -> list[str]:
+def ancestors(t: str, types: dict | None = None) -> list[str]:
+    types = TYPES if types is None else types
     out = []
-    while t is not None and t in TYPES and t not in out:
+    while t is not None and t in types and t not in out:
         out.append(t)
-        t = TYPES[t][0]
+        t = types[t][0]
     return out
 
 
-def is_a(t: str, ancestor: str) -> bool:
-    return ancestor in ancestors(t)
+def is_a(t: str, ancestor: str, types: dict | None = None) -> bool:
+    return ancestor in ancestors(t, types)
 
 
-def known(t: str) -> bool:
-    return t in TYPES
+def known(t: str, types: dict | None = None) -> bool:
+    return t in (TYPES if types is None else types)
 
 
-def check(src_type: str, relation: str, dst_type: str) -> str:
+def common_ancestor(a: str, b: str, types: dict | None = None) -> str:
+    """The most specific type both are: what a learned relation's domain widens to."""
+    up = ancestors(b, types)
+    return next((t for t in ancestors(a, types) if t in up), "Entity")
+
+
+def check(src_type: str, relation: str, dst_type: str, types: dict | None = None, relations: dict | None = None) -> str:
     """'' when the relation fits its domain and range, else why not."""
-    r = RELATIONS.get(relation)
+    r = (RELATIONS if relations is None else relations).get(relation)
     if r is None:
         return f"unknown relation {relation}"
-    if not is_a(src_type, r.domain):
+    if not is_a(src_type, r.domain, types):
         return f"{relation} needs a {r.domain} first, not a {src_type}"
-    if not is_a(dst_type, r.range):
+    if not is_a(dst_type, r.range, types):
         return f"{relation} needs a {r.range} second, not a {dst_type}"
     return ""

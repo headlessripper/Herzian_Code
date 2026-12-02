@@ -18,7 +18,7 @@ from Core.config import setting
 from ..contract import Criterion, Objective
 from ..instruments.tools import TestRun, Workspace
 
-CRITERION_TIMEOUT_S = setting("ALPHA_AC_CRITERION_TIMEOUT_S", 120.0, "Seconds a done-when check may run.")
+CRITERION_TIMEOUT_S = setting("HERZIAN_CRITERION_TIMEOUT_S", 120.0, "Seconds a done-when check may run.")
 
 
 # ---- Goals --------------------------------------------------------------------------------

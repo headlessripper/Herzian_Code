@@ -10,8 +10,8 @@ from __future__ import annotations
 
 from Core.config import setting
 
-MODELS_TIMEOUT_S = setting("ALPHA_AC_MODELS_TIMEOUT_S", 15.0, "Seconds a provider's model list may take.")
-MODELS_MAX = setting("ALPHA_AC_MODELS_MAX", 400, "Models listed per provider at most.")
+MODELS_TIMEOUT_S = setting("HERZIAN_MODELS_TIMEOUT_S", 15.0, "Seconds a provider's model list may take.")
+MODELS_MAX = setting("HERZIAN_MODELS_MAX", 400, "Models listed per provider at most.")
 
 INFO: dict[str, dict] = {
     # ---- local ----------------------------------------------------------------------------------

@@ -17,7 +17,7 @@ from Core.config import setting
 from ..instruments.tools import Workspace
 from .store import load_json, save_json
 
-PREDICTION_LOG = setting("ALPHA_AC_PREDICTION_LOG", 200, "Past predictions the world model keeps for calibration.")
+PREDICTION_LOG = setting("HERZIAN_PREDICTION_LOG", 200, "Past predictions the world model keeps for calibration.")
 
 
 @dataclass

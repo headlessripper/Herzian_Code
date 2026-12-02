@@ -665,3 +665,29 @@ button.proj { flex-direction: row; align-items: center; gap: 10px; min-width: 0;
 .cam-foot { gap: 8px; align-items: center; }
 
 .clone-form { gap: 8px; padding: 10px; border: 1px solid var(--line); border-radius: 12px; background: var(--raised); }
+
+/* Settings > Appearance > Density: Compact tightens rows, bars and the conversation. */
+html[data-density="compact"] .si, html[data-density="compact"] .mi { padding-top: 5px; padding-bottom: 5px; }
+html[data-density="compact"] .proj, html[data-density="compact"] .li, html[data-density="compact"] .file { padding-top: 6px; padding-bottom: 6px; }
+html[data-density="compact"] .top, html[data-density="compact"] .mhead { height: 52px; }
+html[data-density="compact"] .btn, html[data-density="compact"] .pill { height: 30px; }
+html[data-density="compact"] .chip { height: 28px; }
+html[data-density="compact"] .field { height: 30px; }
+html[data-density="compact"] .convo { padding-top: 14px; }
+html[data-density="compact"] .mission { margin-top: 12px; }
+html[data-density="compact"] .composer { padding: 10px; }
+html[data-density="compact"] .cwrap { padding-bottom: 12px; }
+html[data-density="compact"] .sec { padding: 12px 0; }
+html[data-density="compact"] .sr { padding: 4px 0; }
+html[data-density="compact"] .side { padding-top: 12px; }
+
+/* Chat layout: no mission or dock; the conversation sits centred at reading width. */
+.session-main.chat-mode .convo, .session-main.chat-mode .cwrap { width: 100%; max-width: min(860px, 100%); margin-left: auto; margin-right: auto; }
+
+/* First-run welcome */
+.welcome { width: min(480px, calc(100vw - 32px)); display: flex; flex-direction: column; gap: 12px; }
+.welcome-f { display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: var(--text-2); }
+.welcome-f .field { width: 100%; }
+.welcome-me { width: 44px; height: 44px; font-size: 16px; flex: none; display: inline-grid; place-items: center; }
+.swatch { width: 22px; height: 22px; border-radius: 50%; border: 2px solid transparent; cursor: pointer; padding: 0; }
+.swatch.on { border-color: var(--text); }

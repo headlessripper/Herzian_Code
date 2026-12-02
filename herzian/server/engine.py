@@ -22,13 +22,13 @@ from Core.config import setting
 
 log = logging.getLogger("alpha.code.engine")
 
-RECALL_CONCEPTS = setting("ALPHA_AC_ENGINE_RECALL_CONCEPTS", 8, "Concepts from Alpha's graph memory a job's guidance names.")
-RECALL_MEMORIES = setting("ALPHA_AC_ENGINE_RECALL_MEMORIES", 5, "Memories from Alpha's graph memory a job's guidance quotes.")
-RECALL_MIN_SIM = setting("ALPHA_AC_ENGINE_RECALL_MIN_SIM", 0.2, "Least match to the objective for a graph memory to be quoted.")
-GRAPH_CONCEPTS = setting("ALPHA_AC_ENGINE_GRAPH_CONCEPTS", 400, "Most concepts of the graph memory the memory canvas draws.")
-CYCLES_KEPT = setting("ALPHA_AC_ENGINE_CYCLES_KEPT", 30, "Recent job reflections the mind readout keeps.")
-SLEEP_DECAY = setting("ALPHA_AC_ENGINE_SLEEP_DECAY", 0.97, "Per-sleep link decay of the graph memory.")
-SLEEP_FLOOR = setting("ALPHA_AC_ENGINE_SLEEP_FLOOR", 0.05, "Link weight below which sleep prunes a link.")
+RECALL_CONCEPTS = setting("HERZIAN_ENGINE_RECALL_CONCEPTS", 8, "Concepts from Alpha's graph memory a job's guidance names.")
+RECALL_MEMORIES = setting("HERZIAN_ENGINE_RECALL_MEMORIES", 5, "Memories from Alpha's graph memory a job's guidance quotes.")
+RECALL_MIN_SIM = setting("HERZIAN_ENGINE_RECALL_MIN_SIM", 0.2, "Least match to the objective for a graph memory to be quoted.")
+GRAPH_CONCEPTS = setting("HERZIAN_ENGINE_GRAPH_CONCEPTS", 400, "Most concepts of the graph memory the memory canvas draws.")
+CYCLES_KEPT = setting("HERZIAN_ENGINE_CYCLES_KEPT", 30, "Recent job reflections the mind readout keeps.")
+SLEEP_DECAY = setting("HERZIAN_ENGINE_SLEEP_DECAY", 0.97, "Per-sleep link decay of the graph memory.")
+SLEEP_FLOOR = setting("HERZIAN_ENGINE_SLEEP_FLOOR", 0.05, "Link weight below which sleep prunes a link.")
 
 OUTCOME = {"done": "assisted", "review": "review_pending", "failed": "code_task_failed", "idle": "paused"}
 _WORD = re.compile(r"[A-Za-z_][A-Za-z0-9_.-]{2,}")

@@ -44,6 +44,11 @@ export const useSessions = create<SessionsState>((set, get) => ({
         if (o) set({ open: { ...open, [e.sessionId]: { ...o, mission: e.mission } } });
         return;
       }
+      case "route": {
+        const o = open[e.sessionId];
+        if (o) set({ open: { ...open, [e.sessionId]: { ...o, mission: { ...o.mission, route: e.route }, worked: o.worked || e.route.mode === "execute" } } });
+        return;
+      }
       case "context": {
         const o = open[e.sessionId];
         if (o) set({ open: { ...open, [e.sessionId]: { ...o, context: e.context } } });

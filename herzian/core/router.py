@@ -24,17 +24,17 @@ from pathlib import Path
 
 from Core.config import setting
 
-ROUTER = setting("ALPHA_AC_ROUTER", "auto",
+ROUTER = setting("HERZIAN_ROUTER", "auto",
                  "Chat-vs-work router: auto (rules + Needle 3 embeddings), rules, or off (every message starts a job).")
-ROUTER_RULE_STRONG = setting("ALPHA_AC_ROUTER_RULE_STRONG", 0.8, "Rule strength at or above which the rules decide alone.")
-ROUTER_MIN_MARGIN = setting("ALPHA_AC_ROUTER_MIN_MARGIN", 0.15,
+ROUTER_RULE_STRONG = setting("HERZIAN_ROUTER_RULE_STRONG", 0.8, "Rule strength at or above which the rules decide alone.")
+ROUTER_MIN_MARGIN = setting("HERZIAN_ROUTER_MIN_MARGIN", 0.15,
                             "Least lead of the embedding vote's winner over the runner-up for it to decide.")
-ROUTER_K = setting("ALPHA_AC_ROUTER_K", 7, "Nearest labelled examples the embedding vote uses.")
-ROUTER_CHARS = setting("ALPHA_AC_ROUTER_CHARS", 600, "Characters of the message (and the previous reply) the router reads.")
-NEEDLE_WEIGHTS = setting("ALPHA_AC_NEEDLE_WEIGHTS", "", "Needle 3 .cact weights file ('' = Cactus's own download).")
-NEEDLE_ROUTER_WEIGHTS = setting("ALPHA_AC_NEEDLE_ROUTER_WEIGHTS", "",
+ROUTER_K = setting("HERZIAN_ROUTER_K", 7, "Nearest labelled examples the embedding vote uses.")
+ROUTER_CHARS = setting("HERZIAN_ROUTER_CHARS", 600, "Characters of the message (and the previous reply) the router reads.")
+NEEDLE_WEIGHTS = setting("HERZIAN_NEEDLE_WEIGHTS", "", "Needle 3 .cact weights file ('' = Cactus's own download).")
+NEEDLE_ROUTER_WEIGHTS = setting("HERZIAN_NEEDLE_ROUTER_WEIGHTS", "",
                                 "A Needle 3 .cact fine-tuned to route (herzian/models/needle_tune.py); '' = not used.")
-NEEDLE_ROUTER_MIN_CONF = setting("ALPHA_AC_NEEDLE_ROUTER_MIN_CONF", 0.6, "Least confidence of the tuned Needle router for it to decide.")
+NEEDLE_ROUTER_MIN_CONF = setting("HERZIAN_NEEDLE_ROUTER_MIN_CONF", 0.6, "Least confidence of the tuned Needle router for it to decide.")
 
 MODES = ("chat", "investigate", "plan", "execute")
 DATA = Path(__file__).with_name("router_data.jsonl")

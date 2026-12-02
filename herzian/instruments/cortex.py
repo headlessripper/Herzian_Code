@@ -34,21 +34,23 @@ def _one_system_first(messages):
     rest = [m for m in messages if m.get("role") != "system"]
     return ([{"role": "system", "content": "\n\n".join(s for s in system if s)}] if system else []) + rest
 
-MAX_TOKENS = setting("ALPHA_AC_MAX_TOKENS", 4096, "Reply token budget per cortex call in Herzian Code (a whole file written in one tool call must fit).")
-TEMPERATURE = setting("ALPHA_AC_TEMPERATURE", 0.2, "Sampling temperature for Herzian Code's cortex calls.")
-TOOL_MODE = setting("ALPHA_AC_TOOL_MODE", "native",
-                    "How the OpenAI-compatible cortex gets tools: native (in the API) or prompted (in the text).")
-MIN_REPLY_TOKENS = setting("ALPHA_AC_MIN_REPLY_TOKENS", 0,
+MAX_TOKENS = setting("HERZIAN_MAX_TOKENS", 4096, "Reply token budget per cortex call in Herzian Code (a whole file written in one tool call must fit).")
+TEMPERATURE = setting("HERZIAN_TEMPERATURE", 0.2, "Sampling temperature for Herzian Code's cortex calls.")
+TOOL_MODE = setting("HERZIAN_TOOL_MODE", "auto",
+                    "How the OpenAI-compatible cortex gets tools: auto (chosen per model from its chat template), native (in the API) or prompted (in the text).")
+MIN_REPLY_TOKENS = setting("HERZIAN_MIN_REPLY_TOKENS", 0,
                            "Floor on the reply token budget, for reasoning models that think before they answer.")
-ANTHROPIC_MODEL = setting("ALPHA_AC_ANTHROPIC_MODEL", "claude-opus-5-5",
+ANTHROPIC_MODEL = setting("HERZIAN_ANTHROPIC_MODEL", "claude-opus-5-5",
                           "Default Claude model when the person connects an Anthropic key.")
-GOOGLE_MODEL = setting("ALPHA_AC_GOOGLE_MODEL", "gemini-2.5-pro",
+GOOGLE_MODEL = setting("HERZIAN_GOOGLE_MODEL", "gemini-2.5-pro",
                        "Default Gemini model when the person connects a Google key.")
-GOOGLE_URL = setting("ALPHA_AC_GOOGLE_URL", "https://generativelanguage.googleapis.com/v1beta",
+GOOGLE_URL = setting("HERZIAN_GOOGLE_URL", "https://generativelanguage.googleapis.com/v1beta",
                      "Base URL of the Gemini REST API.")
 
-REASONING_EFFORT = setting("ALPHA_AC_REASONING_EFFORT", "low", "Reasoning effort asked of local models that take one (gpt-oss): low, medium or high.")
-DEFAULT_WINDOW = setting("ALPHA_AC_DEFAULT_CONTEXT", 32768, "Context window assumed when a model does not say its own.")
+REASONING_EFFORT = setting("HERZIAN_REASONING_EFFORT", "low", "Reasoning effort asked of local models that take one (gpt-oss): low, medium or high.")
+DEFAULT_WINDOW = setting("HERZIAN_DEFAULT_CONTEXT", 32768, "Context window assumed when a model does not say its own.")
+TEMPLATE_AUTO = setting("HERZIAN_TEMPLATE_AUTO", True,
+                        "Pick each model's chat template, tool protocol and thinking switch automatically (instruments/templates.py).")
 
 log = logging.getLogger("alpha.code.cortex")
 
@@ -351,9 +353,10 @@ class OpenAICortex(Cortex):
                  tool_mode: str = TOOL_MODE, min_reply_tokens: int = MIN_REPLY_TOKENS):
         super().__init__()
         import httpx
-        if tool_mode not in ("native", "prompted"):
+        if tool_mode not in ("auto", "native", "prompted"):
             raise ValueError(f"unknown tool mode {tool_mode}")
-        self.tool_mode = tool_mode
+        self.tools_pinned = tool_mode != "auto"          # a mode chosen by the person is never replaced by a plan
+        self.tool_mode = "native" if tool_mode == "auto" else tool_mode
         self.min_reply_tokens = int(min_reply_tokens)    # reasoning models think before they answer
         self.url = url.rstrip("/")
         self.model = model
@@ -361,6 +364,12 @@ class OpenAICortex(Cortex):
         # llama-server takes chat_template_kwargs (thinking off); hosted APIs may reject unknown keys.
         self.local_kwargs = (("127.0.0.1" in self.url or "localhost" in self.url or ":8080" in self.url)
                              if local_kwargs is None else local_kwargs)
+        self.template_kwargs: dict | None = None     # set by a template plan; None = the generic switches
+        self.plan = None                             # templates.TemplatePlan in force
+        self.template_key = ""
+        self.last_raw = ""                           # the last reply before cleaning (template probes read it)
+        from .templates import Adapter
+        self._adapter = Adapter()
         headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
         self._http = httpx.Client(base_url=self.url, headers=headers, timeout=timeout, transport=transport)
 
@@ -403,8 +412,48 @@ class OpenAICortex(Cortex):
         self._window = n or known_window(self.model_id) or int(DEFAULT_WINDOW)
         return self._window
 
+    def props(self) -> dict:
+        """What a llama-server says about itself (template, capabilities, model path); {} elsewhere."""
+        if not self.local_kwargs:
+            return {}
+        try:
+            r = self._http.get(self._path("/props"), timeout=5)
+            return r.json() if r.status_code == 200 else {}
+        except Exception:
+            return {}
+
+    def auto_plan(self) -> None:
+        """Choose how to talk to this model the first time it is used: from what llama-server says it loaded,
+        else from the model's name; the plan that worked before for this model wins."""
+        from . import templates as T
+        if self.plan is not None or not TEMPLATE_AUTO:
+            return
+        props = self.props()
+        if props:
+            fp = T.from_props(props, self.model_id)
+            self.template_key = T.model_key(props.get("model_path") or self.model_id)
+        else:
+            fp = T.from_name(self.model_id)
+            self.template_key = T.model_key(self.model_id)
+        plans = T.BOOK.choose(self.template_key, fp, REASONING_EFFORT)
+        if props:   # only plans the running server can honour: its template is fixed, the client picks the rest
+            loaded = "embedded" if not (props.get("chat_template") or "").startswith("{#- Herzian") else "file"
+            fit = [p for p in plans if p.source == loaded or (loaded == "embedded" and p.source == "builtin")]
+            plans = fit or plans
+            if not fp.tools:
+                plans = [p for p in plans if p.tool_mode == "prompted"] or plans
+        pinned = self.tool_mode if self.tools_pinned else None
+        T.apply(self, plans[0])
+        if pinned:
+            self.tool_mode = pinned
+        if not props:                  # no server to read: keep the generic switches, only the tool protocol is planned
+            self.template_kwargs = None
+
     def _chat(self, messages, tools, max_tokens, temperature) -> CortexReply:
         import httpx
+        if self.plan is None and TEMPLATE_AUTO:
+            self.auto_plan()
+        offered = bool(tools)
         if tools and self.tool_mode == "prompted":
             messages, tools = prompted(messages, tools), None
         p: dict = {"messages": _one_system_first(messages), "max_tokens": max(max_tokens, self.min_reply_tokens),
@@ -417,7 +466,8 @@ class OpenAICortex(Cortex):
         if self.seed is not None:
             p["seed"] = self.seed
         if self.local_kwargs:
-            p["chat_template_kwargs"] = {"enable_thinking": False, "reasoning_effort": REASONING_EFFORT}
+            p["chat_template_kwargs"] = (dict(self.template_kwargs) if self.template_kwargs is not None
+                                         else {"enable_thinking": False, "reasoning_effort": REASONING_EFFORT})
         last = None
         for _ in range(2):
             try:
@@ -441,15 +491,17 @@ class OpenAICortex(Cortex):
             calls.append(ToolCall(str(c.get("id") or "c" + uuid.uuid4().hex[:8]), str(fn.get("name") or ""),
                                   args, err))
         content = msg.get("content") or ""
+        self.last_raw = content
         if not calls:
             content, calls = text_tool_calls(content)
         content = clean_reply(content)
         if not content and not calls and msg.get("reasoning_content") and choice.get("finish_reason") == "length":
-            content = "(the model spent its whole reply budget thinking; raise ALPHA_AC_MAX_TOKENS or lower its reasoning)"
+            content = "(the model spent its whole reply budget thinking; raise HERZIAN_MAX_TOKENS or lower its reasoning)"
             if not calls and choice.get("finish_reason") == "length" and "<tool_call>" in content:
                 calls = [ToolCall("c" + uuid.uuid4().hex[:8], _cut_name(content), {}, "arguments are not valid JSON: cut off")]
         if choice.get("finish_reason") == "length":
             cut_off(calls, p["max_tokens"])
+        self._adapter.observe(self, offered, calls)
         u = data.get("usage") or {}
         return CortexReply(content, calls, Usage(int(u.get("prompt_tokens") or 0),
                                                  int(u.get("completion_tokens") or 0), 1))

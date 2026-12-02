@@ -72,22 +72,22 @@ Nothing in `src/` imports the mock; a test enforces that. Every backend event go
 
 ## Settings
 
-Every tunable is a `VITE_ALPHA_CODE_*` value in `desktop/.env`, and its code default lives in `src/lib/env.ts`. Per-machine overrides go in `desktop/.env.local`.
+Every tunable is a `VITE_HERZIAN_*` value in `desktop/.env`, and its code default lives in `src/lib/env.ts`. Per-machine overrides go in `desktop/.env.local`.
 
 | Variable | What it sets |
 |---|---|
-| `VITE_ALPHA_CODE_URL` | The backend's WebSocket URL |
-| `VITE_ALPHA_CODE_RPC_TIMEOUT_MS`, `VITE_ALPHA_CODE_RECONNECT_MAX_MS` | RPC timeout and the longest reconnect backoff |
-| `VITE_ALPHA_CODE_USER_NAME` | The name in the greeting |
-| `VITE_ALPHA_CODE_FILE_VIEW_MAX_BYTES`, `VITE_ALPHA_CODE_FILE_TREE_DEPTH` | Files pane limits |
-| `VITE_ALPHA_CODE_TERM_SCROLLBACK` | Terminal scrollback lines |
-| `VITE_ALPHA_CODE_BUBBLE_SIZE`, `VITE_ALPHA_CODE_BUBBLE_EDGE` | The floating bubble |
-| `VITE_ALPHA_CODE_TOAST_MS` | How long a toast stays up |
-| `VITE_ALPHA_CODE_FOLD_*_BELOW` | Window widths below which the sidebar, dock and inspector fold on their own |
-| `VITE_ALPHA_CODE_MEM3D_*` | The 3D memory graph: node size, layout cooldown, camera distance and flight time, thread opacity, how many labels show and how long they run |
+| `VITE_HERZIAN_URL` | The backend's WebSocket URL |
+| `VITE_HERZIAN_RPC_TIMEOUT_MS`, `VITE_HERZIAN_RECONNECT_MAX_MS` | RPC timeout and the longest reconnect backoff |
+| `VITE_HERZIAN_USER_NAME` | The name in the greeting |
+| `VITE_HERZIAN_FILE_VIEW_MAX_BYTES`, `VITE_HERZIAN_FILE_TREE_DEPTH` | Files pane limits |
+| `VITE_HERZIAN_TERM_SCROLLBACK` | Terminal scrollback lines |
+| `VITE_HERZIAN_BUBBLE_SIZE`, `VITE_HERZIAN_BUBBLE_EDGE` | The floating bubble |
+| `VITE_HERZIAN_TOAST_MS` | How long a toast stays up |
+| `VITE_HERZIAN_FOLD_*_BELOW` | Window widths below which the sidebar, dock and inspector fold on their own |
+| `VITE_HERZIAN_MEM3D_*` | The 3D memory graph: node size, layout cooldown, camera distance and flight time, thread opacity, how many labels show and how long they run |
 
 Permission settings follow one rule: the backend may narrow them but never widen them. Widening one needs your confirmation in Settings.
 
 ## Switching to the real backend
 
-Run `python -m herzian serve` and point `VITE_ALPHA_CODE_URL` at it (Plan 3). The mock's cases in `mock/backend.test.ts` become the contract test for the real server.
+Run `python -m herzian serve` and point `VITE_HERZIAN_URL` at it (Plan 3). The mock's cases in `mock/backend.test.ts` become the contract test for the real server.

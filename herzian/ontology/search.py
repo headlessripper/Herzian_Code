@@ -13,9 +13,9 @@ from Core.config import setting
 
 from .store import Ontology
 
-CODE_SEARCH_MAX = setting("ALPHA_AC_CODE_SEARCH_MAX", 4000, "Most code entities one project embeds for semantic search.")
-CODE_SEARCH_BATCH = setting("ALPHA_AC_CODE_SEARCH_BATCH", 64, "Entities embedded per call while building the search index.")
-CODE_SEARCH_RESULTS = setting("ALPHA_AC_CODE_SEARCH_RESULTS", 10, "Results one code_search returns.")
+CODE_SEARCH_MAX = setting("HERZIAN_CODE_SEARCH_MAX", 4000, "Most code entities one project embeds for semantic search.")
+CODE_SEARCH_BATCH = setting("HERZIAN_CODE_SEARCH_BATCH", 64, "Entities embedded per call while building the search index.")
+CODE_SEARCH_RESULTS = setting("HERZIAN_CODE_SEARCH_RESULTS", 10, "Results one code_search returns.")
 
 _KINDS = ("software.Class", "software.Function")
 

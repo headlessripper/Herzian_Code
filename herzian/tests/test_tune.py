@@ -26,11 +26,11 @@ def test_search_keeps_a_value_only_when_it_scores_higher(monkeypatch, tmp_path):
 
     def fake(cfg, pairs):
         calls.append(cfg)
-        good = cfg["ALPHA_AC_MAX_TOKENS"] == 1024 and cfg["ALPHA_AC_TEMPERATURE"] != 0.5
+        good = cfg["HERZIAN_MAX_TOKENS"] == 1024 and cfg["HERZIAN_TEMPERATURE"] != 0.5
         return {"score": 1.0 if good else 0.5, "b_solved": 0, "a_solved": 0, "tokens": 1, "minutes": 0, "pairs": []}
     monkeypatch.setattr(T, "run_config", fake)
     out = T.search(1, str(tmp_path / "t.json"))
-    assert out["best"]["ALPHA_AC_MAX_TOKENS"] == 1024 and out["best"]["ALPHA_AC_TEMPERATURE"] == 0.2
+    assert out["best"]["HERZIAN_MAX_TOKENS"] == 1024 and out["best"]["HERZIAN_TEMPERATURE"] == 0.2
     assert len(calls) == 1 + sum(len(v) - 1 for _, v in T.SPACE)
 
 

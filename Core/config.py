@@ -32,6 +32,30 @@ ENV_PATH = os.path.join(ROOT, ".env")
 LOCAL_ENV_PATH = os.path.join(ROOT, ".env.local")   # gitignored, one machine's own values
 EXAMPLE_PATH = os.path.join(ROOT, ".env.example")
 
+# Herzian's settings were ALPHA_AC_* (and the app's ALPHA_CODE_*) before the rename; files and environments that
+# still use the old names keep working for one release: each old name is read as its HERZIAN_* name.
+LEGACY_PREFIXES = (("ALPHA_AC_", "HERZIAN_"), ("ALPHA_CODE_", "HERZIAN_"))
+
+
+def current_name(key: str) -> str:
+    for old, new in LEGACY_PREFIXES:
+        if key.startswith(old):
+            return new + key[len(old):]
+    return key
+
+
+def adopt_legacy_environ(environ=None) -> list[str]:
+    """Copy old-named environment variables to their new names (a new name already set wins)."""
+    environ = os.environ if environ is None else environ
+    moved = []
+    for k in list(environ):
+        new = current_name(k)
+        if new != k and new not in environ:
+            environ[new] = environ[k]
+            moved.append(k)
+    return moved
+
+
 _TRUE = {"1", "true", "yes", "on"}
 _FALSE = {"0", "false", "no", "off", ""}
 
@@ -90,7 +114,8 @@ def load_env(path: str | None = None, override: bool = False) -> str | None:
             values = parse_env(f.read())
     except OSError:
         return None
-    for k, v in values.items():
+    for k, v in sorted(values.items(), key=lambda kv: current_name(kv[0]) != kv[0]):   # a new name beats an old one
+        k = current_name(k)
         if override or k not in os.environ:
             os.environ[k] = v
     _loaded_from = path
@@ -105,14 +130,14 @@ def _local_env_file() -> str | None:
 
 def user_env_path() -> str | None:
     """The person's own overrides, written by Herzian Code's Settings > Environment: ALPHA_USER_ENV_FILE, else
-    settings.env in the app's home (ALPHA_CODE_HOME), else .env.user beside .env. None when an explicit env file
+    settings.env in the app's home (HERZIAN_HOME), else .env.user beside .env. None when an explicit env file
     was chosen (tests see code defaults only)."""
     chosen = os.environ.get("ALPHA_USER_ENV_FILE")
     if chosen:
         return chosen
     if os.environ.get("ALPHA_ENV_FILE") is not None:
         return None
-    home = os.environ.get("ALPHA_CODE_HOME")
+    home = os.environ.get("HERZIAN_HOME") or os.environ.get("ALPHA_CODE_HOME")
     return os.path.join(home, "settings.env") if home else os.path.join(ROOT, ".env.user")
 
 
@@ -126,7 +151,7 @@ def write_env_value(path: str, key: str, value: str | None) -> None:
     for line in lines:
         k = line.strip()
         k = k[7:].lstrip() if k.startswith("export ") else k
-        if k.partition("=")[0].strip() == key and "=" in k and not k.startswith("#"):
+        if current_name(k.partition("=")[0].strip()) == current_name(key) and "=" in k and not k.startswith("#"):
             if value is not None and not done:
                 out.append(f"{key}={value}")
                 done = True
@@ -195,8 +220,8 @@ def _convert(key: str, raw: str, default):
 
 def setting(key: str, default, doc: str = ""):
     """Declare a tunable and return its value (env/.env, else `default`)."""
-    if not key.startswith("ALPHA_") and key != "OPENVOX_DISABLE":
-        raise ValueError(f"setting keys start with ALPHA_: {key}")
+    if not key.startswith(("ALPHA_", "HERZIAN_")) and key != "OPENVOX_DISABLE":
+        raise ValueError(f"setting keys start with ALPHA_ or HERZIAN_: {key}")
     caller = sys._getframe(1).f_globals.get("__name__", "?")
     prev = _REGISTRY.get(key)
     if prev is not None and prev.default != default:
@@ -204,6 +229,8 @@ def setting(key: str, default, doc: str = ""):
                          f"({prev.module}: {prev.default!r}, {caller}: {default!r})")
     _REGISTRY[key] = Setting(key, default, doc, prev.module if prev else caller)
     raw = os.environ.get(key)
+    if raw is None and key.startswith("HERZIAN_"):      # an old-named variable set after this module loaded
+        raw = next((os.environ[o + key[8:]] for o, _ in LEGACY_PREFIXES if o + key[8:] in os.environ), None)
     if raw is None:
         return default
     return _convert(key, raw, default)
@@ -308,7 +335,7 @@ def unknown_keys(path: str = ENV_PATH) -> list[str]:
         return []
     with open(path, "r", encoding="utf-8-sig") as f:
         keys = parse_env(f.read())
-    return sorted(k for k in keys if k.startswith("ALPHA_") and k not in _REGISTRY
+    return sorted(k for k in keys if k.startswith(("ALPHA_", "HERZIAN_")) and current_name(k) not in _REGISTRY
                   and k not in ("ALPHA_ENV_FILE", "ALPHA_USER_ENV_FILE", "ALPHA_STATE_DIR", "ALPHA_PG_RESULTS"))
 
 
@@ -338,6 +365,7 @@ def main(argv=None) -> int:
     return 0
 
 
+adopt_legacy_environ()
 load_env_files(_env_file(), _local_env_file(), user_env_path())
 
 if __name__ == "__main__":

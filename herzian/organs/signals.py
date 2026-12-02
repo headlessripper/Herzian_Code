@@ -18,10 +18,10 @@ from Core.config import setting
 
 from .store import load_json, save_json
 
-RISK_DECAY = setting("ALPHA_AC_RISK_DECAY", 0.6, "How much of a job's risk level remains after an unsurprising event.")
-RISK_HIGH = setting("ALPHA_AC_RISK_HIGH", 0.5, "Risk level at which a job counts as high-risk.")
-REGULATION_RATE = setting("ALPHA_AC_REGULATION_RATE", 0.3, "Learning rate of the regulation value table.")
-REGULATION_PRIOR = setting("ALPHA_AC_REGULATION_PRIOR", 0.5, "Starting value of a strategy never tried.")
+RISK_DECAY = setting("HERZIAN_RISK_DECAY", 0.6, "How much of a job's risk level remains after an unsurprising event.")
+RISK_HIGH = setting("HERZIAN_RISK_HIGH", 0.5, "Risk level at which a job counts as high-risk.")
+REGULATION_RATE = setting("HERZIAN_REGULATION_RATE", 0.3, "Learning rate of the regulation value table.")
+REGULATION_PRIOR = setting("HERZIAN_REGULATION_PRIOR", 0.5, "Starting value of a strategy never tried.")
 
 STRATEGIES = ("proceed", "verify_more", "change_strategy")
 

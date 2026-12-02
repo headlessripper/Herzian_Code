@@ -5,8 +5,8 @@
 //
 // What runs: the packaged backend (sidecar/AlphaVectis/AlphaVectis.exe in the app's resources, built by
 // `python -m tools.build_sidecar`), keeping Alpha's state in the app's data folder. A developer can point the app
-// at a repo instead with ALPHA_CODE_ROOT (and ALPHA_CODE_PYTHON); a build without the packaged backend falls
-// back to the repo it was built from and its .venv. ALPHA_CODE_SIDECAR_PORT sets the port.
+// at a repo instead with HERZIAN_ROOT (and HERZIAN_PYTHON); a build without the packaged backend falls
+// back to the repo it was built from and its .venv. HERZIAN_SIDECAR_PORT sets the port.
 
 use std::net::{SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
@@ -25,7 +25,7 @@ pub struct Sidecar {
 }
 
 pub fn port() -> u16 {
-  std::env::var("ALPHA_CODE_SIDECAR_PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(DEFAULT_PORT)
+  std::env::var("HERZIAN_SIDECAR_PORT").or_else(|_| std::env::var("ALPHA_CODE_SIDECAR_PORT")).ok().and_then(|p| p.parse().ok()).unwrap_or(DEFAULT_PORT)
 }
 
 /// The repo the backend lives in.
@@ -39,7 +39,7 @@ pub fn root(env_root: Option<String>) -> PathBuf {
   }
 }
 
-/// The interpreter: ALPHA_CODE_PYTHON, else the repo's virtual environment.
+/// The interpreter: HERZIAN_PYTHON, else the repo's virtual environment.
 pub fn python(root: &Path, env_python: Option<String>) -> PathBuf {
   if let Some(p) = env_python.filter(|p| !p.is_empty()) {
     return PathBuf::from(p);
@@ -59,15 +59,17 @@ pub struct Launch {
 pub const BUNDLED: &str = "sidecar/AlphaVectis/AlphaVectis.exe";
 
 /// The packaged backend when the app carries one and no repo was asked for; else the repo's Python.
-/// The packaged one keeps its state under `data` unless ALPHA_CODE_HOME / ALPHA_STATE_DIR already say where.
+/// The packaged one keeps its state under `data` unless HERZIAN_HOME / ALPHA_STATE_DIR already say where.
 pub fn launch(resources: Option<&Path>, data: &Path, port: u16, env: &dyn Fn(&str) -> Option<String>) -> Launch {
+  // Before the rename these were ALPHA_CODE_*; the old names are still read for one release.
+  let env = |k: &str| env(k).filter(|v| !v.is_empty()).or_else(|| k.strip_prefix("HERZIAN_").and_then(|r| env(&format!("ALPHA_CODE_{r}"))));
   let args = vec!["serve".to_string(), "--port".to_string(), port.to_string()];
-  let dev = env("ALPHA_CODE_ROOT").filter(|v| !v.is_empty()).is_some() || env("ALPHA_CODE_PYTHON").filter(|v| !v.is_empty()).is_some();
+  let dev = env("HERZIAN_ROOT").filter(|v| !v.is_empty()).is_some() || env("HERZIAN_PYTHON").filter(|v| !v.is_empty()).is_some();
   let exe = resources.map(|r| r.join(BUNDLED)).filter(|p| p.exists());
   if let (false, Some(exe)) = (dev, exe) {
     let mut envs = Vec::new();
-    if env("ALPHA_CODE_HOME").filter(|v| !v.is_empty()).is_none() {
-      envs.push(("ALPHA_CODE_HOME".into(), data.join("alpha_code").to_string_lossy().into_owned()));
+    if env("HERZIAN_HOME").filter(|v| !v.is_empty()).is_none() {
+      envs.push(("HERZIAN_HOME".into(), data.join("alpha_code").to_string_lossy().into_owned()));
     }
     if env("ALPHA_STATE_DIR").filter(|v| !v.is_empty()).is_none() {
       envs.push(("ALPHA_STATE_DIR".into(), data.join("state").to_string_lossy().into_owned()));
@@ -75,8 +77,8 @@ pub fn launch(resources: Option<&Path>, data: &Path, port: u16, env: &dyn Fn(&st
     let cwd = exe.parent().map(Path::to_path_buf).unwrap_or_else(|| data.to_path_buf());
     return Launch { program: exe, args, cwd, envs };
   }
-  let root = root(env("ALPHA_CODE_ROOT"));
-  let py = python(&root, env("ALPHA_CODE_PYTHON"));
+  let root = root(env("HERZIAN_ROOT"));
+  let py = python(&root, env("HERZIAN_PYTHON"));
   let mut a = vec!["-m".to_string(), "herzian".to_string()];
   a.extend(args);
   Launch { program: py, args: a, cwd: root, envs: Vec::new() }
@@ -189,7 +191,7 @@ pub async fn sidecar_restart(app: tauri::AppHandle) -> Result<(), String> {
   }
   let logs = app.path().app_log_dir().unwrap_or_else(|_| std::env::temp_dir());
   let resources = app.path().resource_dir().ok();
-  let data = app.path().app_data_dir().unwrap_or_else(|_| std::env::temp_dir().join("alpha-code"));
+  let data = app.path().app_data_dir().unwrap_or_else(|_| std::env::temp_dir().join("herzian-code"));
   start(&state, logs, resources, data);
   let h = app.clone();
   std::thread::spawn(move || wait_ready(&h.state::<Sidecar>()));
@@ -239,12 +241,12 @@ mod tests {
     assert_eq!(l.program, exe);
     assert_eq!(l.args, vec!["serve", "--port", "7841"]);
     assert!(l.envs.contains(&("ALPHA_STATE_DIR".into(), data.join("state").to_string_lossy().into_owned())));
-    assert!(l.envs.iter().any(|(k, _)| k == "ALPHA_CODE_HOME"));
+    assert!(l.envs.iter().any(|(k, _)| k == "HERZIAN_HOME"));
     // a state folder the person chose is kept
     let chosen = |k: &str| if k == "ALPHA_STATE_DIR" { Some("D:/alpha".to_string()) } else { None };
     assert!(!launch(Some(&dir), &data, 7841, &chosen).envs.iter().any(|(k, _)| k == "ALPHA_STATE_DIR"));
     // a developer's repo wins over the package
-    let dev = |k: &str| if k == "ALPHA_CODE_ROOT" { Some("C:/repo".to_string()) } else { None };
+    let dev = |k: &str| if k == "HERZIAN_ROOT" { Some("C:/repo".to_string()) } else { None };
     let d = launch(Some(&dir), &data, 7841, &dev);
     assert!(d.program.starts_with("C:/repo"));
     assert_eq!(&d.args[..2], &["-m", "herzian"]);

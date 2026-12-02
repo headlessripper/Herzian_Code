@@ -1,6 +1,6 @@
 # Herzian Code by Zashiron
 
-Herzian Code is an agentic development platform: the connected LLM is in charge and writes the code; **AlphaMind** (memory, ontology, routing, verification, learning) makes it more capable. The redesign is specified in [`docs/superpowers/specs/2026-12-01-herzian-code-redesign-design.md`](docs/superpowers/specs/2026-12-01-herzian-code-redesign-design.md). The Python package is `herzian`; settings keep the `ALPHA_` prefix.
+Herzian Code is an agentic development platform: the connected LLM is in charge and writes the code; **AlphaMind** (memory, ontology, routing, verification, learning) makes it more capable. The redesign is specified in [`docs/superpowers/specs/2026-12-01-herzian-code-redesign-design.md`](docs/superpowers/specs/2026-12-01-herzian-code-redesign-design.md). The Python package is `herzian`; Herzian's settings are `HERZIAN_*` (old `ALPHA_AC_*` names are still read for one release).
 
 ## Background: Alpha
 
@@ -35,11 +35,13 @@ An honest summary, kept current:
 
 | Part | State |
 |---|---|
-| **The mind** (`Main.py`) | Works. A conversation in the terminal, with 6 drives and about 25 organs wired into one turn. |
-| **Memory** | **Proven.** A fact told once survives a night and a restart (proven against the bare model). Alpha also knows whose fact it is when two people share a computer: 9/10, against 2/10 for model + vector store. See [PROOF.md](PROOF.md). |
-| **The other organs** | Built and unit-tested, but **not yet proven** to change an outcome. Almost all of them are shaped around a single chat turn. |
-| **Herzian Code desktop app** (`desktop/`) | Built on a mock backend: Tauri 2 + React, all 21 approved screens. It lives on branch `herzian` and has not been run live as an installed app yet. |
-| **Herzian Code backend** | Specified, not built. Spec: [`2026-11-10-alpha-code-backend-design.md`](docs/superpowers/specs/2026-11-10-alpha-code-backend-design.md). The first build is the 30-minute proof: [`2026-11-10-alpha-code-30-minute-proof.md`](docs/superpowers/plans/2026-11-10-alpha-code-30-minute-proof.md). |
+| **The harness** (`herzian/`) | Built and tested; one pathway: the router reads each message (chat, investigate, plan, or a job), the job loop runs tools through one permission gate, verification is sized to the change and calibrated by audits, and long jobs checkpoint and resume. |
+| **Models** | Any OpenAI-compatible, Anthropic or Google model as the cortex; chat templates picked per model; a router ranks specialist, reasoning, vision and internal backends by judged quality, cost and latency, and falls through on a poor result. |
+| **Ontology** | Learns: a seed schema (upper, software, CAD, Herzian itself) that grows. Repeated unknown types are promoted and placed, new relations widen with use, untyped things are typed from their relations or neighbours, names resolve, versions are kept, a model can extract typed facts. Herzian indexes its own models, tools, instruments, environments and agents, and links every episode and lesson to what it concerns. |
+| **Permissions** | Plan, Ask first, Accept edits, **Auto** (Herzian decides: routine work goes ahead, dangerous or irreversible actions ask, unclear ones go to the model as a judge, and your answers teach it), Bypass. |
+| **Environments** | Code repositories, and Blender (headless, with transactions: a change that breaks the scene is rolled back, undo survives restarts; scenes are indexed into the ontology). |
+| **Desktop app** (`desktop/`) | Tauri 2 + React. Chat and Work layouts on one surface (Auto picks per message), first-run profile, Routing tab, the Herzian icon pack (`desktop/branding/`). Packaged as an NSIS installer with the frozen backend (AlphaVectis) and llama-server. |
+| **Not yet proven live** | E5 (resume vs restart) and the routing gains need a running cortex: see `herzian/proof/`. |
 
 Nothing is claimed ("Alpha learns on its own") until the matching proof says PROVEN.
 
@@ -295,7 +297,7 @@ Prove it:
 
 Each phase goes brainstorm → spec → plan → test-driven implementation → whole-branch review → live validation → merge. Specs and plans live in `docs/superpowers/`.
 
-- **Every tunable lives in `.env`**, declared in code with `Core.config.setting("ALPHA_...", default, "doc")`. Run `python -m Core.config sync` after adding one.
+- **Every tunable lives in `.env`**, declared in code with `Core.config.setting("HERZIAN_...", default, "doc")`. Run `python -m Core.config sync` after adding one.
 - **The injectable seam.** New cognition is added behind optional collaborators. With them absent, every gate falls back to prior behaviour byte for byte, which keeps the suite green as the mind grows.
 - **Physics vs judgment.** Safety vetoes, numeric clamps and the identity "genome" stay fixed. Judgments about meaning move from hardcoded rules to learned ones.
 - **LF line endings**, and tests run with `ALPHA_ENV_FILE=none`, so they see the code defaults.

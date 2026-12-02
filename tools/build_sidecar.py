@@ -17,6 +17,8 @@ import sys
 from Core.config import ROOT, setting
 
 MODEL = setting("ALPHA_SIDECAR_EMBED_MODEL", "all-MiniLM-L12-v2", "Model folder (under models/) packed into the installer for memory embeddings.")
+MODELS_DIRS = setting("HERZIAN_SIDECAR_MODELS_DIRS", "models;../Alpha_Project/models",
+                      "Folders (; separated, relative to the repo) searched for the embedding model the installer packs.")
 LLAMA_DIR = setting("ALPHA_SIDECAR_LLAMA_DIR", os.path.join("tools", "llama.cpp"),
                     "llama.cpp build whose llama-server the installer ships as Alpha's model runner.")
 
@@ -72,7 +74,11 @@ SKIP_SUB = ("tests", "proof", "gym")
 
 def model_stage() -> str:
     """Only the files the numpy runner reads (the folder also holds onnx/, openvino/, a .bin and a .ot copy)."""
-    src = os.path.join(ROOT, "models", MODEL)
+    src = next((os.path.join(d, MODEL) for d in (x if os.path.isabs(x) else os.path.normpath(os.path.join(ROOT, x))
+                                                  for x in str(MODELS_DIRS).split(";") if x.strip())
+                if os.path.isfile(os.path.join(d, MODEL, "config.json"))), os.path.join(ROOT, "models", MODEL))
+    if not os.path.isfile(os.path.join(src, "config.json")):
+        raise SystemExit(f"no {MODEL} in {MODELS_DIRS}: memory embeddings need it in the installer")
     dst = os.path.join(WORK, "models", MODEL)
     shutil.rmtree(dst, ignore_errors=True)
     for f in MODEL_FILES:
@@ -112,6 +118,8 @@ def main() -> int:
             "--add-data", f"{os.path.join(ROOT, 'System_MSG')}{sep}System_MSG",
             "--add-data", f"{os.path.join(ROOT, '.env')}{sep}.",
             "--add-data", f"{os.path.join(ROOT, 'herzian', 'plugins', 'bundled')}{sep}herzian/plugins/bundled",
+            "--add-data", f"{os.path.join(ROOT, 'herzian', 'instruments', 'chat_templates')}{sep}herzian/instruments/chat_templates",
+            "--add-data", f"{os.path.join(ROOT, 'herzian', 'core', 'router_data.jsonl')}{sep}herzian/core",
             "--add-data", f"{model}{sep}models/{MODEL}"]
     for p in PACKAGES:
         args += ["--collect-submodules", p]

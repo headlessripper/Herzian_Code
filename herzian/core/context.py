@@ -19,13 +19,13 @@ from typing import Callable
 
 from Core.config import setting
 
-KEEP_RESULTS = setting("ALPHA_AC_KEEP_TOOL_RESULTS", 4, "Newest tool results kept whole in the conversation; older ones become stubs.")
-STUB_CHARS = setting("ALPHA_AC_STUB_CHARS", 400, "Characters of an old tool result left in its stub.")
-ARG_CHARS = setting("ALPHA_AC_OLD_ARG_CHARS", 400, "Past this, a big argument of an old write shrinks to a note.")
-COMPACT_AT = setting("ALPHA_AC_COMPACT_AT", 0.7, "Share of the context window at which the conversation compacts.")
-COMPACT_TAIL = setting("ALPHA_AC_COMPACT_TAIL", 8, "Newest messages kept as they are when the conversation compacts.")
-REPLY_RESERVE = setting("ALPHA_AC_REPLY_RESERVE", 1024, "Tokens kept free in the window for the model's reply.")
-CHARS_PER_TOKEN = setting("ALPHA_AC_CHARS_PER_TOKEN", 3.5, "Starting estimate of characters per token (calibrated as replies come in).")
+KEEP_RESULTS = setting("HERZIAN_KEEP_TOOL_RESULTS", 4, "Newest tool results kept whole in the conversation; older ones become stubs.")
+STUB_CHARS = setting("HERZIAN_STUB_CHARS", 400, "Characters of an old tool result left in its stub.")
+ARG_CHARS = setting("HERZIAN_OLD_ARG_CHARS", 400, "Past this, a big argument of an old write shrinks to a note.")
+COMPACT_AT = setting("HERZIAN_COMPACT_AT", 0.7, "Share of the context window at which the conversation compacts.")
+COMPACT_TAIL = setting("HERZIAN_COMPACT_TAIL", 8, "Newest messages kept as they are when the conversation compacts.")
+REPLY_RESERVE = setting("HERZIAN_REPLY_RESERVE", 1024, "Tokens kept free in the window for the model's reply.")
+CHARS_PER_TOKEN = setting("HERZIAN_CHARS_PER_TOKEN", 3.5, "Starting estimate of characters per token (calibrated as replies come in).")
 
 _STUB = re.compile(r"^\[saved as (o\d+)")
 

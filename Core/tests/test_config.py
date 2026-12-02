@@ -86,3 +86,26 @@ def test_every_module_imports_and_the_env_is_current():
         env = config.parse_env(f.read())
     missing = sorted(set(reg) - set(env))
     assert not missing, f"run: python -m Core.config sync ({missing})"
+
+
+def test_old_herzian_names_are_read_as_the_new_ones(tmp_path, monkeypatch):
+    from Core import config as C
+    assert C.current_name("ALPHA_AC_TOOL_MODE") == "HERZIAN_TOOL_MODE"
+    assert C.current_name("ALPHA_CODE_HOME") == "HERZIAN_HOME" and C.current_name("ALPHA_LLM_URL") == "ALPHA_LLM_URL"
+    env = {"ALPHA_AC_X": "1", "HERZIAN_Y": "new", "ALPHA_AC_Y": "old"}
+    C.adopt_legacy_environ(env)
+    assert env["HERZIAN_X"] == "1" and env["HERZIAN_Y"] == "new"
+    f = tmp_path / "e.env"
+    f.write_text("ALPHA_AC_ZZ_ONE=old\nHERZIAN_ZZ_ONE=new\nALPHA_AC_ZZ_TWO=7\n", encoding="utf-8")
+    for k in ("HERZIAN_ZZ_ONE", "HERZIAN_ZZ_TWO"):
+        monkeypatch.delenv(k, raising=False)
+    C.load_env(str(f))
+    import os
+    assert os.environ["HERZIAN_ZZ_ONE"] == "new" and os.environ["HERZIAN_ZZ_TWO"] == "7"
+    assert C.setting("HERZIAN_ZZ_TWO", 1, "test") == 7
+    C.write_env_value(str(f), "HERZIAN_ZZ_TWO", "9")
+    text = f.read_text(encoding="utf-8")
+    assert "ALPHA_AC_ZZ_TWO" not in text and "HERZIAN_ZZ_TWO=9" in text
+    for k in ("HERZIAN_ZZ_ONE", "HERZIAN_ZZ_TWO", "ALPHA_AC_ZZ_ONE", "ALPHA_AC_ZZ_TWO"):
+        monkeypatch.delenv(k, raising=False)
+    C._REGISTRY.pop("HERZIAN_ZZ_TWO", None)

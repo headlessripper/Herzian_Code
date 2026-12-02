@@ -11,6 +11,7 @@ import { Conversation } from "./Conversation";
 import { JobRecord } from "./JobRecord";
 import { MissionBar } from "./MissionBar";
 import { canLand, RED_NOTE, testsRed } from "./landing";
+import { isWork } from "./style";
 
 export function SessionView({ id }: { id: string }) {
   const c = useBackend();
@@ -23,6 +24,7 @@ export function SessionView({ id }: { id: string }) {
   const [folded, setFolded] = useState<boolean | null>(null);   // folded or unfolded by hand overrides the scroll
   if (!s) return <div className="placeholder">Opening the session&hellip;</div>;
   const done = s.summary.status === "review" || s.summary.status === "done";
+  const work = isWork(s);
 
   const land = async () => {
     setLanding(false);
@@ -42,14 +44,15 @@ export function SessionView({ id }: { id: string }) {
     <>
       <TopBar session={s} onLand={() => setLanding(true)} />
       <div className="row work" style={{ flex: 1, minHeight: 0, alignItems: "stretch", gap: 0 }}>
-        <main className="col session-main" style={{ flex: 1, minHeight: 0, position: "relative", display: dockMax ? "none" : undefined }}>
-          <MissionBar sessionId={id} m={s.mission} done={done} onOpen={() => setRecord(r => !r)}
-            compact={folded ?? scrolled} onFold={setFolded} />
+        <main className={work ? "col session-main" : "col session-main chat-mode"} aria-label={work ? "Work" : "Chat"}
+          style={{ flex: 1, minHeight: 0, position: "relative", display: dockMax && work ? "none" : undefined }}>
+          {work && <MissionBar sessionId={id} m={s.mission} done={done} onOpen={() => setRecord(r => !r)}
+            compact={folded ?? scrolled} onFold={setFolded} />}
           <Conversation session={s} footer={doneActions} onScrolled={setScrolled} />
-          <Composer sessionId={id} mode={s.mode} />
+          <Composer sessionId={id} mode={s.mode} placeholder={work ? undefined : "Talk with Herzian, ask about your project, or ask it to do something"} />
           {record && <JobRecord record={s.record} onClose={() => setRecord(false)} />}
         </main>
-        <Dock sessionId={id} />
+        {work && <Dock sessionId={id} />}
       </div>
       {landing && (
         <Confirm title="Put these changes on the ground?" confirmLabel="Put on the ground"

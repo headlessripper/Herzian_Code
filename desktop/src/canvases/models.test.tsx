@@ -130,6 +130,16 @@ describe("models page", () => {
     await waitFor(() => expect(screen.getByLabelText("Server log").textContent).toContain("server is listening"));
   });
 
+  it("routing shows which backend serves each role and how it has judged", async () => {
+    await openModels();
+    fireEvent.click(screen.getByRole("button", { name: "Routing" }));
+    const role = await screen.findByRole("region", { name: "Role summarize" });
+    expect(role.textContent).toContain("served by specialist");
+    expect(role.textContent).toContain("specialist › extractive › internal");
+    expect(within(role).getByRole("table").textContent).toContain("81%");
+    expect(screen.getByRole("region", { name: "Role review" }).textContent).toContain("no backend serves it");
+  });
+
   it("with no cortex, a new session offers to load a model", async () => {
     renderApp({ speed: 100 });
     await screen.findAllByText("CSV importer: quoted newlines");

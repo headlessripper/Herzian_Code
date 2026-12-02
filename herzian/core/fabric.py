@@ -15,8 +15,8 @@ from typing import Any, Callable
 
 from Core.config import setting
 
-FABRIC_KEPT = setting("ALPHA_AC_FABRIC_KEPT", 500, "Recent typed events a job's fabric keeps for replay and readouts.")
-NOTE_RISK = setting("ALPHA_AC_NOTE_RISK", 0.5, "Risk signal at or above which the model gets a one-line caution with its tool result.")
+FABRIC_KEPT = setting("HERZIAN_FABRIC_KEPT", 500, "Recent typed events a job's fabric keeps for replay and readouts.")
+NOTE_RISK = setting("HERZIAN_NOTE_RISK", 0.5, "Risk signal at or above which the model gets a one-line caution with its tool result.")
 
 
 @dataclass

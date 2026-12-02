@@ -43,17 +43,18 @@ from ..organs.evaluation import Reward, RewardSignal
 from ..organs.plasticity import LessonStore, Plasticity, discrepancy
 from ..organs.self import Identity, SelfModel, task_type
 from ..organs.world import WorldModel, mechanisms
+from .checkpoint import CHECKPOINT_EVERY, ROLLOVER_AFTER, resume_messages, rollover_messages
 from .internal import InternalModel
 from .fabric import Fabric
 from .verify import Verification, Verifier
 from ..ontology import Ontology
 
-BUDGET_TOKENS = setting("ALPHA_AC_BUDGET_TOKENS", 12000, "Tokens (prompt + completion) one objective may spend.")
-MAX_STEPS = setting("ALPHA_AC_MAX_STEPS", 8, "Cortex calls one objective may make.")
-REPEAT_FAIL_WARN = setting("ALPHA_AC_REPEAT_FAIL_WARN", 2, "Times one error may come back before Alpha is told to change approach.")
-REPEAT_FAIL_LIMIT = setting("ALPHA_AC_REPEAT_FAIL_LIMIT", 4, "Times one error may come back before the run stops and says it is stuck.")
-MEMORY_CHARS = setting("ALPHA_AC_MEMORY_CHARS", 1200, "Characters of recalled memory shown to the cortex.")
-JOB_CONTINUES = setting("ALPHA_AC_JOB_CONTINUES", 6,
+BUDGET_TOKENS = setting("HERZIAN_BUDGET_TOKENS", 12000, "Tokens (prompt + completion) one objective may spend.")
+MAX_STEPS = setting("HERZIAN_MAX_STEPS", 8, "Cortex calls one objective may make.")
+REPEAT_FAIL_WARN = setting("HERZIAN_REPEAT_FAIL_WARN", 2, "Times one error may come back before Alpha is told to change approach.")
+REPEAT_FAIL_LIMIT = setting("HERZIAN_REPEAT_FAIL_LIMIT", 4, "Times one error may come back before the run stops and says it is stuck.")
+MEMORY_CHARS = setting("HERZIAN_MEMORY_CHARS", 1200, "Characters of recalled memory shown to the cortex.")
+JOB_CONTINUES = setting("HERZIAN_JOB_CONTINUES", 6,
                         "Times a job goes on by itself when the model stops with work left (failing checks, or it only said what it does next).")
 VERIFY_MODES = ("full", "auto", "none")
 _NEXT = re.compile(r"\b(?:I'll|I will|I'm going to|I am going to|Let me|Next,? I|Now I(?:'ll| will))\b", re.I)
@@ -156,8 +157,9 @@ def _key(call: ToolCall) -> str:
     return hashlib.sha256((call.name + json.dumps(call.arguments, sort_keys=True)).encode()).hexdigest()[:16]
 
 
-IMAGES_KEEP = setting("ALPHA_AC_IMAGES_KEEP", 2, "Images (screenshots, viewed files) kept in the cortex's context at once.")
+IMAGES_KEEP = setting("HERZIAN_IMAGES_KEEP", 2, "Images (screenshots, viewed files) kept in the cortex's context at once.")
 _IMAGE_RE = re.compile(r"\[\[image:(.+?)\]\]")
+
 
 class ObjectiveProcess:
     def __init__(self, objective: Objective | str, ws: Workspace, cortex: Cortex, internal: InternalModel, mind: Mind,
@@ -169,7 +171,8 @@ class ObjectiveProcess:
                  outcome_from: str = "run", guidance: str = "", mood: tuple[float, float] | None = None,
                  history: str = "", skills: dict | None = None, skill_dirs: dict | None = None,
                  outputs_dir: str | None = None, tests: bool | None = None, verify: str = "full",
-                 auto_continue: bool = False, system_key: str = "coder"):
+                 auto_continue: bool = False, system_key: str = "coder",
+                 checkpoint: Callable[[dict], None] | None = None, resume: dict | None = None):
         if recall not in ("lessons", "episodes", "none"):
             raise ValueError(f"unknown recall mode {recall}")
         if outcome_from not in OUTCOME_SOURCES:
@@ -185,6 +188,10 @@ class ObjectiveProcess:
         self.verifier: Verifier | None = None
         self.last_verification: Verification | None = None
         self.halt = ""                      # why a job stopped short of done (budget, a question, no progress)
+        self.checkpoint = checkpoint        # saves the job's conversation (long sessions: core/checkpoint.py)
+        self.resume = resume                # {"cp": saved checkpoint, "why": ..., "unconfirmed": [...]} to continue from
+        self.rollovers = 0
+        self.calibration = None             # verification calibration (core/verify.py); the session sets it
         self.fabric = Fabric()              # typed events and numeric signals shared by the job's parts
         self.models = None                  # the specialist model router (herzian/models); the session sets it
         self._before: dict | None = None
@@ -256,6 +263,9 @@ class ObjectiveProcess:
     def _install_hooks(self) -> None:
         m = self.mind
         h = self.ctx.hooks
+        if m.ontology is not None:                   # environments keep the typed picture current (Blender scenes)
+            from ..ontology.cad import index_scene
+            h["index_scene"] = lambda file, scene: index_scene(m.ontology, self.project, file, scene)
 
         def ask_user(question, why=""):
             if self.inquiry is not None:
@@ -454,6 +464,7 @@ class ObjectiveProcess:
             while self.inbox:
                 msgs.append({"role": "user", "content": self.inbox.pop(0)})      # a str, or text + image parts
             self.keeper.fit(msgs, self._progress)
+            self._maybe_rollover(msgs)
             reply = self.cortex.chat(msgs, self.box.specs(), max_tokens=self.keeper.reply_budget(msgs, CORTEX_MAX_TOKENS))
             self.usage.add(reply.usage)
             self.keeper.calibrate(msgs, reply.usage.prompt_tokens)
@@ -476,9 +487,31 @@ class ObjectiveProcess:
                 seen += [(c.name, p) for p in _IMAGE_RE.findall(out or "")]
             if seen:
                 self._show_images(msgs, seen)
+            if self.steps % max(1, int(CHECKPOINT_EVERY)) == 0:
+                self._save_checkpoint(msgs)
             if self.stuck:
                 self._event("note", text=render("alpha_code/stuck", why=self.stuck))
                 return
+
+    def _save_checkpoint(self, msgs: list[dict]) -> None:
+        if self.checkpoint is None:
+            return
+        try:
+            self.checkpoint({"messages": msgs, "steps": self.steps, "model": getattr(self.cortex, "model_id", "?"),
+                             "statement": self.objective.statement, "spent": self.usage.total,
+                             "rollovers": self.rollovers})
+        except Exception as e:                       # a checkpoint that cannot be written never stops the job
+            self._event("note", text=f"(checkpoint not saved: {e})")
+
+    def _maybe_rollover(self, msgs: list[dict]) -> None:
+        """Compacted again and again: continue in a fresh context (the old one is checkpointed first)."""
+        if self.keeper.compactions < int(ROLLOVER_AFTER) * (self.rollovers + 1):
+            return
+        self._save_checkpoint(msgs)
+        self.rollovers += 1
+        summary = self._summarize(self._progress()) if self.models is not None else None
+        msgs[:] = rollover_messages(msgs, self.objective.statement, self._progress(), summary, self.rollovers)
+        self._event("rollover", n=self.rollovers)
 
     def _show_images(self, msgs: list[dict], seen: list[tuple[str, str]]) -> None:
         """Images a tool produced, put in front of the cortex (tool results are text only), keeping the newest few."""
@@ -627,7 +660,8 @@ class ObjectiveProcess:
 
     def _verify(self) -> Verification:
         if self.verifier is None:
-            self.verifier = Verifier(self.ws, self.world, self.tests, self.mind.ontology, self.project)
+            self.verifier = Verifier(self.ws, self.world, self.tests, self.mind.ontology, self.project,
+                                     getattr(self, "calibration", None))
         v = self.verifier.verify(self._changed())
         if v.run is not None and not v.cached:
             self.ctx.test_runs.append(v.run)
@@ -788,6 +822,14 @@ class ObjectiveProcess:
                 system += "\n\n" + part
         first = [{"type": "text", "text": self.objective.statement}, *self.images] if self.images else self.objective.statement
         msgs = [{"role": "system", "content": system}, {"role": "user", "content": first}]
+        if self.resume and self.resume.get("cp"):    # a long session: continue the saved conversation
+            cp = self.resume["cp"]
+            msgs = resume_messages(cp, system, getattr(self.cortex, "model_id", "?"), self.resume.get("why", ""),
+                                   self.resume.get("unconfirmed"))
+            if self.objective.statement.strip() != str(cp.get("statement", "")).strip():
+                msgs.append({"role": "user", "content": first})
+            self.rollovers = int(cp.get("rollovers", 0))
+            self._event("resumed", steps=int(cp.get("steps", 0)), model=cp.get("model", ""))
         # 6-7 act and observe
         try:
             if self.auto_continue:
@@ -806,8 +848,10 @@ class ObjectiveProcess:
                     self._loop(msgs, self.max_steps)
         except CortexError as e:
             if e.down:
+                self._save_checkpoint(msgs)
                 raise
             msgs.append({"role": "user", "content": f"(the model refused: {e})"})
+        self._save_checkpoint(msgs)
         if full:
             final = self.ws.run_tests() if self.tests else TestRun([], [], "no tests here", False, True)
             self.ctx.test_runs.append(final)
@@ -868,6 +912,21 @@ class ObjectiveProcess:
             self.mind.identity.worked_through(self.cortex.model_id)
         # 11 journal
         self.mind.episodes.add(ep)
+        if self.mind.ontology is not None:            # memory meets knowledge: the episode and its lesson, typed and linked
+            try:
+                from ..ontology.learn import infer_types, link
+                o = self.mind.ontology
+                link(o, "episode", ep.id, f"{self.objective.statement}\n{' '.join(changed)}", self.project,
+                     {"outcome": ep.outcome})
+                if formed:
+                    lz = self.mind.lessons.get(formed) if hasattr(self.mind.lessons, "get") else None
+                    text = json.dumps(getattr(lz, "content", "") or "") if lz is not None else self.objective.statement
+                    link(o, "lesson", formed, text + " " + " ".join(changed), self.project)
+                    o.relate(formed, "concerns", ep.id, self.project, source="memory", strict=False)
+                infer_types(o, self.project)
+                o.commit()
+            except Exception as e:
+                self._event("note", text=f"(knowledge not linked: {e})")
         self._jot(ep.id, "episode", "done", outcome=ep.outcome)
         self._event("outcome", episode=ep.id, outcome=ep.outcome, broken=broken,
                     criteria=[asdict(c) for c in criteria], reward=rw.value)

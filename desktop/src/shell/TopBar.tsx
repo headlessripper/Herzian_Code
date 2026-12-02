@@ -1,4 +1,6 @@
-import type { PermissionMode, Session } from "@/contract/types";
+import type { PermissionMode, Session, SessionStyle } from "@/contract/types";
+import { isWork } from "@/session/style";
+import { useSessions } from "@/store/sessions";
 import { Icon } from "@/lib/icons";
 import { useBackend } from "@/rpc/BackendProvider";
 import { canLand, testsRed } from "@/session/landing";
@@ -6,7 +8,7 @@ import { useUi } from "@/store/ui";
 import { Bell } from "./Bell";
 import { Feeling } from "./Feeling";
 
-export const MODE_LABEL: Record<PermissionMode, string> = { plan: "Plan", default: "Ask first", "accept-edits": "Accept edits", bypass: "Bypass" };
+export const MODE_LABEL: Record<PermissionMode, string> = { plan: "Plan", default: "Ask first", "accept-edits": "Accept edits", auto: "Auto", bypass: "Bypass" };
 
 /** The session top bar: crumb, mode, cortex, spend, and pause (or put on the ground when done). */
 export function TopBar({ session, onLand }: { session: Session; onLand?: () => void }) {
@@ -22,12 +24,13 @@ export function TopBar({ session, onLand }: { session: Session; onLand?: () => v
         <span className="mono"><Icon name="branch" size={13} style={{ display: "inline", verticalAlign: -2 }} /> {session.branch}</span>
       </div>
       <div className="grow" />
+      <StyleSwitch session={session} />
       <span className="pill" aria-label="Permission mode"><Icon name="shield" size={15} style={{ color: "var(--acc)" }} /> {MODE_LABEL[session.mode]} <Icon name="down" size={14} style={{ color: "var(--text-3)" }} /></span>
       <button type="button" className="pill" aria-label="Switch cortex" onClick={() => setUi({ overlay: "cortex" })}>
         <span className="c"><Icon name="zap" size={15} /></span>{m.cortex.label}<span className="dim">{m.cortex.where}</span>
         <Icon name="down" size={14} style={{ color: "var(--text-3)" }} />
       </button>
-      <span className="pill mono" style={{ fontSize: 12 }}>${m.costUsd.toFixed(2)} &middot; {m.minutes}/{m.maxMinutes} min</span>
+      {isWork(session) && <span className="pill mono" style={{ fontSize: 12 }}>${m.costUsd.toFixed(2)} &middot; {m.minutes}/{m.maxMinutes} min</span>}
       <Feeling sessionId={session.summary.id} />
       <Bell />
       {done && canLand(session) ? (
@@ -40,5 +43,30 @@ export function TopBar({ session, onLand }: { session: Session; onLand?: () => v
         <button type="button" className="btn" onClick={() => void c.call("session.pause", { id: session.summary.id })}><Icon name="pause" size={15} /> Pause</button>
       )}
     </header>
+  );
+}
+
+const STYLES: [SessionStyle, string][] = [["auto", "Auto"], ["chat", "Chat"], ["work", "Work"]];
+
+/** Chat, Work, or Auto: Auto lets the router decide per message, and shows what it decided. */
+export function StyleSwitch({ session }: { session: Session }) {
+  const c = useBackend();
+  const id = session.summary.id;
+  const style = session.style ?? "auto";
+  const now = isWork(session) ? "Work" : "Chat";
+  const pick = (v: SessionStyle) => {
+    void c.call("session.setStyle", { id, style: v });
+    const o = useSessions.getState().open[id];
+    if (o) useSessions.setState({ open: { ...useSessions.getState().open, [id]: { ...o, style: v } } });
+  };
+  return (
+    <div className="seg" role="radiogroup" aria-label="Chat or work" title={style === "auto" ? `Auto: Herzian reads each message (now ${now})` : undefined}>
+      {STYLES.map(([v, label]) => (
+        <button key={v} type="button" role="radio" aria-checked={style === v} className={style === v ? "on" : ""} onClick={() => pick(v)}>
+          <Icon name={v === "chat" ? "chat" : v === "work" ? "hammer" : "sparkles"} size={13} />
+          {v === "auto" && style === "auto" ? `Auto · ${now}` : label}
+        </button>
+      ))}
+    </div>
   );
 }

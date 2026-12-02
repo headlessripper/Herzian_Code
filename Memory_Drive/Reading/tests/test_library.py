@@ -89,3 +89,16 @@ def test_unfinished_items_come_least_recently_read_first(tmp_path):
     led.mark_done("a.md", 0)                                  # a was just read
     assert [i.id for i in led.sync([_item("a.md"), _item("b.md")])] == ["b.md", "a.md"]
     led.close()
+
+
+def test_a_same_size_same_time_replacement_is_still_noticed(tmp_path):
+    import os
+    from Memory_Drive.Reading.sources import LibrarySource
+    p = tmp_path / "a.txt"
+    p.write_text("cats are mammals", encoding="utf-8")
+    st = os.stat(p)
+    before = LibrarySource(str(tmp_path)).items()[0].fingerprint
+    p.write_text("dogs are mammals", encoding="utf-8")            # same length
+    os.utime(p, ns=(st.st_atime_ns, st.st_mtime_ns))             # same timestamp
+    after = LibrarySource(str(tmp_path)).items()[0].fingerprint
+    assert before != after and after.startswith("r")

@@ -152,3 +152,14 @@ def test_tasks_survive_a_restart_and_say_they_were_interrupted(tmp_path):
     by = {t["id"]: t for t in again}
     assert by["s1:alpha"]["status"] == "stopped" and "interrupted" in by["s1:alpha"]["detail"]
     assert by["s1:sub"]["status"] == "done" and by["s1:sub"]["tail"] == []
+
+
+def test_a_run_that_broke_tests_ends_failed_not_done():
+    from types import SimpleNamespace as NS
+    from herzian.server.session import outcome
+    res = NS(discrepancy=["tests/test_a.py::test_x"], usage=NS(total=10), tool_calls=2, verification=None)
+    assert outcome(res, "", []) == ("failed", "broke 1 test(s)")
+    ok = NS(discrepancy=[], usage=NS(total=10), tool_calls=2, verification={"tier": "full"})
+    assert outcome(ok, "", []) == ("done", "10 tokens, 2 tool calls, verified (full)")
+    assert outcome(ok, "budget spent", [])[0] == "idle"
+    assert outcome(ok, "", ["tests pass"]) == ("idle", "checks failing: tests pass")

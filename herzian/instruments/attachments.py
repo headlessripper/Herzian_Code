@@ -18,12 +18,12 @@ from dataclasses import dataclass, field
 
 from Core.config import setting
 
-FILE_CHARS = setting("ALPHA_AC_ATTACH_FILE_CHARS", 40000, "Characters of one attached file the model reads.")
-TOTAL_CHARS = setting("ALPHA_AC_ATTACH_TOTAL_CHARS", 120000, "Characters of all of a message's attachments the model reads.")
-IMAGE_MAX_PX = setting("ALPHA_AC_ATTACH_IMAGE_MAX_PX", 1568, "Longest side an attached image is scaled to before the model sees it.")
-IMAGES_MAX = setting("ALPHA_AC_ATTACH_IMAGES_MAX", 8, "Images of one message the model sees.")
-UPLOAD_MAX_MB = setting("ALPHA_AC_ATTACH_UPLOAD_MAX_MB", 200, "Largest file the app accepts by paste or drop, in MB.")
-LIST_MAX = setting("ALPHA_AC_ATTACH_LIST_MAX", 200, "Entries of an attached folder that are listed.")
+FILE_CHARS = setting("HERZIAN_ATTACH_FILE_CHARS", 40000, "Characters of one attached file the model reads.")
+TOTAL_CHARS = setting("HERZIAN_ATTACH_TOTAL_CHARS", 120000, "Characters of all of a message's attachments the model reads.")
+IMAGE_MAX_PX = setting("HERZIAN_ATTACH_IMAGE_MAX_PX", 1568, "Longest side an attached image is scaled to before the model sees it.")
+IMAGES_MAX = setting("HERZIAN_ATTACH_IMAGES_MAX", 8, "Images of one message the model sees.")
+UPLOAD_MAX_MB = setting("HERZIAN_ATTACH_UPLOAD_MAX_MB", 200, "Largest file the app accepts by paste or drop, in MB.")
+LIST_MAX = setting("HERZIAN_ATTACH_LIST_MAX", 200, "Entries of an attached folder that are listed.")
 
 IMAGE = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".tif", ".tiff", ".ico", ".heic"}
 OFFICE = {".docx", ".pptx", ".xlsx", ".odt", ".odp", ".ods"}

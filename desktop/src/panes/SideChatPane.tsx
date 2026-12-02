@@ -1,3 +1,4 @@
+import { HerzianMark } from "@/lib/mark";
 import { useEffect, useRef, useState } from "react";
 import type { SideMessage } from "@/contract/types";
 import { Icon } from "@/lib/icons";
@@ -42,7 +43,7 @@ export function SideChatPane({ sessionId }: { sessionId: string }) {
           <div key={i} className="mu" style={{ maxWidth: "88%" }}>{m.text}</div>
         ) : (
           <div key={i} className="ma">
-            <span className="av" style={{ width: 24, height: 24, fontSize: 16 }}>&#945;</span>
+            <span className="av" style={{ width: 24, height: 24, fontSize: 16 }}><HerzianMark size="70%" /></span>
             <div className="mb" style={{ fontSize: 13.5 }}>
               <div><Rich text={m.text} /></div>
               {m.from && <div className="muted" style={{ fontSize: 12.5 }}>From: {m.from}</div>}

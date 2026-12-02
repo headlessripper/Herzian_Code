@@ -22,14 +22,14 @@ from Core.config import setting
 from ..contract import new_id, now
 from .store import default_embedder, load_json, ranked, save_json, similarity
 
-RECALL_K = setting("ALPHA_AC_RECALL_K", 6, "Project memories recalled per cognitive moment.")
-RECALL_MIN = setting("ALPHA_AC_RECALL_MIN", 0.25, "Similarity a project memory needs to be recalled.")
-SAME_SUBJECT = setting("ALPHA_AC_SAME_SUBJECT", 0.8, "Similarity at which two facts are about the same thing.")
-EPISODE_K = setting("ALPHA_AC_EPISODE_K", 2, "Past episodes recalled for a new objective.")
-PROC_MATCH_MIN = setting("ALPHA_AC_PROC_MATCH_MIN", 0.45, "Similarity a procedure's situation needs to apply.")
-PROC_MIN_SUCCESS = setting("ALPHA_AC_PROC_MIN_SUCCESS", 0.5, "Success rate below which a procedure is held back.")
-WORKING_CHARS = setting("ALPHA_AC_WORKING_CHARS", 3000, "Characters of working memory shown to the cortex.")
-WORKING_RECENT = setting("ALPHA_AC_WORKING_RECENT", 6, "Recent observations working memory keeps verbatim.")
+RECALL_K = setting("HERZIAN_RECALL_K", 6, "Project memories recalled per cognitive moment.")
+RECALL_MIN = setting("HERZIAN_RECALL_MIN", 0.25, "Similarity a project memory needs to be recalled.")
+SAME_SUBJECT = setting("HERZIAN_SAME_SUBJECT", 0.8, "Similarity at which two facts are about the same thing.")
+EPISODE_K = setting("HERZIAN_EPISODE_K", 2, "Past episodes recalled for a new objective.")
+PROC_MATCH_MIN = setting("HERZIAN_PROC_MATCH_MIN", 0.45, "Similarity a procedure's situation needs to apply.")
+PROC_MIN_SUCCESS = setting("HERZIAN_PROC_MIN_SUCCESS", 0.5, "Success rate below which a procedure is held back.")
+WORKING_CHARS = setting("HERZIAN_WORKING_CHARS", 3000, "Characters of working memory shown to the cortex.")
+WORKING_RECENT = setting("HERZIAN_WORKING_RECENT", 6, "Recent observations working memory keeps verbatim.")
 
 KINDS = ("constraint", "decision", "failure", "procedure", "investigation", "fact")
 STATUSES = ("reliable", "outdated", "contradicted", "unverified", "confirmed")

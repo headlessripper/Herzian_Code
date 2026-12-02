@@ -3,8 +3,10 @@ user's primary LLM spends its context on the work.
 
     backends.py     where an operation can run: a specialist llama-server, an embedding server,
                     the internal model, Needle 3 in-process, GraphMemory's embedder
-    registry.py     the router: role -> first available backend, falling through, with stats
-    specialists.py  summarize, review_diff, extract, embed
+    capabilities.py what a request needs (role, capability, modality, difficulty)
+    registry.py     the router: ranks the backends that can serve a role by their judged record
+    evaluate.py     judges each result (quality, confidence, cost, suitability) and feeds the router
+    specialists.py  summarize, review_diff, extract, embed, reason, describe_image, and route() for any request
     needle_tune.py  fine-tune Needle 3 on Herzian's labelled routing set
 
 Run `python -m herzian.models status` to see what serves each role.
@@ -15,14 +17,19 @@ import os
 
 from Core.config import setting
 
-from .backends import GraphEmbedderBackend, InternalBackend, NeedleBackend, ServerBackend
+from .backends import ExtractiveSummarizer, GraphEmbedderBackend, InternalBackend, NeedleBackend, ServerBackend
 from .registry import ModelRouter, NoBackend
 
-SPECIALIST_URL = setting("ALPHA_AC_SPECIALIST_URL", "http://127.0.0.1:8081",
+SPECIALIST_URL = setting("HERZIAN_SPECIALIST_URL", "http://127.0.0.1:8081",
                          "A llama-server with a small chat model for specialist roles ('' = none). tools/specialist_server.py starts one.")
-EMBED_URL = setting("ALPHA_AC_EMBED_URL", "http://127.0.0.1:8082",
+EMBED_URL = setting("HERZIAN_EMBED_URL", "http://127.0.0.1:8082",
                     "A llama-server in embedding mode for code search ('' = none). tools/specialist_server.py --role embed starts one.")
-SPECIALIST_KEY = setting("ALPHA_AC_SPECIALIST_API_KEY", "", "API key for the specialist and embedding servers, if they need one.")
+REASONER_URL = setting("HERZIAN_REASONER_URL", "",
+                       "An OpenAI-compatible server with a reasoning model for second opinions on hard questions ('' = none).")
+REASONER_KEY = setting("HERZIAN_REASONER_API_KEY", "", "API key for the reasoner server, if it needs one.")
+VISION_URL = setting("HERZIAN_VISION_URL", "",
+                     "An OpenAI-compatible server with a vision model (llama-server with --mmproj) for describing images ('' = none).")
+SPECIALIST_KEY = setting("HERZIAN_SPECIALIST_API_KEY", "", "API key for the specialist and embedding servers, if they need one.")
 
 
 def build_models(home: str | None, internal=None, needle=None, graph_embedder=None) -> ModelRouter:
@@ -30,6 +37,9 @@ def build_models(home: str | None, internal=None, needle=None, graph_embedder=No
     backends = {
         "specialist": ServerBackend("specialist", SPECIALIST_URL, ("complete",), SPECIALIST_KEY, "gpu"),
         "embedder": ServerBackend("embedder", EMBED_URL, ("embed",), SPECIALIST_KEY, "gpu"),
+        "reasoner": ServerBackend("reasoner", REASONER_URL, ("complete", "reason"), REASONER_KEY, "remote"),
+        "vision": ServerBackend("vision", VISION_URL, ("see",), SPECIALIST_KEY, "gpu"),
+        "extractive": ExtractiveSummarizer(),
     }
     if internal is not None:
         backends["internal"] = InternalBackend(internal)

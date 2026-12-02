@@ -23,19 +23,19 @@ from ..instruments.tools import BY_NAME, ToolBox, ToolContext, Workspace
 from ..organs.self import PRINCIPLES
 from .policy import guard_web_copies, session_options
 
-SESSION_MAX_STEPS = setting("ALPHA_AC_SESSION_MAX_STEPS", 200, "Model calls one job may make before it pauses and says so.")
-SESSION_BUDGET_TOKENS = setting("ALPHA_AC_SESSION_BUDGET_TOKENS", 2000000, "Tokens one job may spend before it pauses and says so.")
-SESSION_MAX_MINUTES = setting("ALPHA_AC_SESSION_MAX_MINUTES", 240, "Minutes one job may run before it pauses and says so.")
-TERM_HISTORY = setting("ALPHA_AC_TERM_HISTORY", 200, "Alpha's commands one session's Terminal pane keeps (oldest drop first).")
-TERM_OUTPUT_CHARS = setting("ALPHA_AC_TERM_OUTPUT_CHARS", 20000, "Characters of one command's output the Terminal pane keeps.")
+SESSION_MAX_STEPS = setting("HERZIAN_SESSION_MAX_STEPS", 200, "Model calls one job may make before it pauses and says so.")
+SESSION_BUDGET_TOKENS = setting("HERZIAN_SESSION_BUDGET_TOKENS", 2000000, "Tokens one job may spend before it pauses and says so.")
+SESSION_MAX_MINUTES = setting("HERZIAN_SESSION_MAX_MINUTES", 240, "Minutes one job may run before it pauses and says so.")
+TERM_HISTORY = setting("HERZIAN_TERM_HISTORY", 200, "Alpha's commands one session's Terminal pane keeps (oldest drop first).")
+TERM_OUTPUT_CHARS = setting("HERZIAN_TERM_OUTPUT_CHARS", 20000, "Characters of one command's output the Terminal pane keeps.")
 TERM_TOOLS = ("run_command", "run_tests")
-HISTORY_CHARS = setting("ALPHA_AC_HISTORY_CHARS", 2500, "Characters of the session's earlier conversation a new job starts with (older turns: recall).")
-ASK_TIMEOUT_S = setting("ALPHA_AC_ASK_TIMEOUT_S", 3600.0, "Seconds Alpha waits for the person to answer a permission ask.")
-GUIDANCE_CHARS = setting("ALPHA_AC_GUIDANCE_CHARS", 8000,
+HISTORY_CHARS = setting("HERZIAN_HISTORY_CHARS", 2500, "Characters of the session's earlier conversation a new job starts with (older turns: recall).")
+ASK_TIMEOUT_S = setting("HERZIAN_ASK_TIMEOUT_S", 3600.0, "Seconds Alpha waits for the person to answer a permission ask.")
+GUIDANCE_CHARS = setting("HERZIAN_GUIDANCE_CHARS", 8000,
                          "Characters of guidance (the person's instructions, skills, recalled memory, app guide) a job's prompt carries.")
-CONVERSE_STEPS = setting("ALPHA_AC_CONVERSE_STEPS", 12, "Model calls one conversation turn may make (read-only tools).")
-CONVERSE_TURNS = setting("ALPHA_AC_CONVERSE_TURNS", 12, "Earlier messages a conversation turn sees, as real messages.")
-CONVERSE_TOOL_CHARS = setting("ALPHA_AC_CONVERSE_TOOL_CHARS", 6000, "Characters of one tool result a conversation turn shows the model.")
+CONVERSE_STEPS = setting("HERZIAN_CONVERSE_STEPS", 12, "Model calls one conversation turn may make (read-only tools).")
+CONVERSE_TURNS = setting("HERZIAN_CONVERSE_TURNS", 12, "Earlier messages a conversation turn sees, as real messages.")
+CONVERSE_TOOL_CHARS = setting("HERZIAN_CONVERSE_TOOL_CHARS", 6000, "Characters of one tool result a conversation turn shows the model.")
 
 # What a conversation turn may use: reading the project, recalling, and handing work to a job.
 CONVERSE_TOOLS = ("read_file", "list_files", "glob", "grep", "outline", "find_symbol", "find_references", "read_readme",
@@ -65,6 +65,18 @@ def budgeted(parts: list, limit: int) -> str:
     return "\n\n".join(out)
 
 
+STYLES = ("auto", "chat", "work")
+
+
+def styled(route: Route, style: str) -> Route:
+    """The person's pin on a session overrides the router: Chat never starts a job, Work always does."""
+    if style == "work" and route.mode != "execute":
+        return Route("execute", 1.0, "person", "the session is set to Work")
+    if style == "chat" and route.mode == "execute":
+        return Route("chat", 1.0, "person", "the session is set to Chat")
+    return route
+
+
 def _elapsed(start: float, end: float | None = None) -> str:
     s = int((end or time.time()) - start)
     return f"{s // 60}m {s % 60:02d}s" if s >= 60 else f"{s}s"
@@ -74,6 +86,19 @@ def _group(stamp: float) -> str:
     age = time.time() - stamp
     return "Today" if age < 86400 else "This week" if age < 7 * 86400 else "Older"
 
+
+
+def outcome(res, halt: str, failing: list[str]) -> tuple[str, str]:
+    """How a finished run ends: failed (it broke tests), idle (paused, with the reason; a message resumes it),
+    or done."""
+    if res.discrepancy:
+        return "failed", f"broke {len(res.discrepancy)} test(s)"
+    if halt:
+        return "idle", halt
+    if failing:
+        return "idle", "checks failing: " + ", ".join(failing)
+    return "done", f"{res.usage.total} tokens, {res.tool_calls} tool calls" + (
+        f", verified ({res.verification.get('tier')})" if res.verification else "")
 
 class Session:
     def __init__(self, backend, objective: str, project: str, cortex_id: str, mode: str,
@@ -118,13 +143,18 @@ class Session:
         self.running = ""                       # what the live thread is doing: "job" | "converse" | ""
         self.route: dict = {}                   # how the router read the last message
         self._timed_out = False
+        self._resume_why = "after a pause"        # why the next run continues from the checkpoint
+        self._unconfirmed: list[str] = []
+        self.style = "auto"                     # chat | work | auto: the person's pin; auto lets the router read each message
+        self.worked = False                     # a job has run here: the app shows the work layout
 
     # ---- persistence ----------------------------------------------------------------------
     SAVED = ("id", "project", "cortex_id", "title", "objective_text", "constraints", "pinned", "archived",
              "status", "started", "updated", "ended", "turns", "record", "side", "step", "mode", "criteria",
              "detail", "queue")
     OPTIONAL = {"term": list, "workdir": str, "landed": lambda: None, "person": str, "attachments": list,
-                "context": dict, "usage_total": int, "touched": dict}                   # added later: older session files lack them
+                "context": dict, "usage_total": int, "touched": dict, "style": lambda: "auto",
+                "worked": lambda: True}                   # added later: older session files lack them
 
     def to_dict(self) -> dict:
         return {k: getattr(self, k) for k in (*self.SAVED, *self.OPTIONAL)}
@@ -156,6 +186,19 @@ class Session:
         open_ = Journal(jp).unfinished() if os.path.exists(jp) else []
         what = "".join(f"\n- {e.kind} {e.detail.get('path') or e.detail.get('command') or ''}".rstrip()
                        for e in open_)
+        cps = getattr(self.b, "checkpoints", None)
+        cp = cps.load(self.id) if cps is not None else None
+        if cp:                                   # a long session: it carries on from where it was
+            self._resume_why = "after Herzian Code restarted"
+            self._unconfirmed = [f"{e.kind} {e.detail.get('path') or e.detail.get('command') or ''}".strip() for e in open_]
+            self.turns.append({"kind": "alpha", "id": new_id("t"), "step": self.step, "text":
+                               "Herzian Code stopped while this session was running. I saved my place at step "
+                               f"{cp.get('steps', 0)}; send a message and I will continue from there" +
+                               (f" (checking these unconfirmed actions first:{what})" if open_ else "") + "."})
+            self.status, self.detail = "idle", f"interrupted: resumes from step {cp.get('steps', 0)}"
+            self.ended = self.ended or self.updated
+            self.queue = []
+            return
         text = ("Herzian Code stopped while this session was running, so the run ended early." +
                 (f" These actions started and were never confirmed:{what}\nI will check the files before "
                  f"repeating any of them." if open_ else " No action was left half done.") +
@@ -188,7 +231,7 @@ class Session:
                            "specialists": 0}}
 
     def full(self) -> dict:
-        return {"summary": self.summary(), "mission": self.mission(), "turns": self.turns, "mode": self.mode,
+        return {"summary": self.summary(), "mission": self.mission(), "turns": self.turns, "mode": self.mode, "style": self.style, "worked": self.worked,
                 "context": self.context_view(),
                 "branch": self.b.git(self.workdir, "rev-parse", "--abbrev-ref", "HEAD") or "",
                 "worktree": self.workdir, "record": self.record}
@@ -240,6 +283,31 @@ class Session:
             self.turns.append(turn)
         self.save()
         self.b.emit({"type": "turn", "sessionId": self.id, "turn": turn}, self.id)
+
+    def _who(self) -> str:
+        """Who Herzian works with, from the person's profile (the first-run welcome or Settings > You)."""
+        try:
+            p = self.b.profile.view()
+        except Exception:
+            return ""
+        if not p.get("name"):
+            return ""
+        out = f"You are working with {p['name']}" + (f" (call them {p['callMe']})" if p.get("callMe") and p["callMe"] != p["name"] else "")
+        return out + (f"; they mostly work on {p['role']}." if p.get("role") else ".")
+
+    def _arm_auto(self, cortex) -> None:
+        """Auto permission mode: the session's model judges what the rules cannot, and each decision is recorded."""
+        from ..instruments.autoperm import model_judge
+
+        def chat(messages, max_tokens):
+            return cortex.chat(messages, None, max_tokens=max_tokens, temperature=0.0).content
+
+        def note(tool, what, d):
+            if d.verdict == "allow" and not d.reason.startswith("an edit"):     # edits show in Changes already
+                self.add_record("decision", f"Went ahead without asking: {tool} {str(what)[:120]} ({d.reason})", "herzian", "confirmed")
+        self.gate.judge = model_judge(chat)
+        self.gate.learned = self.b.auto_learned
+        self.gate.on_auto = note
 
     def add_record(self, kind: str, text: str, by: str = "alpha", status: str = "unverified") -> dict:
         e = {"id": new_id("rec"), "kind": kind, "text": text, "by": by, "step": self.step, "status": status}
@@ -337,6 +405,7 @@ class Session:
     # ---- running ---------------------------------------------------------------------
     def start(self, text: str | None = None, attachments: list[str] | None = None) -> None:
         """Start a job on `text` (the router already said it is work)."""
+        self.worked = True
         if self.thread is not None and self.thread.is_alive():
             if text and self.running == "job" and self.proc is not None:
                 self.proc.inbox.append(self._with_attachments(text, attachments))
@@ -360,6 +429,7 @@ class Session:
                             detail="working", started=time.time())
         try:
             cortex = self.b.cortex(self.cortex_id)
+            self._arm_auto(cortex)
             internal = self.b.internal()
             mind: Mind = self.b.mind
             ws = Workspace(self.workdir)
@@ -383,12 +453,16 @@ class Session:
             small = bool(window) and window <= int(SMALL_WINDOW)
             # Highest priority first; the app guide is dropped for small windows (its tools are in their specs).
             g = int(GUIDANCE_CHARS) // (2 if small else 1)
-            guidance = budgeted([(opts["guidance"], g // 4), (recalled, g // 4), (self.b.skill_guidance(), g * 3 // 8),
+            guidance = budgeted([(" ".join(x for x in (self._who(), opts["guidance"]) if x), g // 4), (recalled, g // 4), (self.b.skill_guidance(), g * 3 // 8),
                                  ("" if small else msg("alpha_code/app_guide"), g // 4)], g)
             history = self.history_text()
             if small and len(history) > int(HISTORY_CHARS) // 3:
                 history = "…" + history[-(int(HISTORY_CHARS) // 3):]
             self._spent_before = int(self.usage_total)
+            cps = getattr(self.b, "checkpoints", None)
+            cp = cps.load(self.id) if cps is not None else None
+            resume = {"cp": cp, "why": self._resume_why, "unconfirmed": self._unconfirmed} if cp else None
+            self._resume_why, self._unconfirmed = "after a pause", []
             self.proc = ObjectiveProcess(obj, ws, cortex, internal, mind, recall=opts["recall"], learn=opts["learn"],
                                          organs=Organs(), budget_tokens=opts["budget_tokens"],
                                          max_steps=opts["max_steps"], gate=self.gate, ask=self._ask,
@@ -397,7 +471,9 @@ class Session:
                                          history=history,
                                          skills=self.b.skill_map(), skill_dirs=self.b.skill_files(),
                                          outputs_dir=os.path.join(self.b.home, "outputs", self.id),
-                                         verify="auto", auto_continue=True, system_key="job")
+                                         verify="auto", auto_continue=True, system_key="job",
+                                         checkpoint=(lambda d: cps.save(self.id, d)) if cps is not None else None,
+                                         resume=resume)
             mid = cortex.model_id
             self.proc.on_tool_call = lambda name, ok, err: self.b.profiles.record(mid, ok, err)
             ws.touched.update(getattr(self, "touched", None) or {})     # Changes keeps every run's edits
@@ -410,6 +486,7 @@ class Session:
             self.proc.ctx.hooks["recall"] = recall
             self.proc.paused = self.pause_ev
             self.proc.models = self.b.models
+            self.proc.calibration = self.b.verify_calibration
             self.proc.ask_picture = self._ask_picture
             self.proc._pool = self.b.session_pool(self)                 # agents and subagents show while they work
             self.proc.agent_profiles = self.b.agent_profiles()
@@ -420,12 +497,14 @@ class Session:
             box.update({t.name: t for t in self.b.mcp_tools()})
             if opts["forge"]:                         # Forge tools: make new ones; approved ones are at hand
                 box.update({t.name: t for t in [self.b.forge.tool(self.id), *self.b.forge.approved()]})
+            box.update({t.name: t for t in self.b.instruments.tools(("environment",))})   # Blender, ... when installed
             if opts["computer"]:
                 from ..instruments.computer import COMPUTER_TOOLS
                 box.update({t.name: t for t in COMPUTER_TOOLS})
             if not opts["webIntoFiles"]:
                 guard_web_copies(box)
             self.gate.set_trusted_sites(opts["sites"])
+            self.proc.ctx.hooks["hardware"] = opts.get("hardware", True)
             if opts["route"]:
                 self.proc.route = lambda agent: self.b.route_specialist(agent, self.cortex_id)
                 self.proc.on_specialist = lambda agent, cid, ok: self.b.record_specialist(agent, cid or self.cortex_id, ok)
@@ -444,19 +523,12 @@ class Session:
             halt = res.halt
             if halt == "stopped" and self._timed_out:
                 halt = f"time limit reached ({opts['max_minutes']} min)"
-            if res.discrepancy:
-                self.status, self.detail = "failed", f"broke {len(res.discrepancy)} test(s)"
-            elif halt:                                   # paused, with the reason; a message resumes it
-                self.status, self.detail = "idle", halt
-            elif failing:
-                self.status, self.detail = "idle", "checks failing: " + ", ".join(failing)
+            self.status, self.detail = outcome(res, halt, failing)
+            if self.status == "done" and cps is not None:     # finished: the next message starts afresh
+                cps.clear(self.id)
             if self.status == "idle" and self.detail != "waiting for your answer":
                 self._turn({"kind": "alpha", "id": new_id("t"), "step": self.step,
                             "text": f"Paused: {self.detail}. Send a message and I will carry on from here."})
-            else:
-                self.status = "done"
-                self.detail = f"{res.usage.total} tokens, {res.tool_calls} tool calls" + (
-                    f", verified ({res.verification.get('tier')})" if res.verification else "")
         except CortexError as e:
             self.status, self.detail = "failed", f"model: {e}"
             self._turn({"kind": "alpha", "id": new_id("t"), "step": self.step, "text": f"The model failed: {e}"})
@@ -522,6 +594,7 @@ class Session:
         """A new message with nothing running: the router decides whether it is talk or work."""
         router = getattr(self.b, "router", None)
         route = router.route(text, self._prev_reply()) if router is not None else Route("execute", 1.0, "off", "no router")
+        route = styled(route, self.style)
         self.route = route.to_dict()
         self.b.emit({"type": "route", "sessionId": self.id, "route": self.route}, self.id)
         if route.mode == "execute":
@@ -559,7 +632,7 @@ class Session:
             cortex = self.b.cortex(self.cortex_id)
             ctx = ToolContext(Workspace(self.workdir), self.gate, self._ask)
             proj, person = os.path.basename(self.project), self.b.memory_person(self)
-            ctx.hooks["start_job"] = lambda objective: (escalate.append(str(objective)), "the job is starting")[1]
+            ctx.hooks["start_job"] = (lambda objective: (escalate.append(str(objective)), "the job is starting")[1]) if self.style != "chat"                 else (lambda objective: "this session is set to Chat: describe the work and let the person switch to Work")
             ctx.hooks["recall"] = lambda query: self.b.engine.guidance(str(query), proj, person) or "(nothing relevant)"
             box = ToolBox(ctx, allowed=[n for n in CONVERSE_TOOLS if n in BY_NAME])
             onto = self.b.mind.ontology
@@ -578,7 +651,7 @@ class Session:
                                       "knowledge", "code_search", "recall", "start_job") if box._ok(n)]
             system = render("alpha_code/converse", mode=CONVERSE_MODES.get(route.mode, "a conversation"))
             recalled = self.b.engine.guidance(text, proj, person) if self.b.settings.get("alpha.remember") is not False else ""
-            instr = session_options(self.b.settings)["guidance"]
+            instr = " ".join(x for x in (self._who(), session_options(self.b.settings)["guidance"]) if x)
             extra = budgeted([instr, recalled], int(GUIDANCE_CHARS) // 2)
             if extra:
                 system += "\n\n" + extra

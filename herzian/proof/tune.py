@@ -1,6 +1,6 @@
 """Tuning Herzian Code's parameters on development repos: a screening tool, not a proof.
 
-Each configuration (a set of ALPHA_AC_* overrides) runs in its own process, so it
+Each configuration (a set of HERZIAN_* overrides) runs in its own process, so it
 changes nothing on disk. The benchmark plays the configuration the desktop app uses:
 every organ on, the session's step and token budgets, every tool. Per pair, Alpha
 learns on a repo A, then works on a different repo B with what it kept:
@@ -34,13 +34,13 @@ PAIRS = (("theme", "theme"), ("catalog", "catalog"), ("pipeline", "pipeline"), (
 
 # The search space, in the order coordinate search visits it. Defaults come first.
 SPACE = [
-    ("ALPHA_AC_MAX_TOKENS", [512, 1024, 2048]),
-    ("ALPHA_AC_SESSION_MAX_STEPS", [40, 16, 24]),
-    ("ALPHA_AC_TEMPERATURE", [0.2, 0.0, 0.5]),
-    ("ALPHA_AC_LESSON_MATCH_MIN", [0.35, 0.25, 0.15]),
-    ("ALPHA_AC_LESSON_MAX_TOKENS", [300, 600]),
-    ("ALPHA_AC_LESSON_K", [2, 1, 3]),
-    ("ALPHA_AC_MEMORY_CHARS", [1200, 2400]),
+    ("HERZIAN_MAX_TOKENS", [512, 1024, 2048]),
+    ("HERZIAN_SESSION_MAX_STEPS", [40, 16, 24]),
+    ("HERZIAN_TEMPERATURE", [0.2, 0.0, 0.5]),
+    ("HERZIAN_LESSON_MATCH_MIN", [0.35, 0.25, 0.15]),
+    ("HERZIAN_LESSON_MAX_TOKENS", [300, 600]),
+    ("HERZIAN_LESSON_K", [2, 1, 3]),
+    ("HERZIAN_MEMORY_CHARS", [1200, 2400]),
 ]
 
 

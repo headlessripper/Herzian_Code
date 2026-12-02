@@ -188,35 +188,52 @@ class GraphMemory:
         except Exception as e:
             log.error("provenance backfill failed: %s", e)
 
+    def embedder_id(self) -> str:
+        """Which model made the vectors: its class, model name and width. Two models of the same width
+        produce incomparable vectors too, so the width alone does not identify the space."""
+        dim = int(getattr(self.embedder, "dim", 0) or self.embedder.embed("probe").size)
+        name = getattr(self.embedder, "model_name", "") or ""
+        return f"{type(self.embedder).__name__}:{name}:{dim}"
+
     def _reconcile_embedding_space(self) -> int:
         """Every stored vector must live in the current embedder's space. When
         the embedder changed (the semantic model failed to load and the hashing
-        fallback took over, or a new model was installed), vectors of another
-        width would make recall compare incomparable things or fail outright.
-        Re-embed those rows from their text with the current embedder, loudly.
+        fallback took over, or a new model was installed), vectors from another
+        model would make recall compare incomparable things or fail outright.
+        Re-embed those rows from their text with the current embedder, loudly:
+        every row when the recorded embedder differs, else rows of another width.
         Returns how many rows were re-embedded."""
         try:
             dim = int(getattr(self.embedder, "dim", 0) or self.embedder.embed("probe").size)
+            ident = self.embedder_id()
         except Exception:
             return 0
-        width = dim * 4                                  # float32 blobs
         conn = self.storage.conn
-        obs = conn.execute("SELECT id, content FROM observations WHERE embedding IS NOT NULL "
-                           "AND length(embedding) != ?", (width,)).fetchall()
-        ents = conn.execute("SELECT id, name FROM entities WHERE embedding IS NOT NULL "
-                            "AND length(embedding) != ?", (width,)).fetchall()
-        if not obs and not ents:
-            return 0
-        log.error("memory was embedded by a different model than %s (dim %d): re-embedding "
-                  "%d memories and %d concepts", type(self.embedder).__name__, dim, len(obs), len(ents))
-        from .storage import _to_blob
-        for oid, text in obs:
-            conn.execute("UPDATE observations SET embedding=? WHERE id=?",
-                         (_to_blob(self.embedder.embed(text or "")), int(oid)))
-        for eid, name in ents:
-            conn.execute("UPDATE entities SET embedding=? WHERE id=?",
-                         (_to_blob(self.embedder.embed(name or "")), int(eid)))
-        conn.commit()
+        recorded = self.storage.get_meta("embedder")
+        if recorded and recorded != ident:
+            obs = conn.execute("SELECT id, content FROM observations WHERE embedding IS NOT NULL").fetchall()
+            ents = conn.execute("SELECT id, name FROM entities WHERE embedding IS NOT NULL").fetchall()
+            why = f"made by {recorded}"
+        else:
+            width = dim * 4                              # float32 blobs
+            obs = conn.execute("SELECT id, content FROM observations WHERE embedding IS NOT NULL "
+                               "AND length(embedding) != ?", (width,)).fetchall()
+            ents = conn.execute("SELECT id, name FROM entities WHERE embedding IS NOT NULL "
+                                "AND length(embedding) != ?", (width,)).fetchall()
+            why = f"of another width than {dim}"
+        if obs or ents:
+            log.error("memory vectors %s; re-embedding %d memories and %d concepts with %s",
+                      why, len(obs), len(ents), ident)
+            from .storage import _to_blob
+            for oid, text in obs:
+                conn.execute("UPDATE observations SET embedding=? WHERE id=?",
+                             (_to_blob(self.embedder.embed(text or "")), int(oid)))
+            for eid, name in ents:
+                conn.execute("UPDATE entities SET embedding=? WHERE id=?",
+                             (_to_blob(self.embedder.embed(name or "")), int(eid)))
+            conn.commit()
+        if recorded != ident:
+            self.storage.set_meta("embedder", ident)
         return len(obs) + len(ents)
 
     def _backfill_provenance(self) -> int:
@@ -327,8 +344,8 @@ class GraphMemory:
                 entity_ids.append(self.add_concept(name, mention_type))
         # Co-mentioned concepts fire together -> wire together.
         self._reinforce_group(entity_ids, relation="co_occurs", weight_delta=CO_OCCUR_WEIGHT)
-        existing = self.storage.observation_id_by_content(text)
-        if existing is not None:                 # the same memory again: no duplicate row
+        existing = self.storage.observation_id_by_content(text, source=source, origin=origin, person=person)
+        if existing is not None:                 # the same memory from the same place and person: no duplicate row
             self.storage.link_mentions(existing, entity_ids)
             return existing
         emb = self.embedder.embed(text)

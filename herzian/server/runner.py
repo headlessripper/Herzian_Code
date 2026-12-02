@@ -24,30 +24,35 @@ from ..instruments import gguf
 from .store import HTTP_TIMEOUT_S, ModelStore
 from ..organs.store import load_json, save_json
 
-EXE = setting("ALPHA_AC_RUN_EXE", "", "llama-server the model runner uses (empty = the bundled one, then tools/llama.cpp).")
-HOST = setting("ALPHA_AC_RUN_HOST", "127.0.0.1", "Address the model runner serves on (keep it local).")
-PORT = setting("ALPHA_AC_RUN_PORT", 8080, "Port the model runner serves a model on.")
-CONTEXT = setting("ALPHA_AC_RUN_CONTEXT", 8192, "Context window (tokens) a model runs with unless its settings say otherwise.")
-GPU_LAYERS = setting("ALPHA_AC_RUN_GPU_LAYERS", "auto", "Layers on the GPU by default: auto (fit to memory), all, or a number.")
-BATCH = setting("ALPHA_AC_RUN_BATCH", 2048, "Logical batch size a model runs with by default.")
-UBATCH = setting("ALPHA_AC_RUN_UBATCH", 512, "Physical batch size a model runs with by default.")
-PARALLEL = setting("ALPHA_AC_RUN_PARALLEL", 1, "Requests a running model serves at once by default.")
-LOG_LINES = setting("ALPHA_AC_RUN_LOG_LINES", 2000, "Lines of the model server's log the runner keeps.")
-LOAD_TIMEOUT_S = setting("ALPHA_AC_RUN_LOAD_TIMEOUT_S", 600.0, "Seconds a model may take to load before the runner gives up.")
-HEALTH_S = setting("ALPHA_AC_RUN_HEALTH_S", 0.5, "Seconds between health checks while a model loads or runs.")
-SCAN_DEPTH = setting("ALPHA_AC_RUN_SCAN_DEPTH", 4, "Folder depth the runner searches for GGUF files.")
+EXE = setting("HERZIAN_RUN_EXE", "", "llama-server the model runner uses (empty = the bundled one, then tools/llama.cpp).")
+HOST = setting("HERZIAN_RUN_HOST", "127.0.0.1", "Address the model runner serves on (keep it local).")
+PORT = setting("HERZIAN_RUN_PORT", 8080, "Port the model runner serves a model on.")
+CONTEXT = setting("HERZIAN_RUN_CONTEXT", 8192, "Context window (tokens) a model runs with unless its settings say otherwise.")
+GPU_LAYERS = setting("HERZIAN_RUN_GPU_LAYERS", "auto", "Layers on the GPU by default: auto (fit to memory), all, or a number.")
+BATCH = setting("HERZIAN_RUN_BATCH", 2048, "Logical batch size a model runs with by default.")
+UBATCH = setting("HERZIAN_RUN_UBATCH", 512, "Physical batch size a model runs with by default.")
+PARALLEL = setting("HERZIAN_RUN_PARALLEL", 1, "Requests a running model serves at once by default.")
+LOG_LINES = setting("HERZIAN_RUN_LOG_LINES", 2000, "Lines of the model server's log the runner keeps.")
+LOAD_TIMEOUT_S = setting("HERZIAN_RUN_LOAD_TIMEOUT_S", 600.0, "Seconds a model may take to load before the runner gives up.")
+HEALTH_S = setting("HERZIAN_RUN_HEALTH_S", 0.5, "Seconds between health checks while a model loads or runs.")
+SCAN_DEPTH = setting("HERZIAN_RUN_SCAN_DEPTH", 4, "Folder depth the runner searches for GGUF files.")
+TEMPLATE_PROBE = setting("HERZIAN_RUN_TEMPLATE_PROBE", True, "Check a model's chat template with two small calls once it loads.")
+TEMPLATE_TRIES = setting("HERZIAN_RUN_TEMPLATE_TRIES", 3, "Chat-template plans the runner tries on a model before keeping the last one.")
 
 STATE = "runner.json"
 SPLIT = re.compile(r"-(\d{5})-of-(\d{5})\.gguf$", re.I)
 FLASH = ("auto", "on", "off")
 LOAD = ("auto", "mmap", "mlock", "mmap+mlock", "none")
-REASONING = ("deepseek", "auto", "none")
+REASONING = ("model", "deepseek", "auto", "none")      # model = what the chat-template plan says for its family
+BUILTIN_TEMPLATES = ("chatml", "llama3", "llama2", "mistral-v1", "mistral-v3", "mistral-v7", "gemma", "phi3", "phi4",
+                     "chatglm4", "granite", "deepseek", "deepseek2", "deepseek3", "command-r", "zephyr", "vicuna")
 
 
 def defaults() -> dict:
     return {"context": CONTEXT, "gpuLayers": GPU_LAYERS, "threads": 0, "batch": BATCH, "ubatch": UBATCH,
             "flashAttn": "auto", "cacheK": "f16", "cacheV": "f16", "parallel": PARALLEL, "port": PORT,
-            "loadMode": "auto", "fit": True, "temperature": None, "reasoning": "deepseek", "vision": True, "extra": "",
+            "loadMode": "auto", "fit": True, "temperature": None, "reasoning": "model", "template": "auto",
+            "vision": True, "extra": "",
             "topK": None, "topP": None, "minP": None, "repeatPenalty": None, "seed": None,
             "cpuMoe": 0, "kvOffload": True, "ropeScale": None}
 
@@ -84,24 +89,35 @@ def clean(s: dict) -> dict:
         elif k == "extra":
             v = str(v)
             shlex.split(v)
+        elif k == "template":
+            v = str(v or "auto").strip()
+            if v not in ("auto", "embedded") and v not in BUILTIN_TEMPLATES and not (v.endswith(".jinja") and os.path.isfile(v)):
+                raise ValueError("template is auto, embedded, a built-in name (" + ", ".join(BUILTIN_TEMPLATES) +
+                                 ") or a .jinja file")
         out[k] = v
     return out
 
 
-def command(exe: list[str], model: str, s: dict, host: str = HOST, mmproj: str | None = None, api_key: str = "") -> list[str]:
+def command(exe: list[str], model: str, s: dict, host: str = HOST, mmproj: str | None = None, api_key: str = "",
+            plan=None) -> list[str]:
     s = {**defaults(), **s}
+    tmpl = plan.server_args() if plan is not None else ["--jinja"]
+    if s["reasoning"] not in ("model", "auto"):          # the person's choice beats the plan's
+        tmpl = [a for i, a in enumerate(tmpl) if a != "--reasoning-format" and (i == 0 or tmpl[i - 1] != "--reasoning-format")]
     cmd = [*exe, "-m", model, "--host", host, "--port", str(s["port"]), "-ngl", str(s["gpuLayers"]),
            "-b", str(s["batch"]), "-ub", str(s["ubatch"]), "-np", str(s["parallel"]), "-fa", s["flashAttn"],
            "-ctk", s["cacheK"], "-ctv", s["cacheV"], "--fit", "on" if s["fit"] else "off",
-           "--jinja", "--alias", os.path.basename(model)]
+           *tmpl, "--alias", os.path.basename(model)]
     if s["context"]:
         cmd += ["-c", str(s["context"])]
     if s["threads"]:
         cmd += ["-t", str(s["threads"])]
     if s["loadMode"] != "auto":
         cmd += ["--load-mode", s["loadMode"]]
-    if s["reasoning"] != "auto":
+    if s["reasoning"] not in ("model", "auto"):
         cmd += ["--reasoning-format", s["reasoning"]]
+    elif plan is None and s["reasoning"] == "model":
+        cmd += ["--reasoning-format", "deepseek"]
     if s["temperature"] is not None:
         cmd += ["--temp", str(s["temperature"])]
     for key, flag in (("topK", "--top-k"), ("topP", "--top-p"), ("minP", "--min-p"), ("repeatPenalty", "--repeat-penalty"),
@@ -189,6 +205,9 @@ class Runner:
         self._job = _Job()
         self._meta: dict[tuple, dict] = {}
         self._version: str | None = None
+        self._plans: list = []
+        self._try = 0
+        self._api_key = ""
 
     # ---- state ---------------------------------------------------------------------------------------------
     def _save(self) -> None:
@@ -345,7 +364,42 @@ class Runner:
             s.settimeout(0.3)
             return s.connect_ex((host if host != "0.0.0.0" else "127.0.0.1", port)) == 0
 
-    def start(self, path: str, overrides: dict | None = None, api_key: str = "") -> dict:
+    # ---- chat templates (instruments/templates.py) -------------------------------------------------------------
+    def template_plans(self, path: str, s: dict) -> list:
+        """Plans for this model, best first: the one that passed before, then by what the file says about itself.
+        A template chosen in the model's settings is used as it is."""
+        from ..instruments import templates as T
+        from ..instruments.cortex import REASONING_EFFORT
+        fp, _ = T.from_gguf(path)
+        choice = str(s.get("template") or "auto")
+        if choice == "auto":
+            return T.BOOK.choose(T.model_key(path), fp, REASONING_EFFORT)
+        fam = T.BY_NAME.get(fp.family, T.UNKNOWN)
+        src, name = (("embedded", "") if choice == "embedded" else ("file", choice) if choice.endswith(".jinja")
+                     else ("builtin", choice))
+        mode = "native" if src == "file" or (src == "embedded" and fp.tools) else "prompted"
+        return [T.TemplatePlan(fam.name, src, name, mode, fam.reasoning, dict(fam.think_off), "chosen in the model's settings")]
+
+    def _probe(self, path: str, port: int, plan) -> dict | None:
+        if not TEMPLATE_PROBE or plan is None:
+            return None
+        from ..instruments import templates as T
+        from ..instruments.cortex import OpenAICortex
+        try:
+            cx = OpenAICortex(f"http://127.0.0.1:{port}", self._api_key, local_kwargs=True, timeout=120.0)
+        except Exception:
+            return None
+        cx.template_key = T.model_key(path)
+        res = T.probe(cx, plan)
+        T.BOOK.record(cx.template_key, plan, res)
+        self._add_log(f"[runner] chat template {plan.key()} ({plan.family}): " +
+                      ("passed" if res.get("ok") else "inconclusive" if res.get("ok") is None else
+                       "failed" + (f", leaked {res['leak']}" if res.get("leak") else "") +
+                       ("" if res.get("tool") else ", no valid tool call")))
+        return res
+
+    def start(self, path: str, overrides: dict | None = None, api_key: str = "", _plans: list | None = None,
+              _try: int = 0) -> dict:
         exe = self.exe()
         if not exe:
             raise ValueError("llama-server is not installed with this copy of Herzian Code")
@@ -359,7 +413,14 @@ class Runner:
             raise ValueError(f"port {s['port']} is already in use by another program; pick another port in this model's settings")
         d = os.path.dirname(path)
         mmproj = next((os.path.join(d, x) for x in os.listdir(d) if "mmproj" in x.lower() and x.lower().endswith(".gguf")), None)
-        cmd = command(exe, path, s, HOST, mmproj, api_key)
+        try:
+            plans = _plans if _plans else self.template_plans(path, s)
+        except Exception as e:                       # a template plan never stops a model from starting
+            self._add_log(f"[runner] no chat-template plan: {e}")
+            plans = []
+        plan = plans[0] if plans else None
+        self._plans, self._try, self._api_key = plans, _try, api_key
+        cmd = command(exe, path, s, HOST, mmproj, api_key, plan)
         with self._lock:
             self.log.clear()
             self._add_log("$ " + " ".join("<key>" if i and cmd[i - 1] == "--api-key" else c for i, c in enumerate(cmd)))
@@ -372,7 +433,8 @@ class Runner:
             self._save()
             proc = self.proc
         self._set(state="loading", model=path, name=os.path.basename(path), port=s["port"], since=time.time(),
-                  url=f"http://127.0.0.1:{s['port']}", settings=s, progress=0.0)
+                  url=f"http://127.0.0.1:{s['port']}", settings=s, progress=0.0,
+                  template=plan.to_dict() if plan else None, templateTry=_try + 1)
         threading.Thread(target=self._read, args=(proc,), daemon=True, name="runner-log").start()
         threading.Thread(target=self._watch, args=(proc, s["port"]), daemon=True, name="runner-health").start()
         return self.status()
@@ -409,7 +471,18 @@ class Runner:
                 ok = False
             st = self.status_.get("state")
             if ok and st == "loading":
-                self._set(**{**self.status_, "state": "running", "progress": 1.0, "ready": time.time()})
+                plan = self._plans[0] if self._plans else None
+                res = self._probe(self.status_.get("model") or "", port, plan)
+                if proc is not self.proc:
+                    return
+                if res is not None and res.get("ok") is False and len(self._plans) > 1                         and self._try + 1 < int(TEMPLATE_TRIES):
+                    nxt = self._plans[1:]
+                    self._add_log(f"[runner] trying the next chat template: {nxt[0].key()} ({nxt[0].reason})")
+                    threading.Thread(target=self._retry, args=(self.status_.get("model"), nxt, self._try + 1),
+                                     daemon=True, name="runner-retemplate").start()
+                    return
+                self._set(**{**self.status_, "state": "running", "progress": 1.0, "ready": time.time(),
+                             "templateCheck": res})
                 self._on_running(port)
             elif st == "loading" and time.time() - t0 > LOAD_TIMEOUT_S:
                 self._add_log(f"[runner] the model did not load within {LOAD_TIMEOUT_S:.0f}s")
@@ -417,6 +490,17 @@ class Runner:
                 self._set(state="error", model=self.status_.get("model"), error="the model took too long to load")
                 return
             time.sleep(HEALTH_S)
+
+    def _retry(self, path: str, plans: list, n: int) -> None:
+        port = int(self.settings(path)["port"])
+        self.stop()
+        t0 = time.time()
+        while self._port_busy(HOST, port) and time.time() - t0 < 15:     # the old server lets go of the port
+            time.sleep(0.25)
+        try:
+            self.start(path, api_key=self._api_key, _plans=plans, _try=n)
+        except ValueError as e:
+            self._set(state="error", model=path, error=str(e))
 
     def stop(self) -> dict:
         with self._lock:

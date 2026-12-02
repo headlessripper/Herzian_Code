@@ -26,10 +26,10 @@ from pathlib import Path
 
 from Core.config import setting
 
-MARKETPLACES = setting("ALPHA_AC_MARKETPLACES", "anthropics/claude-plugins-official,obra/superpowers-marketplace",
+MARKETPLACES = setting("HERZIAN_MARKETPLACES", "anthropics/claude-plugins-official,obra/superpowers-marketplace",
                        "Plugin marketplaces (GitHub owner/repo, comma-separated) shown in Settings > Plugins.")
-FETCH_TIMEOUT_S = setting("ALPHA_AC_PLUGIN_FETCH_TIMEOUT_S", 60.0, "Seconds a plugin or marketplace download may take.")
-SKILL_MAX_CHARS = setting("ALPHA_AC_SKILL_MAX_CHARS", 24000, "Characters of one skill's text use_skill returns.")
+FETCH_TIMEOUT_S = setting("HERZIAN_PLUGIN_FETCH_TIMEOUT_S", 60.0, "Seconds a plugin or marketplace download may take.")
+SKILL_MAX_CHARS = setting("HERZIAN_SKILL_MAX_CHARS", 24000, "Characters of one skill's text use_skill returns.")
 
 
 def bundled_dir() -> Path:

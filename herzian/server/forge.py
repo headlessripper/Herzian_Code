@@ -16,9 +16,9 @@ from ..contract import now
 from ..instruments.procs import python_argv
 from ..instruments.tools import BY_NAME, Tool
 
-FORGE_TIMEOUT_S = setting("ALPHA_AC_FORGE_TIMEOUT_S", 60.0, "Seconds a forged tool's own test may run in the sandbox.")
-FORGED_RUN_S = setting("ALPHA_AC_FORGED_RUN_S", 30.0, "Seconds one call of an approved forged tool may run.")
-FORGED_OUT_CHARS = setting("ALPHA_AC_FORGED_OUT_CHARS", 8000, "Characters of a forged tool's answer handed back.")
+FORGE_TIMEOUT_S = setting("HERZIAN_FORGE_TIMEOUT_S", 60.0, "Seconds a forged tool's own test may run in the sandbox.")
+FORGED_RUN_S = setting("HERZIAN_FORGED_RUN_S", 30.0, "Seconds one call of an approved forged tool may run.")
+FORGED_OUT_CHARS = setting("HERZIAN_FORGED_OUT_CHARS", 8000, "Characters of a forged tool's answer handed back.")
 
 NAME = re.compile(r"^[a-z][a-z0-9_]{2,40}$")
 RUNNER = """import json, sys

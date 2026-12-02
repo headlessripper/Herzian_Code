@@ -2,7 +2,7 @@
 
 Alpha opens pages, reads them as text, clicks, types, scrolls, runs a line of JavaScript, takes a screenshot and
 searches the web the way a person does. It uses its own browser profile (never the person's sign-ins), so what it
-does stays separate. The window is visible by default so the person can watch; ALPHA_AC_PILOT_HEADLESS hides it.
+does stays separate. The window is visible by default so the person can watch; HERZIAN_PILOT_HEADLESS hides it.
 
 No extra install: Edge ships with Windows. Chrome, Brave or Chromium work too."""
 from __future__ import annotations
@@ -20,12 +20,12 @@ import urllib.parse
 
 from Core.config import setting
 
-HEADLESS = setting("ALPHA_AC_PILOT_HEADLESS", False, "Alpha's browser runs without a window (you cannot watch it).")
-BROWSER_PATH = setting("ALPHA_AC_PILOT_BROWSER", "", "Path to the browser Alpha drives (empty: find Edge or Chrome).")
-PAGE_CHARS = setting("ALPHA_AC_PILOT_PAGE_CHARS", 9000, "Characters of a page's text Alpha's browser returns.")
-LOAD_TIMEOUT_S = setting("ALPHA_AC_PILOT_LOAD_TIMEOUT_S", 30.0, "Seconds to wait for a page to load.")
-WINDOW = setting("ALPHA_AC_PILOT_WINDOW", "1280,860", "Size of Alpha's browser window (width,height).")
-SEARCH_URL = setting("ALPHA_AC_PILOT_SEARCH", "https://www.bing.com/search?q=", "Where Alpha's browser searches.")
+HEADLESS = setting("HERZIAN_PILOT_HEADLESS", False, "Alpha's browser runs without a window (you cannot watch it).")
+BROWSER_PATH = setting("HERZIAN_PILOT_BROWSER", "", "Path to the browser Alpha drives (empty: find Edge or Chrome).")
+PAGE_CHARS = setting("HERZIAN_PILOT_PAGE_CHARS", 9000, "Characters of a page's text Alpha's browser returns.")
+LOAD_TIMEOUT_S = setting("HERZIAN_PILOT_LOAD_TIMEOUT_S", 30.0, "Seconds to wait for a page to load.")
+WINDOW = setting("HERZIAN_PILOT_WINDOW", "1280,860", "Size of Alpha's browser window (width,height).")
+SEARCH_URL = setting("HERZIAN_PILOT_SEARCH", "https://www.bing.com/search?q=", "Where Alpha's browser searches.")
 
 
 def find_browser() -> str:
@@ -137,7 +137,7 @@ class Pilot:
     def start(self) -> None:
         exe = find_browser()
         if not exe:
-            raise PilotError("no Edge or Chrome found; install one, or set ALPHA_AC_PILOT_BROWSER to a browser's path")
+            raise PilotError("no Edge or Chrome found; install one, or set HERZIAN_PILOT_BROWSER to a browser's path")
         self.port = _free_port()
         os.makedirs(self.profile, exist_ok=True)
         w, _, h = str(WINDOW).partition(",")

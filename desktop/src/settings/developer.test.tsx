@@ -51,21 +51,21 @@ describe("environment", () => {
   it("lists Alpha's settings by group, searches, and saves a change for restart", async () => {
     const dlg = await open("environment");
     fireEvent.change(await within(dlg).findByLabelText("Search settings"), { target: { value: "context" } });
-    const input = await within(dlg).findByLabelText("ALPHA_AC_RUN_CONTEXT");
+    const input = await within(dlg).findByLabelText("HERZIAN_RUN_CONTEXT");
     const set = spyOnCall("env.set");
     fireEvent.change(input, { target: { value: "16384" } });
     fireEvent.keyDown(input, { key: "Enter" });
-    await waitFor(() => expect(set).toHaveBeenCalledWith({ key: "ALPHA_AC_RUN_CONTEXT", value: "16384" }));
+    await waitFor(() => expect(set).toHaveBeenCalledWith({ key: "HERZIAN_RUN_CONTEXT", value: "16384" }));
     expect(await within(dlg).findByText("changed by you")).toBeTruthy();
     expect(within(dlg).getByRole("status")).toHaveTextContent(/Restart Alpha to apply/);
-    fireEvent.click(within(dlg).getByRole("button", { name: "Reset ALPHA_AC_RUN_CONTEXT" }));
+    fireEvent.click(within(dlg).getByRole("button", { name: "Reset HERZIAN_RUN_CONTEXT" }));
     await waitFor(() => expect(within(dlg).queryByText("changed by you")).toBeNull());
   });
 
   it("a bad value is refused and a secret is never shown", async () => {
     const dlg = await open("environment");
-    fireEvent.change(await within(dlg).findByLabelText("Search settings"), { target: { value: "ALPHA" } });
-    const n = await within(dlg).findByLabelText("ALPHA_AC_RUN_CONTEXT");
+    fireEvent.change(await within(dlg).findByLabelText("Search settings"), { target: { value: "o" } });
+    const n = await within(dlg).findByLabelText("HERZIAN_RUN_CONTEXT");
     fireEvent.change(n, { target: { value: "lots" } });
     fireEvent.blur(n);
     expect(await within(dlg).findByRole("alert")).toHaveTextContent(/needs a int/);

@@ -27,6 +27,27 @@ GPU_LAYERS = setting("ALPHA_CORTEX_GPU_LAYERS", 99, "Model layers the cortex ser
 MMPROJ = setting("ALPHA_CORTEX_MMPROJ", "auto",
                  "Vision projector GGUF for the cortex: auto (an mmproj*.gguf beside the model), a file name/path, or none.")
 API_KEY = setting("ALPHA_LLM_API_KEY", "", "API key for the llama-server cortex; keep it in .env.local.")
+TEMPLATE = setting("ALPHA_CORTEX_TEMPLATE", "auto",
+                   "Chat template the cortex server uses: auto (chosen from the model's own header), embedded, a llama.cpp built-in name, or a .jinja path.")
+
+DEFAULT_TEMPLATE_ARGS = ["--jinja", "--reasoning-format", "deepseek"]
+
+
+def template_args(model: str, choice: str = "auto") -> tuple[list[str], str]:
+    """llama-server flags for the chat template, and a line saying why."""
+    from herzian.instruments import templates
+    choice = (choice or "auto").strip()
+    if choice.lower() == "embedded":
+        return list(DEFAULT_TEMPLATE_ARGS), "the model's own template"
+    if choice.lower().endswith(".jinja"):
+        return ["--jinja", "--chat-template-file", choice], f"template file {choice}"
+    if choice.lower() != "auto":
+        return ["--chat-template", choice], f"llama.cpp built-in template {choice}"
+    if not os.path.isfile(model):
+        return list(DEFAULT_TEMPLATE_ARGS), "model file not found: the model's own template"
+    fp, _ = templates.from_gguf(model)
+    plan = templates.candidates(fp)[0]
+    return plan.server_args(), f"{fp.family}: {plan.reason}"
 
 
 def find_mmproj(model: str, choice: str = "auto") -> str | None:
@@ -44,13 +65,13 @@ def find_mmproj(model: str, choice: str = "auto") -> str | None:
     return os.path.join(d, found[0]) if found else None
 
 
-def build_command(*, exe, model, host, port, context, gpu_layers, api_key, mmproj=None) -> list[str]:
+def build_command(*, exe, model, host, port, context, gpu_layers, api_key, mmproj=None, template=None) -> list[str]:
     if host not in ("127.0.0.1", "localhost") and not api_key:
         raise ValueError("serving the cortex to the network needs an API key "
                          "(set ALPHA_LLM_API_KEY in .env.local on both laptops)")
     cmd = [exe, "-m", model, "--host", host, "--port", str(port), "-c", str(context),
-           "-ngl", str(gpu_layers), "--parallel", "1", "--jinja",
-           "--reasoning-format", "deepseek", "--alias", os.path.basename(model)]
+           "-ngl", str(gpu_layers), "--parallel", "1",
+           *(DEFAULT_TEMPLATE_ARGS if template is None else template), "--alias", os.path.basename(model)]
     if mmproj:
         cmd += ["--mmproj", mmproj]
     if api_key:
@@ -62,8 +83,10 @@ def main(argv=None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     exe = EXE if os.path.isabs(EXE) else os.path.join(ROOT, EXE)
     model = MODEL if os.path.isabs(MODEL) else os.path.join(MODELS_DIR, MODEL)
+    targs, why = template_args(model, TEMPLATE)
+    print(f"chat template: {why}", file=sys.stderr)
     cmd = build_command(exe=exe, model=model, host=HOST, port=PORT, context=CONTEXT,
-                        gpu_layers=GPU_LAYERS, api_key=API_KEY, mmproj=find_mmproj(model, MMPROJ))
+                        gpu_layers=GPU_LAYERS, api_key=API_KEY, mmproj=find_mmproj(model, MMPROJ), template=targs)
     if "--mmproj" not in cmd:
         print("no vision projector (mmproj*.gguf) beside the model: the cortex cannot see images", file=sys.stderr)
     shown = [("<key>" if i and cmd[i - 1] == "--api-key" else c) for i, c in enumerate(cmd)]

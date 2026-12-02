@@ -16,12 +16,12 @@ from pathlib import Path
 
 from Core.config import setting
 
-OPEN_WEB = setting("ALPHA_AC_OPEN_WEB", True, "Alpha reads any web site without asking (installs and downloads still ask)")
+OPEN_WEB = setting("HERZIAN_OPEN_WEB", True, "Alpha reads any web site without asking (installs and downloads still ask)")
 # The tools that only read the web: with OPEN_WEB they go to any site in every mode.
 WEB_READERS = ("web_fetch", "http_get_json", "wiki_search", "web_search", "browse", "browser_click", "browser_type",
                "browser_read", "browser_scroll", "browser_back", "browser_js")
 
-MODES = ("plan", "default", "accept-edits", "bypass")     # narrow -> wide
+MODES = ("plan", "default", "accept-edits", "auto", "bypass")     # narrow -> wide
 PERMS = ("read", "edit", "run", "network")
 ACCESS = ("read", "edit", "run")                          # folder access, narrow -> wide
 
@@ -30,6 +30,8 @@ POLICY = {
     "plan": {"read": "allow", "edit": "deny", "run": "deny", "network": "deny"},
     "default": {"read": "allow", "edit": "ask", "run": "ask", "network": "ask"},
     "accept-edits": {"read": "allow", "edit": "allow", "run": "ask", "network": "ask"},
+    # auto: Herzian answers its own asks (instruments/autoperm.py); only dangerous or unclear ones reach the person
+    "auto": {"read": "allow", "edit": "ask", "run": "ask", "network": "ask"},
     "bypass": {"read": "allow", "edit": "allow", "run": "allow", "network": "allow"},
 }
 
@@ -68,6 +70,9 @@ class PermissionGate:
     always: list[tuple[str, str]] = field(default_factory=list)     # (tool, target glob)
     pending: dict[str, AskRequest] = field(default_factory=dict)
     log: list[dict] = field(default_factory=list)
+    judge: object = None          # auto mode: (tool, perm, target, command, why) -> AutoDecision, for what the rules cannot tell
+    on_auto: object = None        # auto mode: called with (tool, target or command, AutoDecision) for every decision
+    learned: object = None        # auto mode: autoperm.Learned, what the person's answers taught
 
     # ---- mode -------------------------------------------------------------------------
     def set_mode(self, mode: str, by_user: bool = False) -> bool:
@@ -160,15 +165,27 @@ class PermissionGate:
             verdict = "allow"
         if verdict == "ask" and perm != "network" and self._is_free(target):
             verdict = "allow"
+        forced = False
         if command and verdict != "deny":
             if any(fnmatch.fnmatch(command, g) for g in getattr(self, "ask_commands", [])):
-                verdict = "ask"
+                verdict, forced = "ask", True
             elif verdict == "ask" and any(fnmatch.fnmatch(command, g) for g in getattr(self, "allow_commands", [])):
                 verdict = "allow"
             elif verdict == "ask" and perm == "network" and self._trusted(tool, command):
                 verdict = "allow"
         if verdict == "ask" and any(t == tool and fnmatch.fnmatch(target or command, g) for t, g in self.always):
             verdict = "allow"
+        if verdict == "ask" and self.mode == "auto" and not forced:
+            from .autoperm import decide
+            a = decide(tool, perm, target, command, why, self.judge, self.learned)
+            if callable(self.on_auto):
+                try:
+                    self.on_auto(tool, target or command, a)
+                except Exception:
+                    pass
+            if a.verdict == "allow":
+                return self._note(tool, Decision("allow", f"auto mode ({a.by}): {a.reason}"))
+            why = f"{why + ' · ' if why else ''}auto mode asks: {a.reason}"
         if verdict != "ask":
             return self._note(tool, Decision(verdict, f"{self.mode} mode: {perm} {verdict}"))
         rid = "ask-" + uuid.uuid4().hex[:8]
@@ -197,6 +214,8 @@ class PermissionGate:
         req = self.pending.pop(ask_id, None)
         if req is None:
             return False
+        if self.mode == "auto" and self.learned is not None and choice in ("once", "always", "deny"):
+            self.learned.record(req.tool, req.command, choice != "deny")
         if choice == "always":
             self.always.append((req.tool, req.always))
         return choice in ("once", "always")

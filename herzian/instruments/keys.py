@@ -7,7 +7,7 @@ import logging
 
 from Core.config import setting
 
-SERVICE = setting("ALPHA_AC_KEYRING_SERVICE", "alpha-code", "Credential-store service name for provider keys.")
+SERVICE = setting("HERZIAN_KEYRING_SERVICE", "alpha-code", "Credential-store service name for provider keys.")
 
 log = logging.getLogger("alpha.code.keys")
 

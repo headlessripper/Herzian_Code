@@ -16,10 +16,10 @@ from Core.config import setting
 
 from .backend import Backend, RpcError
 
-HOST = setting("ALPHA_AC_HOST", "127.0.0.1", "Address the Herzian Code sidecar listens on (keep it local).")
-PORT = setting("ALPHA_AC_PORT", 7841, "Port the Herzian Code sidecar listens on.")
-WORKERS = setting("ALPHA_AC_RPC_WORKERS", 64, "Threads the sidecar answers calls on at once (each call gets its own).")
-MAX_MESSAGE_MB = setting("ALPHA_AC_RPC_MAX_MB", 300, "Largest message the sidecar takes, in MB (a pasted or dropped file travels as one).")
+HOST = setting("HERZIAN_HOST", "127.0.0.1", "Address the Herzian Code sidecar listens on (keep it local).")
+PORT = setting("HERZIAN_PORT", 7841, "Port the Herzian Code sidecar listens on.")
+WORKERS = setting("HERZIAN_RPC_WORKERS", 64, "Threads the sidecar answers calls on at once (each call gets its own).")
+MAX_MESSAGE_MB = setting("HERZIAN_RPC_MAX_MB", 300, "Largest message the sidecar takes, in MB (a pasted or dropped file travels as one).")
 
 log = logging.getLogger("alpha.code.server")
 

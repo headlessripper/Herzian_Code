@@ -10,8 +10,8 @@ from dataclasses import replace
 
 from Core.config import setting
 
-WEB_COPY_CHARS = setting("ALPHA_AC_WEB_COPY_CHARS", 160, "Characters copied verbatim from a fetched page that count as putting the internet into a file.")
-SPECIALIST_MIN_TRIALS = setting("ALPHA_AC_SPECIALIST_MIN_TRIALS", 2, "Jobs a cortex needs in a specialty before routing trusts its record.")
+WEB_COPY_CHARS = setting("HERZIAN_WEB_COPY_CHARS", 160, "Characters copied verbatim from a fetched page that count as putting the internet into a file.")
+SPECIALIST_MIN_TRIALS = setting("HERZIAN_SPECIALIST_MIN_TRIALS", 2, "Jobs a cortex needs in a specialty before routing trusts its record.")
 
 WEB_TOOLS = {t.name for t in CATALOG if t.group == "web"}
 WRITE_TOOLS = ("write_file", "edit_file", "append_file")
@@ -96,7 +96,8 @@ def session_options(settings: dict, *, max_steps: int = 40, budget_tokens: int =
     extras = {"forge": settings.get("capabilities.forge") is not False,
               "computer": settings.get("capabilities.computerUse") is True,
               "webIntoFiles": settings.get("capabilities.internetInFiles") is True,
-              "sites": [str(s) for s in (settings.get("capabilities.downloadSites") or [])],
+              "sites": [str(s) for s in [*(settings.get("capabilities.downloadSites") or []), *(settings.get("code.allowedSites") or [])]],
+              "hardware": settings.get("bridge.readHardware") is not False,
               "route": settings.get("code.routeSpecialists") is True}
     instructions = str(settings.get("alpha.instructions") or "").strip()
     return {"max_steps": b.get("steps", max_steps), "budget_tokens": b.get("tokens", budget_tokens),

@@ -20,15 +20,15 @@ from Core.config import setting
 
 from ..instruments import gguf
 
-HF_URL = setting("ALPHA_AC_HF_URL", "https://huggingface.co", "Hugging Face, where the runner finds and downloads models.")
-HF_LIMIT = setting("ALPHA_AC_HF_LIMIT", 24, "Models a Hugging Face search returns.")
-HTTP_TIMEOUT_S = setting("ALPHA_AC_RUN_HTTP_TIMEOUT_S", 20.0, "Seconds the runner waits on Hugging Face.")
-CHUNK = setting("ALPHA_AC_RUN_DOWNLOAD_CHUNK", 1 << 20, "Bytes per read when downloading a model.")
-CARD_CHARS = setting("ALPHA_AC_HF_CARD_CHARS", 20000, "Characters of a model card the store shows.")
-FIT_HEADROOM_MB = setting("ALPHA_AC_HF_FIT_HEADROOM_MB", 1500, "GPU memory left for the KV cache and runtime when the store picks the quant that fits.")
-VERIFY = setting("ALPHA_AC_HF_VERIFY", True, "Check each downloaded model against Hugging Face's SHA-256 before using it.")
-RETRIES = setting("ALPHA_AC_HF_RETRIES", 50, "Times a model download picks up again from where it stopped after the connection drops.")
-RETRY_MAX_WAIT_S = setting("ALPHA_AC_HF_RETRY_MAX_WAIT_S", 30.0, "Longest wait between a dropped connection and picking the download up again.")
+HF_URL = setting("HERZIAN_HF_URL", "https://huggingface.co", "Hugging Face, where the runner finds and downloads models.")
+HF_LIMIT = setting("HERZIAN_HF_LIMIT", 24, "Models a Hugging Face search returns.")
+HTTP_TIMEOUT_S = setting("HERZIAN_RUN_HTTP_TIMEOUT_S", 20.0, "Seconds the runner waits on Hugging Face.")
+CHUNK = setting("HERZIAN_RUN_DOWNLOAD_CHUNK", 1 << 20, "Bytes per read when downloading a model.")
+CARD_CHARS = setting("HERZIAN_HF_CARD_CHARS", 20000, "Characters of a model card the store shows.")
+FIT_HEADROOM_MB = setting("HERZIAN_HF_FIT_HEADROOM_MB", 1500, "GPU memory left for the KV cache and runtime when the store picks the quant that fits.")
+VERIFY = setting("HERZIAN_HF_VERIFY", True, "Check each downloaded model against Hugging Face's SHA-256 before using it.")
+RETRIES = setting("HERZIAN_HF_RETRIES", 50, "Times a model download picks up again from where it stopped after the connection drops.")
+RETRY_MAX_WAIT_S = setting("HERZIAN_HF_RETRY_MAX_WAIT_S", 30.0, "Longest wait between a dropped connection and picking the download up again.")
 
 SPLIT = re.compile(r"-(\d{5})-of-(\d{5})\.gguf$", re.I)
 SORTS = {"trending": "trendingScore", "downloads": "downloads", "likes": "likes", "newest": "lastModified"}

@@ -11,8 +11,8 @@ from Core.config import setting
 
 from .tools import Tool
 
-TYPE_DELAY_S = setting("ALPHA_AC_COMPUTER_TYPE_DELAY_S", 0.004, "Pause between characters Alpha types into another app.")
-TYPE_MAX_CHARS = setting("ALPHA_AC_COMPUTER_TYPE_MAX_CHARS", 4000, "Most characters one type_text call may type.")
+TYPE_DELAY_S = setting("HERZIAN_COMPUTER_TYPE_DELAY_S", 0.004, "Pause between characters Alpha types into another app.")
+TYPE_MAX_CHARS = setting("HERZIAN_COMPUTER_TYPE_MAX_CHARS", 4000, "Most characters one type_text call may type.")
 
 WIN = sys.platform == "win32"
 KEYS = {"enter": 0x0D, "tab": 0x09, "esc": 0x1B, "escape": 0x1B, "backspace": 0x08, "delete": 0x2E, "space": 0x20,

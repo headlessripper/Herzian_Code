@@ -21,12 +21,12 @@ from Core.config import setting
 from .procs import Missing, resolve_argv
 from .tools import Tool
 
-TIMEOUT_S = setting("ALPHA_AC_MCP_TIMEOUT_S", 60.0, "Seconds to wait for an MCP server's answer.")
-START_TIMEOUT_S = setting("ALPHA_AC_MCP_START_TIMEOUT_S", 120.0,
+TIMEOUT_S = setting("HERZIAN_MCP_TIMEOUT_S", 60.0, "Seconds to wait for an MCP server's answer.")
+START_TIMEOUT_S = setting("HERZIAN_MCP_START_TIMEOUT_S", 120.0,
                           "Seconds an MCP server may take to start (npx and uvx download the server the first time).")
-PROTOCOL = setting("ALPHA_AC_MCP_PROTOCOL", "2025-06-18", "MCP protocol version Herzian Code asks for.")
-STDERR_LINES = setting("ALPHA_AC_MCP_STDERR_LINES", 40, "Lines of an MCP server's error output kept to explain a failure.")
-RESULT_MAX_CHARS = setting("ALPHA_AC_MCP_RESULT_MAX_CHARS", 12000, "Characters of one MCP tool result the cortex gets.")
+PROTOCOL = setting("HERZIAN_MCP_PROTOCOL", "2025-06-18", "MCP protocol version Herzian Code asks for.")
+STDERR_LINES = setting("HERZIAN_MCP_STDERR_LINES", 40, "Lines of an MCP server's error output kept to explain a failure.")
+RESULT_MAX_CHARS = setting("HERZIAN_MCP_RESULT_MAX_CHARS", 12000, "Characters of one MCP tool result the cortex gets.")
 
 log = logging.getLogger("alpha.code.mcp")
 

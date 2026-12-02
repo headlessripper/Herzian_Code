@@ -7,7 +7,7 @@ import re
 
 from Core.config import setting
 
-SHORTLIST_EXTRA = setting("ALPHA_AC_SHORTLIST_EXTRA", 4, "Tools beyond the essentials a job preloads for its objective.")
+SHORTLIST_EXTRA = setting("HERZIAN_SHORTLIST_EXTRA", 4, "Tools beyond the essentials a job preloads for its objective.")
 
 # Kept first when a toolset is trimmed: the tools almost every job uses.
 ESSENTIAL = ("read_file", "edit_file", "write_file", "list_files", "grep", "glob", "run_command", "run_tests",

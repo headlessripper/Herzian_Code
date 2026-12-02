@@ -10,7 +10,7 @@ from Core.config import setting
 
 from ..organs.store import load_json, save_json
 
-TASKS_KEPT = setting("ALPHA_AC_TASKS_KEPT", 200, "Finished tasks the task list keeps (oldest drop first).")
+TASKS_KEPT = setting("HERZIAN_TASKS_KEPT", 200, "Finished tasks the task list keeps (oldest drop first).")
 
 LIVE = ("running", "waiting")
 

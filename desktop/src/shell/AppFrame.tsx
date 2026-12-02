@@ -1,3 +1,5 @@
+import { Welcome } from "@/onboarding/Welcome";
+import { useProfile } from "@/store/profile";
 import { WindowBubble } from "@/bubble/WindowBubble";
 import { AgentsCanvas } from "@/canvases/AgentsCanvas";
 import { ModelsCanvas } from "@/canvases/ModelsCanvas";
@@ -41,6 +43,12 @@ export function AppFrame() {
   const collapsed = useUi(s => s.collapsed);
   const toggle = useUi(s => s.toggle);
   const booted = useBoot(s => s.booted);
+  const profile = useProfile(s => s.p);
+  const cl = useBackend();
+  useEffect(() => {
+    void useProfile.getState().load(cl);
+    return cl.onEvent(e => { if (e.type === "profile") useProfile.getState().put(e.profile); });
+  }, [cl]);
   // Ctrl B folds the sessions list, as in most editors; Ctrl Shift B the page's right-hand panel (the dock, or a canvas inspector).
   const right = route.view === "session" || route.view === "new" ? "dock" : "inspector";
   useEffect(() => {
@@ -90,6 +98,7 @@ export function AppFrame() {
       <WindowBubble />
       {settingsTab && <SettingsModal tab={settingsTab} />}
       <Toasts />
+      {profile && !profile.onboarded && <Welcome />}
       {overlay === "screenshot" && <ScreenshotOverlay />}
       {overlay === "camera" && <CameraOverlay />}
       {overlay === "tools" && <ToolLibrary />}

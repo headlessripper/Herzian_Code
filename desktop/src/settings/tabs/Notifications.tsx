@@ -1,3 +1,4 @@
+import { HerzianMark } from "@/lib/mark";
 import { Rows, Sec } from "../Rows";
 
 /** SettingsNotifications.dc.html. */
@@ -22,7 +23,7 @@ export function NotificationsTab() {
       </Sec>
       <Sec title="Preview">
         <div className="card" style={{ padding: "12px 14px", display: "flex", gap: 12, alignItems: "flex-start", maxWidth: 440 }}>
-          <span className="logo" style={{ width: 28, height: 28, fontSize: 19, borderRadius: 8, flex: "none" }}>&#945;</span>
+          <span className="logo" style={{ width: 28, height: 28, fontSize: 19, borderRadius: 8, flex: "none" }}><HerzianMark /></span>
           <div className="col" style={{ gap: 3 }}>
             <b style={{ fontSize: 13.5, fontWeight: 600 }}>Alpha finished: CSV importer</b>
             <span className="muted" style={{ fontSize: 12.5 }}>All 3 checks pass. 2 files changed. Put on the ground?</span>

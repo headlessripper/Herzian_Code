@@ -6,7 +6,7 @@ chat / investigate / plan / execute as a tool call instead of zero-shot (which s
     .venv/Scripts/python -m herzian.models.needle_tune eval --weights PATH   # accuracy on the labelled set
 
 Training needs `pip install "cactus-compute[train]"` (JAX; add `,gpu` for NVIDIA). When the .cact is
-built, set ALPHA_AC_NEEDLE_ROUTER_WEIGHTS to it: the router then asks the tuned Needle whenever its
+built, set HERZIAN_NEEDLE_ROUTER_WEIGHTS to it: the router then asks the tuned Needle whenever its
 rules are unsure, before the embedding vote.
 """
 from __future__ import annotations
@@ -20,9 +20,9 @@ import sys
 from Core.config import setting
 from Core.paths import state_dir
 
-NEEDLE_TUNE_LAYERS = setting("ALPHA_AC_NEEDLE_TUNE_LAYERS", 8, "Layers of Needle 3 the tuned router keeps (2-20; fewer is smaller and faster).")
-NEEDLE_TUNE_EPOCHS = setting("ALPHA_AC_NEEDLE_TUNE_EPOCHS", 10, "Epochs of the LoRA fine-tune of the Needle router.")
-NEEDLE_TUNE_HOLDOUT = setting("ALPHA_AC_NEEDLE_TUNE_HOLDOUT", 0.25, "Share of labelled messages held out of training to measure the tuned router.")
+NEEDLE_TUNE_LAYERS = setting("HERZIAN_NEEDLE_TUNE_LAYERS", 8, "Layers of Needle 3 the tuned router keeps (2-20; fewer is smaller and faster).")
+NEEDLE_TUNE_EPOCHS = setting("HERZIAN_NEEDLE_TUNE_EPOCHS", 10, "Epochs of the LoRA fine-tune of the Needle router.")
+NEEDLE_TUNE_HOLDOUT = setting("HERZIAN_NEEDLE_TUNE_HOLDOUT", 0.25, "Share of labelled messages held out of training to measure the tuned router.")
 
 ROUTE_TOOLS = [
     {"name": "chat", "description": "Just talk: greetings, thanks, opinions, general questions not about this project's files.",
@@ -91,7 +91,7 @@ def train(work: str) -> str:
         print(" ".join(cmd), flush=True)
         if subprocess.call(cmd, env=env) != 0:
             raise SystemExit("cactus failed; is cactus-compute[train] installed?")
-    print(f"built {out}\nset ALPHA_AC_NEEDLE_ROUTER_WEIGHTS={out} in .env.local", flush=True)
+    print(f"built {out}\nset HERZIAN_NEEDLE_ROUTER_WEIGHTS={out} in .env.local", flush=True)
     return out
 
 

@@ -1,4 +1,4 @@
-import type { AgentGraph, AgentProfileDef, AttachmentInfo, BgTask, Connector, CortexRef, DevConfig, DevKey, DevRequest, DevStatus, Download, EnvItem, FileChange, HfCard, HfFile, HfRepo, HfSort, Identity, MemGraph, MemNode, MindState, ModelDownload, ModelFolder, MarketPlugin, ModelsOverview, PermissionChoice, PermissionMode, PluginView, PrState, ProviderModel, ProjectInfo, Proposal, RecordEntry, RunEstimate, RunSettings, RunStatus, Session, SessionSummary, SettingValue, Settings, SideMessage, SkillInfo, SleepReport, SystemInfo, TermEntry, ToolNode, WhyStep } from "./types";
+import type { AgentGraph, AgentProfileDef, AttachmentInfo, BgTask, Connector, CortexRef, DevConfig, DevKey, DevRequest, DevStatus, Download, EnvItem, FileChange, HfCard, HfFile, HfRepo, HfSort, Identity, Profile, ProfilePatch, MemGraph, MemNode, MindState, ModelDownload, ModelFolder, ModelTemplateInfo, RouteRequest, RouteResult, RouterStatus, MarketPlugin, ModelsOverview, PermissionChoice, PermissionMode, PluginView, PrState, ProviderModel, ProjectInfo, Proposal, RecordEntry, RunEstimate, RunSettings, RunStatus, Session, SessionStyle, SessionSummary, SettingValue, Settings, SideMessage, SkillInfo, SleepReport, SystemInfo, TermEntry, ToolNode, WhyStep } from "./types";
 
 export type Empty = Record<string, never>;
 
@@ -18,6 +18,7 @@ export interface Methods {
   "session.pause": [{ id: string }, Empty];
   "session.resume": [{ id: string }, Empty];
   "session.setMode": [{ id: string; mode: PermissionMode }, Empty];
+  "session.setStyle": [{ id: string; style: SessionStyle }, Empty];
   "proposal.accept": [{ id: string }, { sessionId: string }];
   "proposal.dismiss": [{ id: string }, Empty];
   "permission.answer": [{ sessionId: string; askId: string; choice: PermissionChoice }, Empty];
@@ -67,6 +68,9 @@ export interface Methods {
   /** Alpha's model runner: GGUF models on this computer, run in the bundled llama-server. */
   "models.list": [Empty, ModelsOverview];
   "models.status": [Empty, RunStatus];
+  "models.template": [{ path: string }, ModelTemplateInfo];
+  "router.status": [Empty, RouterStatus];
+  "router.route": [{ request: RouteRequest }, RouteResult];
   "models.settings": [{ path: string; patch?: Partial<RunSettings>; reset?: boolean }, RunSettings];
   "models.estimate": [{ path: string; settings?: Partial<RunSettings> }, RunEstimate];
   "models.start": [{ path: string; settings?: Partial<RunSettings> }, RunStatus];
@@ -100,6 +104,8 @@ export interface Methods {
   "settings.get": [Empty, Settings];
   "settings.set": [{ key: string; value: SettingValue }, Settings];
   "identity.get": [Empty, Identity];
+  "profile.get": [Empty, Profile];
+  "profile.set": [{ patch?: ProfilePatch; onboarded?: boolean }, Profile];
   "connectors.list": [Empty, Connector[]];
   "connectors.toggle": [{ id: string; enabled: boolean }, Empty];
   /** Adds an MCP server (stdio). It starts in the background; connectors.changed follows with its tools or why it failed. */

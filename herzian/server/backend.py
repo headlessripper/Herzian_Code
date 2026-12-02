@@ -40,13 +40,13 @@ from .tasks import TaskRegistry
 from ..core.router import Router
 from ..instruments.profiles import ModelProfiles
 
-CLONE_TIMEOUT_S = setting("ALPHA_AC_CLONE_TIMEOUT_S", 600.0, "Seconds a git clone from This PC may take.")
-GIT_TIMEOUT_S = setting("ALPHA_AC_GIT_TIMEOUT_S", 60.0, "Seconds a git or gh command from the app may take.")
-CORTEX_PROBE_S = setting("ALPHA_AC_CORTEX_PROBE_S", 1.0, "Seconds to wait for a local model server to answer a health check.")
-SLEEP_AT = setting("ALPHA_AC_SLEEP_AT", "2:00", "When Alpha sleeps if Settings name no time (local, H:MM).")
-SLEEP_WINDOW_MIN = setting("ALPHA_AC_SLEEP_WINDOW_MIN", 120, "Minutes after the sleep time a missed sleep still runs.")
-SLEEP_CHECK_S = setting("ALPHA_AC_SLEEP_CHECK_S", 60.0, "Seconds between looks at the sleep clock.")
-MORNING_HOUR = setting("ALPHA_AC_MORNING_HOUR", 7, "Local hour from which the morning summary is said.")
+CLONE_TIMEOUT_S = setting("HERZIAN_CLONE_TIMEOUT_S", 600.0, "Seconds a git clone from This PC may take.")
+GIT_TIMEOUT_S = setting("HERZIAN_GIT_TIMEOUT_S", 60.0, "Seconds a git or gh command from the app may take.")
+CORTEX_PROBE_S = setting("HERZIAN_CORTEX_PROBE_S", 1.0, "Seconds to wait for a local model server to answer a health check.")
+SLEEP_AT = setting("HERZIAN_SLEEP_AT", "2:00", "When Alpha sleeps if Settings name no time (local, H:MM).")
+SLEEP_WINDOW_MIN = setting("HERZIAN_SLEEP_WINDOW_MIN", 120, "Minutes after the sleep time a missed sleep still runs.")
+SLEEP_CHECK_S = setting("HERZIAN_SLEEP_CHECK_S", 60.0, "Seconds between looks at the sleep clock.")
+MORNING_HOUR = setting("HERZIAN_MORNING_HOUR", 7, "Local hour from which the morning summary is said.")
 
 
 def sleep_due(t: time.struct_time, at: str, last_date: str | None) -> bool:
@@ -63,7 +63,7 @@ def sleep_due(t: time.struct_time, at: str, last_date: str | None) -> bool:
     return 0 <= since < SLEEP_WINDOW_MIN and last_date != time.strftime("%Y-%m-%d", t)
 
 
-CORTEX_PROBE_CACHE_S = setting("ALPHA_AC_CORTEX_PROBE_CACHE_S", 10.0, "Seconds a local model server's health is remembered.")
+CORTEX_PROBE_CACHE_S = setting("HERZIAN_CORTEX_PROBE_CACHE_S", 10.0, "Seconds a local model server's health is remembered.")
 
 REMOTE = {"anthropic": "Anthropic (Claude)", "google": "Google (Gemini)"}
 DEFAULT_SETTINGS = {"defaultCortex": "llama-server", "defaultMode": "default", "subagentsMax": SUBAGENTS_MAX,
@@ -89,7 +89,7 @@ class RpcError(Exception):
 
 
 def _home() -> str:
-    d = os.environ.get("ALPHA_CODE_HOME") or os.path.join(state_dir(), "alpha_code")
+    d = os.environ.get("HERZIAN_HOME") or os.path.join(state_dir(), "alpha_code")
     os.makedirs(d, exist_ok=True)
     return d
 
@@ -111,6 +111,14 @@ class Backend:
         self._lock = threading.RLock()
         self.tasks = TaskRegistry(self._p("tasks.json"), lambda: self.emit({"type": "tasks.changed"}))
         self.profiles = ModelProfiles(self._p("model_profiles.json"))
+        from ..instruments import templates as _templates
+        _templates.use_book(self._p("template_book.json"))     # chat-template plans that worked, per model
+        from ..core.checkpoint import Checkpoints
+        self.checkpoints = Checkpoints(self._p("checkpoints"))     # long sessions: each job's saved place
+        from ..core.verify import Calibration
+        self.verify_calibration = Calibration(self._p("verify_calibration.json"))   # what audits taught
+        from ..instruments.autoperm import Learned
+        self.auto_learned = Learned(self._p("auto_permissions.json"))              # what the person's answers taught auto mode
         self.router = Router(cache_dir=self._p("router"))       # Needle 3 loads in warm(); rules until then
         from ..models import build_models
         self.models = build_models(self.home, internal=self.internal,
@@ -119,6 +127,12 @@ class Backend:
         self._load_sessions()
         self.engine = Engine(self.home, self.mind.lessons.embedder)
         self.forge = Forge(self)
+        from ..environments import configure as _configure_envs
+        from ..instruments.registry import default_registry
+        _configure_envs(self.home)
+        self.instruments = default_registry()          # every tool by where it comes from (spec P2)
+        self.instruments.register("mcp", "mcp", self.mcp_tools, description="tools of connected MCP servers")
+        self.instruments.register("forge", "forge", lambda: self.forge.approved(), description="tools Herzian made and you approved")
         self.plugins = PluginStore(self.home)
         self.custom_agents: list[dict] = load_json(self._p("agents.json"), [])
         self._agent_emit: dict[str, float] = {}
@@ -263,6 +277,7 @@ class Backend:
         self._plugin_servers(p.id)
         save_json(self._p("connectors.json"), self.connectors)
         self.emit({"type": "connectors.changed"})
+        threading.Thread(target=self.know_self, name="know-self", daemon=True).start()
         return p.view()
 
     def m_plugins_toggle(self, id, enabled):
@@ -274,6 +289,7 @@ class Backend:
                     self._mcp.pop(c["id"]).stop()
         save_json(self._p("connectors.json"), self.connectors)
         self.emit({"type": "connectors.changed"})
+        threading.Thread(target=self.know_self, name="know-self", daemon=True).start()
         return {}
 
     def m_plugins_remove(self, id):
@@ -284,6 +300,7 @@ class Backend:
             self.connectors.remove(c)
         save_json(self._p("connectors.json"), self.connectors)
         self.emit({"type": "connectors.changed"})
+        threading.Thread(target=self.know_self, name="know-self", daemon=True).start()
         return {}
 
     def m_skills_list(self):
@@ -544,6 +561,7 @@ class Backend:
             except Exception as e:
                 c["note"] = f"failed to start: {e}"
                 self.emit({"type": "connectors.changed"})
+        threading.Thread(target=self.know_self, name="know-self", daemon=True).start()
         return out
 
     # ---- the methods ------------------------------------------------------------------------
@@ -570,6 +588,7 @@ class Backend:
         self._clock.start()
         self.runner.boot()
         self.dev.boot()
+        threading.Thread(target=self.know_self, name="know-self", daemon=True).start()
 
     # ---- Alpha's mind: one pathway (see engine.py), its sleep and its morning summary ----------
     def memory_person(self, s) -> str | None:
@@ -774,6 +793,16 @@ class Backend:
             s._touch()
         else:
             s.start()
+        return {}
+
+    def m_session_setStyle(self, id, style):
+        """Chat, Work, or Auto (the router decides per message): how the session treats what the person says."""
+        from .session import STYLES
+        if style not in STYLES:
+            raise RpcError(-32602, f"unknown style {style!r}; one of {', '.join(STYLES)}")
+        s = self._session(id)
+        s.style = style
+        s._touch()
         return {}
 
     def m_session_setMode(self, id, mode):
@@ -1215,6 +1244,52 @@ class Backend:
                    "Look over the project, do what your role is for where it is clearly worth it, and report what you found and did.")
         return self.m_agents_deploy(sessionId, agentId, job)
 
+    def know_self(self) -> dict:
+        """One picture of the harness: its models, instruments, tools, environments, agents and skills go into the
+        ontology, so routing, permissions, memory and the model all reason over the same named things."""
+        onto = self.mind.ontology
+        if onto is None:
+            return {}
+        try:
+            from ..instruments.tools import CATALOG
+            from ..ontology.learn import make_placer
+            from ..ontology.operational import index
+            from ..models.specialists import embed
+            if onto.placer is None:
+                onto.placer = make_placer(lambda texts: embed(self.models, texts))
+            insts = self.instruments.describe()
+            envs = [{"name": i["name"].split(":", 1)[-1], "available": i["available"], "tools": i["tools"]}
+                    for i in insts if i["kind"] == "environment"]
+            try:
+                skills = self.m_skills_list()
+            except Exception:
+                skills = []
+            st = index(onto, models=self.models.status(), instruments=insts, tools=CATALOG,
+                       agents=[{"name": a.id, "description": a.description, "tools": a.tools} for a in self.agent_profiles()],
+                       skills=skills, environments=envs)
+            return st
+        except Exception as e:                       # knowledge of itself is a help, never a reason to fail
+            return {"error": str(e)[:200]}
+
+    def m_ontology_status(self):
+        """Settings and the Memory canvas: how big the ontology is and what it has learned beyond its seed."""
+        onto = self.mind.ontology
+        if onto is None:
+            return {"entities": 0, "relations": 0, "byType": {}, "learned": {"types": [], "relations": [], "pending": {}}}
+        st = onto.stats()
+        return {"entities": st["entities"], "relations": st["relations"], "byType": st["by_type"], "learned": onto.learned(),
+                "contradictions": onto.contradictions()[:20]}
+
+    def m_ontology_learn(self, text, project="", sessionId=""):
+        """Have the model read text and add what it names to the ontology (typed, resolved, checked)."""
+        onto = self.mind.ontology
+        if onto is None:
+            raise RpcError(-32000, "the ontology is off")
+        from ..ontology.learn import extract
+        cortex = self.cortex(self._session(sessionId).cortex_id if sessionId else self.default_cortex())
+        return extract(onto, str(text), lambda m, n: cortex.chat(m, None, max_tokens=n, temperature=0.0).content,
+                       os.path.basename(project) if project else "")
+
     def m_agents_list(self):
         return [{"id": a.id, "role": a.role, "description": a.description, "tools": a.tools, "maxSteps": a.max_steps,
                  "cortex": a.cortex or "", "prompt": a.prompt, "kind": self._agent_kind(a.id)} for a in self.agent_profiles()]
@@ -1427,8 +1502,34 @@ class Backend:
         return {"engine": r.engine(), "folders": r.folders(), "models": r.models(), "status": r.status(),
                 "downloads": list(r.downloads.values()), "gpus": sysinfo.gpus(), "memory": sysinfo.memory()}
 
+    def m_models_template(self, path):
+        """How Herzian talks to a model file: its template fingerprint, the plans in order, what the book recorded."""
+        from ..instruments import templates as T
+        from ..instruments.cortex import REASONING_EFFORT
+        path = str(path)
+        if not os.path.isfile(path):
+            raise RpcError(-32602, f"no model file {path}")
+        fp, meta = T.from_gguf(path)
+        key = T.model_key(path)
+        return {"fingerprint": {k: getattr(fp, k) for k in ("family", "tools", "thinking", "system", "has_template", "source")},
+                "plans": [p.to_dict() for p in T.BOOK.choose(key, fp, REASONING_EFFORT)],
+                "book": T.BOOK.entry(key), "templateChars": len(meta.get("tokenizer.chat_template") or "")}
+
     def m_models_status(self):
         return self.runner.status()
+
+    def m_instruments_list(self):
+        """Every instrument provider: its kind, whether it is there now, and its tools."""
+        return self.instruments.describe()
+
+    def m_router_status(self):
+        """The orchestration router: what serves each role, the ranking by judged record, every backend."""
+        return self.models.status()
+
+    def m_router_route(self, request):
+        """Classify a request, serve it with the best backend for what it needs, judge the result."""
+        from ..models.specialists import route
+        return route(self.models, request)
 
     def m_models_settings(self, path, patch=None, reset=False):
         if reset:
@@ -1566,6 +1667,22 @@ class Backend:
         self.emit({"type": "settings.changed", "key": key, "value": value})
         return self.m_settings_get()
 
+    @property
+    def profile(self):
+        if getattr(self, "_profile", None) is None:
+            from .profile import Profile
+            self._profile = Profile(self._p("profile.json"))
+        return self._profile
+
+    def m_profile_get(self):
+        return self.profile.view()
+
+    def m_profile_set(self, patch=None, onboarded=None):
+        """The first-run welcome and Settings > Your Alpha > You: the person's name and how to address them."""
+        v = self.profile.update(dict(patch or {}), onboarded)
+        self.emit({"type": "profile", "profile": v})
+        return v
+
     def m_identity_get(self):
         return {"name": "Alpha", "persona": "A synthetic mind that works with you on your software. "
                 "Connected models are its instruments; its memory, lessons and principles are its own.",
@@ -1621,6 +1738,7 @@ class Backend:
             c["note"] = f"failed to start: {e}"
         save_json(self._p("connectors.json"), self.connectors)
         self.emit({"type": "connectors.changed"})
+        threading.Thread(target=self.know_self, name="know-self", daemon=True).start()
 
     def m_connectors_add(self, name, command="", args=None, env=None, url="", headers=None):
         name, command, url = (name or "").strip(), (command or "").strip(), (url or "").strip()
@@ -1644,6 +1762,7 @@ class Backend:
         self.connectors.remove(c)
         save_json(self._p("connectors.json"), self.connectors)
         self.emit({"type": "connectors.changed"})
+        threading.Thread(target=self.know_self, name="know-self", daemon=True).start()
         return {}
 
     def m_skills_create(self, name, description, instructions):
@@ -1656,6 +1775,7 @@ class Backend:
         self.connectors.append(c)
         save_json(self._p("connectors.json"), self.connectors)
         self.emit({"type": "connectors.changed"})
+        threading.Thread(target=self.know_self, name="know-self", daemon=True).start()
         return self._connector_view(c)
 
     def m_connectors_restart(self, id):

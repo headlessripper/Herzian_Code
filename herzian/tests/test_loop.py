@@ -103,7 +103,7 @@ def test_the_same_failure_over_and_over_stops_the_run(tmp_path):
     assert res.stuck.startswith("the same action kept failing")
 
 
-def test_the_inner_feeling_starts_from_alphas_mood_and_reports_each_shift(tmp_path):
+def test_the_job_signals_start_from_the_given_mood_and_report_each_shift(tmp_path):
     from herzian.core.process import Mind, ObjectiveProcess, Organs
     lessons, episodes = _stores(tmp_path)
     ws = write(tmp_path / "repo", T.files)
@@ -115,8 +115,8 @@ def test_the_inner_feeling_starts_from_alphas_mood_and_reports_each_shift(tmp_pa
                          organs=Organs(), emit=seen.append, mood=(-0.4, 0.7), gate=PermissionGate.open_for(str(ws.root)))
     assert (p.health.valence, p.risk.level) == (-0.4, 0.7)
     p.run()
-    felt = [e.body for e in seen if e.kind == "affect"]
-    assert felt and set(felt[-1]) == {"valence", "arousal"}
-    assert p.inner() == (felt[-1]["valence"], felt[-1]["arousal"])
+    felt = [e.body for e in seen if e.kind == "signals"]               # affect was retired for health and risk
+    assert felt and set(felt[-1]) == {"health", "risk"}
+    assert p.inner() == (felt[-1]["health"], felt[-1]["risk"])
     assert ObjectiveProcess(T.statement, ws, f, FakeInternal(), Mind(lessons, episodes), recall="none", learn=False,
                             organs=Organs.plasticity_only(), mood=(-0.4, 0.7)).health.valence == 0.0

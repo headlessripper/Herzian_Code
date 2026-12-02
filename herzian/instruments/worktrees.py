@@ -11,8 +11,8 @@ import tempfile
 
 from Core.config import setting
 
-AGENT_WORKTREES = setting("ALPHA_AC_AGENT_WORKTREES", True, "Agents that edit work in their own git worktree and merge back.")
-GIT_TIMEOUT_S = setting("ALPHA_AC_GIT_TIMEOUT_S", 60.0, "Seconds one git command for an agent worktree may take.")
+AGENT_WORKTREES = setting("HERZIAN_AGENT_WORKTREES", True, "Agents that edit work in their own git worktree and merge back.")
+GIT_TIMEOUT_S = setting("HERZIAN_GIT_TIMEOUT_S", 60.0, "Seconds one git command for an agent worktree may take.")
 
 
 def _git(cwd: str, *args: str, check: bool = True, input: str | None = None) -> str:

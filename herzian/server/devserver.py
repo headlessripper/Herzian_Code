@@ -34,13 +34,13 @@ from Core.system_msg import render
 from ..organs.self import PRINCIPLES
 from .webui import PAGE
 
-PORT = setting("ALPHA_AC_DEV_PORT", 7850, "Port of the developer server (OpenAI-compatible API and web chat).")
-LOG_LINES = setting("ALPHA_AC_DEV_LOG", 300, "Requests the developer server keeps in its log.")
-RATE_PER_MIN = setting("ALPHA_AC_DEV_RATE_PER_MIN", 120, "Requests a minute one API key (or one device) may make.")
-MAX_BODY = setting("ALPHA_AC_DEV_MAX_BODY", 8 << 20, "Largest request body the developer server reads, in bytes.")
-HISTORY = setting("ALPHA_AC_DEV_HISTORY", 24, "Messages of a conversation sent to the cortex when someone chats with Alpha.")
-PROXY_TIMEOUT_S = setting("ALPHA_AC_DEV_PROXY_TIMEOUT_S", 600.0, "Seconds the developer server waits on the loaded model.")
-TUNNEL_WAIT_S = setting("ALPHA_AC_DEV_TUNNEL_WAIT_S", 30.0, "Seconds to wait for a Cloudflare quick tunnel's address.")
+PORT = setting("HERZIAN_DEV_PORT", 7850, "Port of the developer server (OpenAI-compatible API and web chat).")
+LOG_LINES = setting("HERZIAN_DEV_LOG", 300, "Requests the developer server keeps in its log.")
+RATE_PER_MIN = setting("HERZIAN_DEV_RATE_PER_MIN", 120, "Requests a minute one API key (or one device) may make.")
+MAX_BODY = setting("HERZIAN_DEV_MAX_BODY", 8 << 20, "Largest request body the developer server reads, in bytes.")
+HISTORY = setting("HERZIAN_DEV_HISTORY", 24, "Messages of a conversation sent to the cortex when someone chats with Alpha.")
+PROXY_TIMEOUT_S = setting("HERZIAN_DEV_PROXY_TIMEOUT_S", 600.0, "Seconds the developer server waits on the loaded model.")
+TUNNEL_WAIT_S = setting("HERZIAN_DEV_TUNNEL_WAIT_S", 30.0, "Seconds to wait for a Cloudflare quick tunnel's address.")
 
 STATE = "devserver.json"
 DEFAULTS = {"enabled": False, "lan": True, "port": PORT, "requireKey": True, "webui": False, "domain": "",

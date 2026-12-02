@@ -14,8 +14,8 @@ from Core.config import setting
 
 from ..instruments.tools import TestRun
 
-REWARD_REGRESSION = setting("ALPHA_AC_REWARD_REGRESSION", 1.0, "Reward lost per broken existing test (scaled).")
-REWARD_COMPLEXITY_LINES = setting("ALPHA_AC_REWARD_COMPLEXITY_LINES", 200,
+REWARD_REGRESSION = setting("HERZIAN_REWARD_REGRESSION", 1.0, "Reward lost per broken existing test (scaled).")
+REWARD_COMPLEXITY_LINES = setting("HERZIAN_REWARD_COMPLEXITY_LINES", 200,
                                   "Lines added beyond which a change counts as needless complexity.")
 
 

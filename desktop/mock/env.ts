@@ -15,5 +15,5 @@ function fromDotEnv(key: string): string | undefined {
 const num = (v: string | undefined, d: number) => (v && Number.isFinite(Number(v)) ? Number(v) : d);
 
 export const mockEnv = {
-  PORT: num(process.env.ALPHA_CODE_MOCK_PORT ?? fromDotEnv("ALPHA_CODE_MOCK_PORT"), 7841),
+  PORT: num(process.env.HERZIAN_MOCK_PORT ?? fromDotEnv("HERZIAN_MOCK_PORT"), 7841),
 };

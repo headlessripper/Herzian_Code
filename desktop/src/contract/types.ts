@@ -2,7 +2,7 @@
 // implements it now; `python -m herzian serve` implements it later.
 
 export type SessionStatus = "running" | "waiting" | "review" | "done" | "failed" | "idle";
-export type PermissionMode = "plan" | "default" | "accept-edits" | "bypass";
+export type PermissionMode = "plan" | "default" | "accept-edits" | "auto" | "bypass";
 export type PermissionChoice = "once" | "always" | "deny";
 
 export interface CortexRef {
@@ -25,8 +25,12 @@ export interface Proposal { id: string; title: string; why: string; project: str
 
 export interface Criterion { id: string; label: string; command: string; last: "pass" | "fail" | "unknown" }
 
+export type SessionStyle = "auto" | "chat" | "work";
+/** How the router read the last message: chat | investigate | plan talk; execute starts a job. */
+export interface RouteInfo { mode: "chat" | "investigate" | "plan" | "execute"; confidence: number; source: string; reason: string }
 export interface Mission {
   objective: string;
+  route?: RouteInfo | Record<string, never>;
   criteria: Criterion[];
   plan: { steps: string[]; current: number };
   now: string;
@@ -52,6 +56,8 @@ export type Turn =
 
 export interface Session {
   summary: SessionSummary; mission: Mission; turns: Turn[]; mode: PermissionMode;
+  /** Chat, Work, or Auto (the router reads each message). `worked`: a job has run in this session. */
+  style?: SessionStyle; worked?: boolean;
   branch: string; worktree: string; record: RecordEntry[];
   /** The page Alpha is using in the built-in browser, and what it is reading there. */
   browsing?: { url: string; reading: string };
@@ -165,6 +171,12 @@ export interface PluginView {
 export interface MarketPlugin { name: string; description: string; source: string; version?: string; category?: string }
 export interface SkillInfo { name: string; description: string; plugin: string; kind: string }
 export interface Identity { name: string; persona: string; values: string[] }
+/** The person using this copy of Herzian Code (kept on this computer). Until they set a name, it is the OS account's. */
+export interface Profile {
+  name: string; callMe: string; email: string; role: string; color: string;
+  initials: string; systemName: string; onboarded: boolean;
+}
+export type ProfilePatch = Partial<Pick<Profile, "name" | "callMe" | "email" | "role" | "color">>;
 export interface SideMessage { role: "user" | "alpha"; text: string; from?: string }
 
 /** Alpha's model runner (the bundled llama-server). */
@@ -173,7 +185,9 @@ export interface RunSettings {
   context: number; gpuLayers: GpuLayers; threads: number; batch: number; ubatch: number;
   flashAttn: "auto" | "on" | "off"; cacheK: string; cacheV: string; parallel: number; port: number;
   loadMode: "auto" | "mmap" | "mlock" | "mmap+mlock" | "none"; fit: boolean; temperature: number | null;
-  reasoning: "deepseek" | "auto" | "none"; vision: boolean; extra: string;
+  reasoning: "model" | "deepseek" | "auto" | "none"; vision: boolean; extra: string;
+  /** Chat template: auto (Herzian picks and checks it), embedded (the file's own), a llama.cpp built-in name, or a .jinja path. */
+  template?: string;
   /** Sampling (null: the model's default), MoE layers kept on the CPU, KV cache on the GPU, and RoPE context stretch. */
   topK?: number | null; topP?: number | null; minP?: number | null; repeatPenalty?: number | null; seed?: number | null;
   cpuMoe?: number; kvOffload?: boolean; ropeScale?: number | null;
@@ -185,6 +199,17 @@ export interface LocalModel {
 export interface RunStatus {
   state: "stopped" | "loading" | "running" | "stopping" | "error"; model?: string; name?: string; port?: number; url?: string;
   since?: number; ready?: number; progress?: number; error?: string; pid?: number; settings?: RunSettings; autostart: boolean; last?: string | null;
+  /** The chat-template plan the model runs with, which attempt it is, and how its check went. */
+  template?: TemplatePlan | null; templateTry?: number;
+  templateCheck?: { ok: boolean | null; chat?: boolean | null; tool?: boolean | null; leak?: string; error?: string } | null;
+}
+export interface TemplatePlan {
+  family: string; source: "embedded" | "builtin" | "file"; template: string; tool_mode: "native" | "prompted";
+  reasoning: string; kwargs: Record<string, unknown>; reason: string;
+}
+export interface ModelTemplateInfo {
+  fingerprint: { family: string; tools: boolean; thinking: boolean; system: boolean; has_template: boolean; source: string };
+  plans: TemplatePlan[]; book: Record<string, unknown>; templateChars: number;
 }
 export interface ModelFolder { path: string; builtin: boolean; exists: boolean; own: boolean }
 export interface ModelDownload {
@@ -230,3 +255,24 @@ export interface DevStatus {
   tunnel: string; tunnelError: string; tunnelAvailable: boolean; passcode: boolean; keys: DevKey[]; model: string; requests: number;
 }
 export interface DevRequest { at: number; ip: string; who: string; method: string; path: string; model: string; status: number; ms: number; tokens: number }
+
+/** Model orchestration: a request is classified, served by the backend best at what it needs, then judged. */
+export interface RouteVerdict { quality: number; confidence: number; cost: number; suitability: number; notes: string }
+export interface RouteRequest {
+  text?: string; purpose?: string; diff?: string; schema?: Record<string, unknown>; texts?: string[];
+  image?: string; question?: string; context?: string; instruction?: string;
+}
+export interface RouteResult {
+  need: { role: string; capability: string; modality: string; difficulty: string; reason: string };
+  result: unknown;
+  backend: string | null;
+  verdict: RouteVerdict | null;
+}
+export interface RouterRoleStatus {
+  order: string[];
+  serving: { name: string; can: string[]; where: string; model: string } | null;
+  ranked: string[];
+  stats: Record<string, { calls: number; fails: number; ms: number; model: string; judged?: number; quality?: number;
+    confidence?: number; cost?: number; suitability?: number; last?: RouteVerdict }>;
+}
+export type RouterStatus = Record<string, RouterRoleStatus | Record<string, unknown>>;

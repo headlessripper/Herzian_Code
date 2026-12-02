@@ -25,16 +25,16 @@ from ..instruments.cortex import CortexError, Usage
 from ..instruments.tools import TestRun
 from .store import default_embedder, load_json, ranked, save_json
 
-LESSON_K = setting("ALPHA_AC_LESSON_K", 2, "Lessons applied to one objective at most.")
-LESSON_MATCH_MIN = setting("ALPHA_AC_LESSON_MATCH_MIN", 0.35, "Similarity a lesson's scope needs to apply.")
-LESSON_CONFIDENCE = setting("ALPHA_AC_LESSON_CONFIDENCE", 0.3, "Confidence of a new, provisional lesson.")
-LESSON_STEP = setting("ALPHA_AC_LESSON_STEP", 0.2, "Confidence a supporting or contradicting outcome moves.")
-LESSON_PROMOTE_AFTER = setting("ALPHA_AC_LESSON_PROMOTE_AFTER", 2,
+LESSON_K = setting("HERZIAN_LESSON_K", 2, "Lessons applied to one objective at most.")
+LESSON_MATCH_MIN = setting("HERZIAN_LESSON_MATCH_MIN", 0.35, "Similarity a lesson's scope needs to apply.")
+LESSON_CONFIDENCE = setting("HERZIAN_LESSON_CONFIDENCE", 0.3, "Confidence of a new, provisional lesson.")
+LESSON_STEP = setting("HERZIAN_LESSON_STEP", 0.2, "Confidence a supporting or contradicting outcome moves.")
+LESSON_PROMOTE_AFTER = setting("HERZIAN_LESSON_PROMOTE_AFTER", 2,
                                "Supporting (or contradicting) outcomes that promote (or demote) a lesson.")
-LESSON_MAX_TOKENS = setting("ALPHA_AC_LESSON_MAX_TOKENS", 300, "Token budget for forming a lesson.")
-LESSON_CUE_SCORE = setting("ALPHA_AC_LESSON_CUE_SCORE", 0.5,
+LESSON_MAX_TOKENS = setting("HERZIAN_LESSON_MAX_TOKENS", 300, "Token budget for forming a lesson.")
+LESSON_CUE_SCORE = setting("HERZIAN_LESSON_CUE_SCORE", 0.5,
                            "Match score a lesson gets when the task's code shows the lesson's mechanism.")
-LESSON_EVIDENCE_CHARS = setting("ALPHA_AC_LESSON_EVIDENCE_CHARS", 1500,
+LESSON_EVIDENCE_CHARS = setting("HERZIAN_LESSON_EVIDENCE_CHARS", 1500,
                                 "Characters of the failing tests' source shown when a lesson is formed.")
 
 STATUSES = ("provisional", "established", "demoted", "rolled_back", "task-local", "quarantined")

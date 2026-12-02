@@ -1,12 +1,12 @@
 [package]
-name = "alpha_code"
-version = "0.2.0"
+name = "herzian_code"
+version = "0.3.0"
 description = "Herzian Code desktop"
 edition = "2021"
 rust-version = "1.77.2"
 
 [lib]
-name = "alpha_code_lib"
+name = "herzian_code_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]

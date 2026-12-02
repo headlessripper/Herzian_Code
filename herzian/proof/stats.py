@@ -6,8 +6,8 @@ from math import comb
 
 from Core.config import setting
 
-ALPHA = setting("ALPHA_AC_PROOF_ALPHA", 0.05, "Significance level of the proof's primary test.")
-BOOTSTRAP = setting("ALPHA_AC_PROOF_BOOTSTRAP", 10000, "Bootstrap resamples for the proof's confidence intervals.")
+ALPHA = setting("HERZIAN_PROOF_ALPHA", 0.05, "Significance level of the proof's primary test.")
+BOOTSTRAP = setting("HERZIAN_PROOF_BOOTSTRAP", 10000, "Bootstrap resamples for the proof's confidence intervals.")
 
 
 def mcnemar_one_sided(only_a: int, only_b: int) -> float:

@@ -1,3 +1,4 @@
+import { HerzianMark } from "@/lib/mark";
 import { useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
 import type { Session, Turn } from "@/contract/types";
 import { useBackend } from "@/rpc/BackendProvider";
@@ -83,7 +84,7 @@ export function Conversation({ session, footer, onScrolled }: { session: Session
       ) : (
         <TurnShell key={b.turns[0].id} className="turn-alpha" onFork={() => void fork(b.turns[b.turns.length - 1].id)}>
           <div className="ma">
-            <span className="av">&#945;</span>
+            <span className="av"><HerzianMark size="70%" /></span>
             <div className="mb">
               <div className="who"><b>Alpha</b>step {b.step}</div>
               {b.turns.map(render)}

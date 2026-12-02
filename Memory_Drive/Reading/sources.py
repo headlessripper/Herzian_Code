@@ -25,6 +25,21 @@ class Source(Protocol):
     def text(self, item: SourceItem) -> str: ...
 
 
+# Bump when extraction changes, so every file is read again with the new reader.
+READER_VERSION = "2"
+
+
+def content_digest(path: str) -> str:
+    """SHA-256 of the file's bytes plus the reader version: a same-size, same-timestamp replacement is still
+    noticed, and a new reader reads everything again."""
+    import hashlib
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for block in iter(lambda: f.read(1 << 20), b""):
+            h.update(block)
+    return f"r{READER_VERSION}:{h.hexdigest()}"
+
+
 class LibrarySource:
     """Every allowed file under a folder, keyed by its relative path."""
 
@@ -42,8 +57,7 @@ class LibrarySource:
                     continue
                 path = os.path.join(root, name)
                 try:
-                    st = os.stat(path)               # size + mtime: a change means read it again
-                    digest = f"{st.st_size}:{st.st_mtime_ns}"
+                    digest = content_digest(path)
                 except OSError:
                     continue
                 rel = os.path.relpath(path, self.folder).replace(os.sep, "/")

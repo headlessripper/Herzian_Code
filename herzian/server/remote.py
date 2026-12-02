@@ -14,8 +14,8 @@ from urllib.parse import parse_qs, urlparse
 
 from Core.config import setting
 
-REMOTE_PORT = setting("ALPHA_AC_REMOTE_PORT", 7843, "Port of the Remote Control page on this network.")
-REMOTE_HOST = setting("ALPHA_AC_REMOTE_HOST", "0.0.0.0", "Address the Remote Control page listens on.")
+REMOTE_PORT = setting("HERZIAN_REMOTE_PORT", 7843, "Port of the Remote Control page on this network.")
+REMOTE_HOST = setting("HERZIAN_REMOTE_HOST", "0.0.0.0", "Address the Remote Control page listens on.")
 
 PAGE = """<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Alpha - Remote</title><style>

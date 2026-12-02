@@ -9,7 +9,7 @@ import { useUi } from "@/store/ui";
 import { AttachmentList, readFile, rememberAttachment } from "./Attachments";
 import { ContextMeter } from "./ContextMeter";
 
-export const MODES: [PermissionMode, string, IconName][] = [["plan", "Plan", "eye"], ["default", "Ask first", "shield"], ["accept-edits", "Accept edits", "check"]];
+export const MODES: [PermissionMode, string, IconName][] = [["plan", "Plan", "eye"], ["default", "Ask first", "shield"], ["accept-edits", "Accept edits", "check"], ["auto", "Auto", "sparkles"]];
 
 /** The composer. On a session it sends to that session; `variant="new"` is the new-session hero's: its own chips, Start, and `onSubmit` takes the text. */
 export function Composer({ sessionId, mode, placeholder = "Answer Alpha, or tell it what to do next", onSubmit, onMode, variant = "session", chips, blocked, blockedAction }: {

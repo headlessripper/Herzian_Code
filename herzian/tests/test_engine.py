@@ -68,7 +68,9 @@ def test_a_session_job_goes_through_the_mind(tmp_path):
     write(tmp_path / "proj", t.files)
     sid = b.m_session_create(t.statement + " Keep CRLF out of output files.", str(tmp_path / "proj"), "llama-server", "bypass")["id"]
     b.sessions[sid].thread.join(120)
-    assert "The importer must keep CRLF out of output files" in f.seen[0][0]["content"]      # perceive
+    assert "Memory holds" in f.seen[0][0]["content"]                                      # perceive: a pointer
+    recalled = b.sessions[sid].proc.ctx.hooks["recall"]("CRLF output files")                # pulled on demand
+    assert "The importer must keep CRLF out of output files" in recalled
     st = b.m_alpha_mind()
     assert st["cycles"] and st["cycles"][0]["action"] == "code_task"                         # reflect
     assert st["feeling"] is not None and st["sleepOn"] is True

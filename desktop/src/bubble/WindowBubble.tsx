@@ -1,3 +1,4 @@
+import { HerzianMark } from "@/lib/mark";
 import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { useAppearance, useSettings } from "@/store/settings";
 import { AnimatePresence, motion } from "framer-motion";
@@ -245,7 +246,7 @@ export function WindowBubble() {
           onPointerCancel={onPointerCancel} onLostPointerCapture={() => { if (press.current?.moved) onPointerCancel(); }}
           onKeyDown={e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setOpen(v => !v); } }}>
           <span className="ring" style={{ background: fill }} data-ring={ring.kind} />
-          <span className="logo" style={{ width: SIZE * 0.63, height: SIZE * 0.63 }}>&#945;</span>
+          <span className="logo" style={{ width: SIZE * 0.63, height: SIZE * 0.63 }}><HerzianMark /></span>
           {ring.kind === "waiting" && !noBadge && <span className="badge" aria-hidden>{ring.count}</span>}
         </button>
         {released && <span className="bubble-note" role="status">On battery: let the PC sleep</span>}

@@ -9,6 +9,11 @@ whole suite only when the change is wide or risky (spec §3.9).
 
 A run is cached on the content of the files it covers, so a continuation that changed nothing
 does not run the same tests again.
+
+Calibration (spec P3, learned from outcomes): every so often a targeted run that passed is audited with the
+whole suite. A failure the targeted run missed is an escape: the changed files are linked to the test files that
+caught it, so the next change to them runs those tests too, and a project whose targeted runs keep missing
+failures is verified with the whole suite until they stop.
 """
 from __future__ import annotations
 
@@ -22,10 +27,14 @@ from Core.config import setting
 
 from ..instruments.tools import TestRun, Workspace
 
-VERIFY_FULL_FILES = setting("ALPHA_AC_VERIFY_FULL_FILES", 12, "Changed code files at which verification runs the whole test suite.")
-VERIFY_MAX_TESTS = setting("ALPHA_AC_VERIFY_MAX_TESTS", 25, "Affected test files above which verification runs the whole suite instead.")
-VERIFY_RISKY = setting("ALPHA_AC_VERIFY_RISKY", r"(?:^|/)(?:conftest\.py|setup\.py|pyproject\.toml|requirements[^/]*\.txt|__init__\.py)$",
+VERIFY_FULL_FILES = setting("HERZIAN_VERIFY_FULL_FILES", 12, "Changed code files at which verification runs the whole test suite.")
+VERIFY_MAX_TESTS = setting("HERZIAN_VERIFY_MAX_TESTS", 25, "Affected test files above which verification runs the whole suite instead.")
+VERIFY_RISKY = setting("HERZIAN_VERIFY_RISKY", r"(?:^|/)(?:conftest\.py|setup\.py|pyproject\.toml|requirements[^/]*\.txt|__init__\.py)$",
                        "Regex of paths whose change makes verification run the whole suite.")
+
+VERIFY_AUDIT_EVERY = setting("HERZIAN_VERIFY_AUDIT_EVERY", 8, "Every Nth passing targeted verification in a project is audited with the whole suite (0 = never).")
+VERIFY_ESCAPE_MAX = setting("HERZIAN_VERIFY_ESCAPE_MAX", 0.25, "Share of audits that found missed failures above which a project is always verified in full.")
+VERIFY_MIN_AUDITS = setting("HERZIAN_VERIFY_MIN_AUDITS", 2, "Audits needed before a project's escape rate can force full verification.")
 
 CODE = (".py",)
 
@@ -129,11 +138,73 @@ def syntax_errors(ws: Workspace, changed: list[str]) -> list[str]:
     return errs
 
 
+class Calibration:
+    """What audits taught about a project's tests: learned change->test links, and how often targeted runs miss."""
+
+    def __init__(self, path: str | None):
+        import json
+        import threading
+        self.path, self._lock = path, threading.Lock()
+        self.data: dict = {}
+        if path and os.path.isfile(path):
+            try:
+                with open(path, encoding="utf-8") as f:
+                    self.data = json.load(f)
+            except (OSError, ValueError):
+                self.data = {}
+
+    def _p(self, project: str) -> dict:
+        return self.data.setdefault(project or "?", {"links": {}, "targeted": 0, "audits": 0, "escapes": 0})
+
+    def save(self) -> None:
+        if not self.path:
+            return
+        import json
+        os.makedirs(os.path.dirname(os.path.abspath(self.path)), exist_ok=True)
+        tmp = self.path + ".tmp"
+        with open(tmp, "w", encoding="utf-8", newline="\n") as f:
+            json.dump(self.data, f, indent=1)
+        os.replace(tmp, self.path)
+
+    def links(self, project: str, changed: list[str]) -> list[str]:
+        p = self.data.get(project or "?") or {}
+        return [t for c in changed for t in (p.get("links") or {}).get(c.replace(os.sep, "/"), [])]
+
+    def audit_due(self, project: str) -> bool:
+        with self._lock:
+            p = self._p(project)
+            p["targeted"] += 1
+            every = int(VERIFY_AUDIT_EVERY)
+            return every > 0 and p["targeted"] % every == 0
+
+    def escape_rate(self, project: str) -> float | None:
+        p = self.data.get(project or "?") or {}
+        if p.get("audits", 0) < int(VERIFY_MIN_AUDITS):
+            return None
+        return p["escapes"] / p["audits"]
+
+    def record_audit(self, project: str, changed: list[str], missed: list[str]) -> None:
+        with self._lock:
+            p = self._p(project)
+            p["audits"] += 1
+            if missed:
+                p["escapes"] += 1
+                files = sorted({m.split("::")[0].replace(os.sep, "/") for m in missed})
+                for c in changed:
+                    if c.endswith(CODE) and not is_test(c):
+                        cur = p["links"].setdefault(c.replace(os.sep, "/"), [])
+                        cur += [f for f in files if f not in cur]
+            self.save()
+
+
 class Verifier:
     """One per job: decides the tier, runs it, caches by content."""
 
-    def __init__(self, ws: Workspace, world=None, has_tests: bool | None = None, onto=None, project: str = ""):
+    def __init__(self, ws: Workspace, world=None, has_tests: bool | None = None, onto=None, project: str = "",
+                 calibration: Calibration | None = None):
         self.ws, self.world, self.onto, self.project = ws, world, onto, project
+        self.calibration = calibration
+        self.audits = 0
         self.has_tests = ws.has_tests() if has_tests is None else has_tests
         self._cache: dict[str, Verification] = {}
         self.runs = 0                                  # test runs actually executed
@@ -157,7 +228,14 @@ class Verifier:
         risky = re.compile(VERIFY_RISKY)
         if len(code) >= int(VERIFY_FULL_FILES) or any(risky.search(c.replace(os.sep, "/")) for c in code):
             return "full", ["tests"]
+        cal = self.calibration
+        if cal is not None:
+            rate = cal.escape_rate(self.project)
+            if rate is not None and rate > float(VERIFY_ESCAPE_MAX):
+                return "full", ["tests"]
         tests = affected_tests(self.ws, changed, self.world, self.onto, self.project)
+        if cal is not None:
+            tests += [t for t in cal.links(self.project, changed) if t not in tests and (self.ws.root / t).is_file()]
         if len(tests) > int(VERIFY_MAX_TESTS):
             return "full", ["tests"]
         return ("targeted", tests) if tests else ("syntax", [])
@@ -175,6 +253,15 @@ class Verifier:
         if not syn and tier in ("targeted", "full"):
             run = self.ws.run_tests(target=targets)
             self.runs += 1
+        if (run is not None and tier == "targeted" and not run.failed and not run.timed_out
+                and self.calibration is not None and self.calibration.audit_due(self.project)):
+            full = self.ws.run_tests(target="tests")         # the audit: did the targeted run miss anything?
+            self.runs += 1
+            self.audits += 1
+            missed = [f for f in full.failed if f not in run.failed]
+            self.calibration.record_audit(self.project, changed, missed)
+            if missed or full.timed_out:
+                tier, targets, run = "full", ["tests"], full
         v = Verification(tier, targets, run, syn)
         self._cache[key] = v
         return v

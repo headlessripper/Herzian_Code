@@ -380,9 +380,9 @@ export const HF_FILES: HfFile[] = [
 ];
 
 export const ENV_ITEMS: EnvItem[] = [
-  { key: "ALPHA_AC_RUN_CONTEXT", doc: "Context length a model runs with unless its settings say otherwise.", group: "Herzian Code · server", module: "herzian.server.runner",
+  { key: "HERZIAN_RUN_CONTEXT", doc: "Context length a model runs with unless its settings say otherwise.", group: "Herzian Code · server", module: "herzian.server.runner",
     type: "int", default: "8192", value: "8192", source: "default", secret: false, set: null },
-  { key: "ALPHA_AC_HF_VERIFY", doc: "Check each downloaded model against Hugging Face's SHA-256 before using it.", group: "Herzian Code · server", module: "herzian.server.store",
+  { key: "HERZIAN_HF_VERIFY", doc: "Check each downloaded model against Hugging Face's SHA-256 before using it.", group: "Herzian Code · server", module: "herzian.server.store",
     type: "bool", default: "true", value: "true", source: "default", secret: false, set: null },
   { key: "ALPHA_LLM_TEMPERATURE", doc: "Sampling temperature of the cortex.", group: "Core", module: "Core.llm",
     type: "float", default: "0.7", value: "0.6", source: ".env", secret: false, set: null },

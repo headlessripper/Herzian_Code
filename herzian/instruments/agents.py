@@ -18,10 +18,10 @@ from Core.config import setting
 from .cortex import Cortex, Usage
 from .tools import ToolBox, ToolContext
 
-SUBAGENTS_MAX = setting("ALPHA_AC_SUBAGENTS_MAX", 6, "Subagents Alpha may run at once (5-10).")
+SUBAGENTS_MAX = setting("HERZIAN_SUBAGENTS_MAX", 6, "Subagents Alpha may run at once (5-10).")
 SUBAGENTS_HARD_MAX = 10
-AGENT_MAX_STEPS = setting("ALPHA_AC_AGENT_MAX_STEPS", 12, "Tool steps an agent or subagent may take per objective.")
-EMPTY_AGENTS = setting("ALPHA_AC_EMPTY_AGENTS", 4, "Empty agent slots the person can configure.")
+AGENT_MAX_STEPS = setting("HERZIAN_AGENT_MAX_STEPS", 12, "Tool steps an agent or subagent may take per objective.")
+EMPTY_AGENTS = setting("HERZIAN_EMPTY_AGENTS", 4, "Empty agent slots the person can configure.")
 
 READ = ["read_file", "list_files", "glob", "grep", "outline", "find_symbol", "find_references", "read_readme", "tree"]
 EDIT = READ + ["write_file", "edit_file", "make_dir", "move_path"]

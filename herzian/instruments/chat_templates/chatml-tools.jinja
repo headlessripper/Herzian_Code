@@ -1,0 +1,39 @@
+{#- Herzian's ChatML template with tools (Hermes / Qwen2.5 tool format), for ChatML-family models whose own
+    template drops tool definitions. Tools are listed in the system turn; the model answers a call as
+    <tool_call>{"name": ..., "arguments": {...}}</tool_call>; results come back in a user turn as <tool_response>. -#}
+{%- set ns = namespace(system="") -%}
+{%- if messages and messages[0]["role"] == "system" -%}
+    {%- set ns.system = messages[0]["content"] if messages[0]["content"] is string else "" -%}
+    {%- set loop_messages = messages[1:] -%}
+{%- else -%}
+    {%- set loop_messages = messages -%}
+{%- endif -%}
+{%- if tools -%}
+    {%- set ns.system = ns.system + ("\n\n" if ns.system else "") + "# Tools\n\nYou may call one or more functions to assist with the user query.\n\nYou are provided with function signatures within <tools></tools> XML tags:\n<tools>" -%}
+    {%- for tool in tools -%}
+        {%- set ns.system = ns.system + "\n" + (tool | tojson) -%}
+    {%- endfor -%}
+    {%- set ns.system = ns.system + "\n</tools>\n\nFor each function call, return a json object with function name and arguments within <tool_call></tool_call> XML tags:\n<tool_call>\n{\"name\": <function-name>, \"arguments\": <args-json-object>}\n</tool_call>" -%}
+{%- endif -%}
+{%- if ns.system -%}
+{{- "<|im_start|>system\n" + ns.system + "<|im_end|>\n" -}}
+{%- endif -%}
+{%- for message in loop_messages -%}
+    {%- if message["role"] == "user" or message["role"] == "system" -%}
+{{- "<|im_start|>" + message["role"] + "\n" + (message["content"] if message["content"] is string else "") + "<|im_end|>\n" -}}
+    {%- elif message["role"] == "assistant" -%}
+{{- "<|im_start|>assistant\n" + (message["content"] if message["content"] is string else "") -}}
+        {%- if message["tool_calls"] -%}
+            {%- for call in message["tool_calls"] -%}
+                {%- set fn = call["function"] if call["function"] is defined else call -%}
+{{- "\n<tool_call>\n{\"name\": \"" + fn["name"] + "\", \"arguments\": " + (fn["arguments"] if fn["arguments"] is string else (fn["arguments"] | tojson)) + "}\n</tool_call>" -}}
+            {%- endfor -%}
+        {%- endif -%}
+{{- "<|im_end|>\n" -}}
+    {%- elif message["role"] == "tool" -%}
+{{- "<|im_start|>user\n<tool_response>\n" + (message["content"] if message["content"] is string else "") + "\n</tool_response><|im_end|>\n" -}}
+    {%- endif -%}
+{%- endfor -%}
+{%- if add_generation_prompt -%}
+{{- "<|im_start|>assistant\n" -}}
+{%- endif -%}

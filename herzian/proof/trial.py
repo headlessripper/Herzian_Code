@@ -27,9 +27,9 @@ from ..instruments.tools import Workspace
 from ..organs.memory import EpisodeStore
 from ..organs.plasticity import LessonStore
 
-SEED_BASE = setting("ALPHA_AC_PROOF_SEED_BASE", 7000, "First seed of the proof's invented repos.")
-TRIALS = setting("ALPHA_AC_PROOF_TRIALS", 10, "Paired trials the proof runs by default.")
-MINUTES = setting("ALPHA_AC_PROOF_MINUTES", 30.0, "Wall-clock minutes the proof may run.")
+SEED_BASE = setting("HERZIAN_PROOF_SEED_BASE", 7000, "First seed of the proof's invented repos.")
+TRIALS = setting("HERZIAN_PROOF_TRIALS", 10, "Paired trials the proof runs by default.")
+MINUTES = setting("HERZIAN_PROOF_MINUTES", 30.0, "Wall-clock minutes the proof may run.")
 
 CONTESTANTS = ("alpha", "rolled_back", "retrieval")
 

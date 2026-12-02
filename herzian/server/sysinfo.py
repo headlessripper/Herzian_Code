@@ -15,10 +15,10 @@ import time
 
 from Core.config import setting
 
-TOOLCHAIN_CACHE_S = setting("ALPHA_AC_TOOLCHAIN_CACHE_S", 600.0, "Seconds the Bridge keeps the tool versions it read.")
-PROC_TOP = setting("ALPHA_AC_BRIDGE_TOP_PROCESSES", 6, "Processes the Bridge lists (largest memory first).")
-PROC_CACHE_S = setting("ALPHA_AC_BRIDGE_PROC_CACHE_S", 6.0, "Seconds the Bridge reuses its list of programs (reading it takes ~0.5 s).")
-CMD_TIMEOUT_S = setting("ALPHA_AC_BRIDGE_CMD_TIMEOUT_S", 4.0, "Seconds one probe command (nvidia-smi, --version) may take.")
+TOOLCHAIN_CACHE_S = setting("HERZIAN_TOOLCHAIN_CACHE_S", 600.0, "Seconds the Bridge keeps the tool versions it read.")
+PROC_TOP = setting("HERZIAN_BRIDGE_TOP_PROCESSES", 6, "Processes the Bridge lists (largest memory first).")
+PROC_CACHE_S = setting("HERZIAN_BRIDGE_PROC_CACHE_S", 6.0, "Seconds the Bridge reuses its list of programs (reading it takes ~0.5 s).")
+CMD_TIMEOUT_S = setting("HERZIAN_BRIDGE_CMD_TIMEOUT_S", 4.0, "Seconds one probe command (nvidia-smi, --version) may take.")
 
 WIN = sys.platform == "win32"
 _cpu_prev: tuple[int, int] | None = None

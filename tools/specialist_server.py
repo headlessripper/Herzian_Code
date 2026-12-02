@@ -19,14 +19,14 @@ from Core.paths import MODELS_DIR, ROOT
 
 EXE = setting("ALPHA_CORTEX_SERVER_EXE", os.path.join("tools", "llama.cpp", "llama-server.exe"),
               "llama-server executable (relative to the project, or a full path).")
-SPECIALIST_MODEL = setting("ALPHA_AC_SPECIALIST_MODEL", "LFM2.5-350M-Q8_0.gguf",
+SPECIALIST_MODEL = setting("HERZIAN_SPECIALIST_MODEL", "LFM2.5-350M-Q8_0.gguf",
                            "GGUF (in models/) the chat specialist server loads: a small instruct model.")
-SPECIALIST_PORT = setting("ALPHA_AC_SPECIALIST_PORT", 8081, "Port of the chat specialist server.")
-SPECIALIST_CONTEXT = setting("ALPHA_AC_SPECIALIST_CONTEXT", 8192, "Context window of the chat specialist server.")
-EMBED_MODEL = setting("ALPHA_AC_EMBED_MODEL", "Qwen3-Embedding-0.6B-Q8_0.gguf", "GGUF (in models/) the embedding server loads.")
-EMBED_PORT = setting("ALPHA_AC_EMBED_PORT", 8082, "Port of the embedding server.")
-EMBED_CONTEXT = setting("ALPHA_AC_EMBED_CONTEXT", 2048, "Context window of the embedding server.")
-GPU_MARGIN_MB = setting("ALPHA_AC_SPECIALIST_GPU_MARGIN_MB", 768,
+SPECIALIST_PORT = setting("HERZIAN_SPECIALIST_PORT", 8081, "Port of the chat specialist server.")
+SPECIALIST_CONTEXT = setting("HERZIAN_SPECIALIST_CONTEXT", 8192, "Context window of the chat specialist server.")
+EMBED_MODEL = setting("HERZIAN_EMBED_MODEL", "Qwen3-Embedding-0.6B-Q8_0.gguf", "GGUF (in models/) the embedding server loads.")
+EMBED_PORT = setting("HERZIAN_EMBED_PORT", 8082, "Port of the embedding server.")
+EMBED_CONTEXT = setting("HERZIAN_EMBED_CONTEXT", 2048, "Context window of the embedding server.")
+GPU_MARGIN_MB = setting("HERZIAN_SPECIALIST_GPU_MARGIN_MB", 768,
                         "VRAM (MB) left free for the cortex's cache when deciding to put a specialist on the GPU.")
 
 

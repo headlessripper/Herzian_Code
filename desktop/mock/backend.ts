@@ -3,7 +3,7 @@
 import type { AppEvent } from "../src/contract/events";
 import type { ConnState, Transport } from "../src/rpc/client";
 import type {
-  BgTask, Download, LocalModel, MemGraph, ModelDownload, ModelFolder, RunStatus, PermissionChoice, PrState, RecordEntry, Session, SessionSummary, Settings, SideMessage, TermEntry, ToolNode, Turn, EnvItem, DevStatus, DevRequest,} from "../src/contract/types";
+  BgTask, Download, Profile, LocalModel, MemGraph, ModelDownload, ModelFolder, RunStatus, PermissionChoice, PrState, RecordEntry, Session, SessionSummary, Settings, SideMessage, TermEntry, ToolNode, Turn, EnvItem, DevStatus, DevRequest,} from "../src/contract/types";
 import { buildMemoryGraph, WHY } from "./memory-graph";
 import * as S from "./scenario";
 
@@ -14,7 +14,7 @@ export interface MockBackend {
   stop(): void;
 }
 
-export interface MockOptions { clock?: () => number; speed?: number; stage?: S.Stage }
+export interface MockOptions { clock?: () => number; speed?: number; stage?: S.Stage; /** a first run: no profile yet */ fresh?: boolean }
 
 class RpcFault extends Error {
   constructor(public code: number, message: string) { super(message); }
@@ -28,6 +28,9 @@ export function createMockBackend(opts: MockOptions = {}): MockBackend {
   // All state lives here, one copy per backend, so tests stay isolated.
   const list: SessionSummary[] = S.sessions(stage);
   let proposals = clone(S.PROPOSALS);
+  let profile: Profile = opts.fresh
+    ? { name: "nate", callMe: "nate", email: "", role: "", color: "", initials: "N", systemName: "nate", onboarded: false }
+    : { name: "Nate", callMe: "Nate", email: "", role: "", color: "", initials: "N", systemName: "nate", onboarded: true };
   const open = new Map<string, Session>();
   const changes = clone(S.CHANGES);
   let pr: PrState = null;
@@ -156,6 +159,7 @@ export function createMockBackend(opts: MockOptions = {}): MockBackend {
     "session.pause": p => { const s = session(p.id); s.summary.status = "idle"; emit({ type: "session.summary", summary: s.summary }); return {}; },
     "session.resume": p => { const s = session(p.id); s.summary.status = "running"; emit({ type: "session.summary", summary: s.summary }); return {}; },
     "session.setMode": p => { session(p.id).mode = p.mode; return {}; },
+    "session.setStyle": p => { session(p.id).style = p.style; return {}; },
     "proposal.accept": p => {
       const pr = proposals.find(x => x.id === p.id) ?? fault(-32602, `no proposal ${p.id}`);
       proposals = proposals.filter(x => x.id !== p.id);
@@ -364,6 +368,15 @@ export function createMockBackend(opts: MockOptions = {}): MockBackend {
       return run;
     },
     "models.logs": p => ({ lines: runLog.slice(p.since ?? 0), next: runLog.length }),
+    "router.status": () => ({
+      summarize: { order: ["specialist", "internal", "extractive", "none"], serving: { name: "specialist", can: ["summarize", "review", "extract"], where: "local", model: "qwen3-1.7b" },
+        ranked: ["specialist", "extractive", "internal"],
+        stats: { specialist: { calls: 14, fails: 1, ms: 820, model: "qwen3-1.7b", judged: 13, quality: 0.81, confidence: 0.7, cost: 0.12, suitability: 0.78 },
+          extractive: { calls: 3, fails: 0, ms: 4, model: "", judged: 3, quality: 0.55, confidence: 0.9, cost: 0, suitability: 0.6 } } },
+      review: { order: ["specialist", "reasoner", "internal", "none"], serving: null, ranked: ["internal"], stats: {} },
+    }),
+    "router.route": p => ({ need: { role: "summarize", capability: "text", modality: "text", difficulty: "easy", reason: "a summary was asked for" },
+      result: String(p.request.text ?? "").trim().slice(0, 80), backend: "extractive", verdict: { quality: 0.55, confidence: 0.9, cost: 0, suitability: 0.6, notes: "" } }),
     "models.folder": p => {
       if (p.add) { if (!folders.some(f => f.path === p.path)) folders.push({ path: p.path, builtin: false, exists: true, own: false }); }
       else folders.splice(0, folders.length, ...folders.filter(f => f.builtin || f.path !== p.path));
@@ -474,6 +487,14 @@ export function createMockBackend(opts: MockOptions = {}): MockBackend {
       settings[p.key] = p.value; emit({ type: "settings.changed", key: p.key, value: p.value }); return settings;
     },
     "identity.get": () => S.IDENTITY,
+    "profile.get": () => profile,
+    "profile.set": p => {
+      const n = { ...profile, ...(p.patch ?? {}), ...(p.onboarded != null ? { onboarded: p.onboarded } : {}) };
+      const words = n.name.split(/[\s._-]+/).filter(Boolean);
+      profile = { ...n, initials: words.length ? (words[0][0] + (words.length > 1 ? words[words.length - 1][0] : "")).toUpperCase() : "?" };
+      emit({ type: "profile", profile });
+      return profile;
+    },
     "connectors.list": () => connectors,
     "connectors.toggle": p => {
       const c = connectors.find(x => x.id === p.id) ?? fault(-32602, `no connector ${p.id}`);

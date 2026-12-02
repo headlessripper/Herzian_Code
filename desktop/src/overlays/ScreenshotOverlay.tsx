@@ -1,3 +1,4 @@
+import { HerzianMark } from "@/lib/mark";
 import { useCallback, useEffect, useRef, useState, type PointerEvent as RPE } from "react";
 import { Icon, type IconName } from "@/lib/icons";
 import { useBackend } from "@/rpc/BackendProvider";
@@ -225,7 +226,7 @@ export function ScreenshotOverlay() {
         )}
       </div>
       <div className="shot-hint" role="status">
-        <span className="logo" style={{ width: 24, height: 24, fontSize: 16, borderRadius: 7 }}>&#945;</span>
+        <span className="logo" style={{ width: 24, height: 24, fontSize: 16, borderRadius: 7 }}><HerzianMark /></span>
         {note ?? <>{ask ? <>Alpha asked for a screenshot: &ldquo;{ask.text}&rdquo; </> : null}Only the area you choose is sent, and it stays in this session.{busy && " Capturing…"}</>}
       </div>
     </div>

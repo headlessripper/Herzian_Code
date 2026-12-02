@@ -1,6 +1,6 @@
 # Working on Herzian Code (by Zashiron)
 
-The product was renamed from Alpha Code to **Herzian Code**; the package is `herzian/` (was `Alpha_Code/`). The LLM is the cognitive authority; AlphaMind supports it. Settings keep the `ALPHA_` prefix and live state stays in `state/alpha_code/`. Plan: `docs/superpowers/specs/2026-12-01-herzian-code-redesign-design.md`.
+The product was renamed from Alpha Code to **Herzian Code**; the package is `herzian/` (was `Alpha_Code/`). The LLM is the cognitive authority; AlphaMind supports it. Herzian's settings are `HERZIAN_*` (they were `ALPHA_AC_*`/`ALPHA_CODE_*`; old names are still read for one release); shared mind settings stay `ALPHA_*`. Live state stays in `state/alpha_code/`. Plan: `docs/superpowers/specs/2026-12-01-herzian-code-redesign-design.md`.
 
 Notes for Claude sessions on any machine (loaded automatically from the repo root).
 
@@ -8,7 +8,7 @@ Notes for Claude sessions on any machine (loaded automatically from the repo roo
 - **Keep output terse.** No running commentary between steps. Implement, batch tool calls, then report a few bullets: what changed and anything that failed. (The user once stopped a long task with "dont talk to much ... just implement".)
 
 ## Conventions
-- **Every tunable lives in `.env`.** Thresholds, rates, intervals, sizes, token budgets, temperatures, model settings, host/port: declare each one as a module-level constant with `Core.config.setting("ALPHA_...", default, "one-line doc")`, never a bare literal. State file names stay in code.
+- **Every tunable lives in `.env`.** Thresholds, rates, intervals, sizes, token budgets, temperatures, model settings, host/port: declare each one as a module-level constant with `Core.config.setting("HERZIAN_...", default, "one-line doc")` (`ALPHA_...` for shared mind settings), never a bare literal. State file names stay in code.
   - After adding one, run `python -m Core.config sync`, which appends it to `.env` (a test checks `.env` holds every setting; `.env.example` was retired).
   - Tests run with `ALPHA_ENV_FILE=none` (root `conftest.py`), so they always see the code defaults.
 - **`.env` and `state/` are committed.** The user says they are not confidential. Only SQLite `-wal`/`-shm` files, temp files and `state/.alpha.lock` stay ignored. Checkpoint the SQLite WALs before committing state.

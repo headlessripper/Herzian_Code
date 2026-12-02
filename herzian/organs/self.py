@@ -19,9 +19,9 @@ from Core.config import setting
 from ..contract import new_id, now
 from .store import load_json, save_json
 
-BELIEVED_PRIOR = setting("ALPHA_AC_BELIEVED_PRIOR", 0.7, "Ability Alpha believes it has before any evidence.")
-DISTRUST_BELOW = setting("ALPHA_AC_DISTRUST_BELOW", 0.4, "Demonstrated reliability below which an instrument is distrusted.")
-DISTRUST_MIN_TRIALS = setting("ALPHA_AC_DISTRUST_MIN_TRIALS", 3, "Evaluated uses before an instrument can be distrusted.")
+BELIEVED_PRIOR = setting("HERZIAN_BELIEVED_PRIOR", 0.7, "Ability Alpha believes it has before any evidence.")
+DISTRUST_BELOW = setting("HERZIAN_DISTRUST_BELOW", 0.4, "Demonstrated reliability below which an instrument is distrusted.")
+DISTRUST_MIN_TRIALS = setting("HERZIAN_DISTRUST_MIN_TRIALS", 3, "Evaluated uses before an instrument can be distrusted.")
 
 PRINCIPLES = (
     "Keep the person's project constraints, whoever asks to break them.",

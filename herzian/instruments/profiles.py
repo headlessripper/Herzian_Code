@@ -16,17 +16,17 @@ from Core.config import setting
 
 from ..organs.store import load_json, save_json
 
-PROFILE_MIN_CALLS = setting("ALPHA_AC_PROFILE_MIN_CALLS", 20, "Tool calls recorded before a model's validity rate changes how many tools it sees.")
-PROFILE_POOR = setting("ALPHA_AC_PROFILE_POOR", 0.85, "Tool-call validity below which a model is shown fewer tools.")
-TOOLS_SMALL = setting("ALPHA_AC_TOOLS_SMALL", 14, "Most tools shown at once to a model with a small window or a poor record.")
-TOOLS_LARGE = setting("ALPHA_AC_TOOLS_LARGE", 40, "Most tools shown at once to any other model.")
-SMALL_WINDOW = setting("ALPHA_AC_SMALL_WINDOW", 16384, "Context window (tokens) at or below which prompts and toolsets are trimmed harder.")
+PROFILE_MIN_CALLS = setting("HERZIAN_PROFILE_MIN_CALLS", 20, "Tool calls recorded before a model's validity rate changes how many tools it sees.")
+PROFILE_POOR = setting("HERZIAN_PROFILE_POOR", 0.85, "Tool-call validity below which a model is shown fewer tools.")
+TOOLS_SMALL = setting("HERZIAN_TOOLS_SMALL", 14, "Most tools shown at once to a model with a small window or a poor record.")
+TOOLS_LARGE = setting("HERZIAN_TOOLS_LARGE", 40, "Most tools shown at once to any other model.")
+SMALL_WINDOW = setting("HERZIAN_SMALL_WINDOW", 16384, "Context window (tokens) at or below which prompts and toolsets are trimmed harder.")
 
 
 class ModelProfiles:
     def __init__(self, path: str):
         self.path = path
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()            # record() flushes while holding it
         self.data: dict = load_json(path, {})
         self._dirty = 0
 

@@ -1,7 +1,7 @@
 import { useTick } from "@/lib/refresh";
 import { useAutosave, usePersisted } from "@/lib/persist";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { HfCard, HfFile, HfRepo, HfSort, LocalModel, ModelDownload, ModelsOverview, RunEstimate, RunSettings, RunStatus } from "@/contract/types";
+import type { HfCard, HfFile, HfRepo, HfSort, LocalModel, ModelDownload, ModelsOverview, RouterRoleStatus, RouterStatus, RunEstimate, RunSettings, RunStatus } from "@/contract/types";
 import { Icon } from "@/lib/icons";
 import { Markdown } from "@/lib/markdown";
 import { openUrl, pickFolder } from "@/native/tauri";
@@ -10,7 +10,7 @@ import { Confirm } from "@/overlays/Confirm";
 import { useBackend } from "@/rpc/BackendProvider";
 import { CanvasFrame } from "./CanvasFrame";
 
-const TABS = ["My models", "Discover", "Server log"] as const;
+const TABS = ["My models", "Discover", "Routing", "Server log"] as const;
 type Tab = (typeof TABS)[number];
 const CACHE = ["f16", "bf16", "q8_0", "q5_1", "q5_0", "q4_1", "q4_0", "iq4_nl", "f32"];
 const CTX = [2048, 4096, 8192, 16384, 32768, 65536, 131072, 262144];
@@ -125,6 +125,7 @@ export function ModelsCanvas({ sessionId }: { sessionId: string }) {
           </div>
         )}
         {tab === "Discover" && <Discover vram={vram} downloads={o?.downloads ?? []} act={act} onLocal={() => { setTab("My models"); load(); }} />}
+        {tab === "Routing" && <Routing />}
         {tab === "Server log" && <ServerLog st={st} />}
       </div>
       {del && (
@@ -300,7 +301,15 @@ function RunForm({ m, st, vram, onStart, onStop, onSaved, onDelete }: {
           <Num label="Micro batch" value={s.ubatch} min={1} onChange={n => set("ubatch", n)} />
           <Num label="Port" value={s.port} min={1} max={65535} onChange={n => set("port", n)} />
           <Pick label="Load mode" value={s.loadMode} options={[["auto", "Auto"], ["mmap", "Memory-map"], ["mlock", "Lock in RAM"], ["mmap+mlock", "Memory-map + lock"], ["none", "Plain read"]] as const} onChange={v => set("loadMode", v)} />
-          <Pick label="Thinking" value={s.reasoning} options={[["deepseek", "Separate the thinking"], ["auto", "Model default"], ["none", "Leave it in the reply"]] as const} onChange={v => set("reasoning", v)} />
+          <Pick label="Thinking" value={s.reasoning} options={[["model", "As the model's family needs"], ["deepseek", "Separate the thinking"], ["auto", "Model default"], ["none", "Leave it in the reply"]] as const} onChange={v => set("reasoning", v)} />
+          <label className="rf">
+            <span className="rf-l">Chat template<span className="dim"> · auto: Herzian picks and checks it</span></span>
+            <input className="field mono" aria-label="Chat template" list="chat-templates" placeholder="auto" value={s.template ?? "auto"}
+              onChange={e => set("template", e.target.value || "auto")} />
+            <datalist id="chat-templates">
+              {["auto", "embedded", "chatml", "llama3", "mistral-v7", "gemma", "phi4", "chatglm4", "granite", "deepseek3"].map(t => <option key={t} value={t} />)}
+            </datalist>
+          </label>
           {m.experts > 0 && <Num label="MoE layers on CPU" value={s.cpuMoe ?? 0} max={m.layers || undefined}
             hint="keeps experts in RAM so big MoE models fit the GPU" onChange={n => set("cpuMoe", Math.max(0, n))} />}
           <Opt label="Top-k" value={s.topK} step={1} onChange={v => set("topK", v)} />
@@ -566,6 +575,45 @@ function ServerLog({ st }: { st: RunStatus }) {
   return (
     <div className="col models-col" style={{ height: "100%" }}>
       <pre ref={box} className="mdl-log" aria-label="Server log">{lines.length ? lines.join("\n") : "Nothing yet. Load a model to see llama-server's output here."}</pre>
+    </div>
+  );
+}
+
+const pct = (x?: number) => (x == null ? "–" : `${Math.round(x * 100)}%`);
+
+/** Routing: for each role, which backend serves it now, how the router ranks the rest, and what judging taught it. */
+function Routing() {
+  const c = useBackend();
+  const tick = useTick();
+  const [rs, setRs] = useState<RouterStatus | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  useEffect(() => { void c.call("router.status", {}).then(setRs).catch(e => setErr(String(e?.message ?? e))); }, [c, tick]);
+  const roles = Object.entries(rs ?? {}).filter((e): e is [string, RouterRoleStatus] => Array.isArray((e[1] as RouterRoleStatus).order));
+  if (err) return <div className="tag r" role="alert" style={{ margin: "16px 28px 0" }}>{err}</div>;
+  if (!rs) return <div className="placeholder">Loading…</div>;
+  if (!roles.length) return <div className="placeholder">No roles to route yet.</div>;
+  return (
+    <div className="col models-col" aria-label="Routing">
+      {roles.map(([role, r]) => (
+        <section key={role} className="card" aria-label={`Role ${role}`} style={{ marginBottom: 12 }}>
+          <div className="row" style={{ justifyContent: "space-between" }}>
+            <b>{role}</b>
+            <span className={r.serving ? "tag g" : "tag a"}>{r.serving ? `served by ${r.serving.name}${r.serving.model ? ` (${r.serving.model})` : ""}` : "no backend serves it"}</span>
+          </div>
+          <div className="muted" style={{ fontSize: 12.5, margin: "4px 0 8px" }}>Ranked now: {r.ranked.length ? r.ranked.join(" › ") : "none"} · Fallback order: {r.order.join(" › ")}</div>
+          {Object.keys(r.stats).length > 0 && (
+            <table className="mdl-table" style={{ width: "100%", fontSize: 12.5 }}>
+              <thead><tr><th align="left">Backend</th><th>Calls</th><th>Failed</th><th>Avg ms</th><th>Quality</th><th>Confidence</th><th>Suitability</th></tr></thead>
+              <tbody>
+                {Object.entries(r.stats).map(([name, s]) => (
+                  <tr key={name}><td>{name}</td><td align="center">{s.calls}</td><td align="center">{s.fails}</td><td align="center">{Math.round(s.ms)}</td>
+                    <td align="center">{pct(s.quality)}</td><td align="center">{pct(s.confidence)}</td><td align="center">{pct(s.suitability)}</td></tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </section>
+      ))}
     </div>
   );
 }

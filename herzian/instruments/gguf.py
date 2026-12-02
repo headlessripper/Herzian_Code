@@ -62,8 +62,12 @@ class _R:
         raise ValueError(f"unknown gguf value type {t}")
 
 
-def read(path: str) -> dict:
-    """The header keys the runner uses ({} when the file is not GGUF)."""
+MAX_EXTRA_CHARS = 200_000          # longest extra string kept (an embedded chat template)
+
+
+def read(path: str, keep: tuple[str, ...] = ()) -> dict:
+    """The header keys the runner uses ({} when the file is not GGUF). `keep` adds string keys to read in full,
+    such as "tokenizer.chat_template"."""
     out: dict = {}
     try:
         with open(path, "rb") as f:
@@ -75,8 +79,12 @@ def read(path: str) -> dict:
             arch = None
             for _ in range(r.u64()):
                 key, t = r.string(), r.u32()
-                keep = key in WANT or (arch is not None and key.startswith(arch + ".")) or t != STRING
-                v = r.value(t, keep)
+                extra = key in keep
+                want = key in WANT or extra or (arch is not None and key.startswith(arch + ".")) or t != STRING
+                v = r.value(t, want)
+                if extra and isinstance(v, str):
+                    out[key] = v[:MAX_EXTRA_CHARS]
+                    continue
                 if key == "general.architecture":
                     arch = v
                 if v is not None and (key in WANT or (arch and key[len(arch) + 1:] in SUFFIX and key.startswith(arch + "."))):

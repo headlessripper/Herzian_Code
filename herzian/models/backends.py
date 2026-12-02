@@ -11,8 +11,8 @@ import time
 
 from Core.config import setting
 
-HEALTH_TTL_S = setting("ALPHA_AC_MODELS_HEALTH_TTL_S", 30.0, "Seconds a specialist backend's health check is trusted.")
-SPECIALIST_TIMEOUT_S = setting("ALPHA_AC_SPECIALIST_TIMEOUT_S", 60.0, "Seconds one specialist model call may take.")
+HEALTH_TTL_S = setting("HERZIAN_MODELS_HEALTH_TTL_S", 30.0, "Seconds a specialist backend's health check is trusted.")
+SPECIALIST_TIMEOUT_S = setting("HERZIAN_SPECIALIST_TIMEOUT_S", 60.0, "Seconds one specialist model call may take.")
 
 
 class Backend:
@@ -152,3 +152,39 @@ class GraphEmbedderBackend(Backend):
 
     def embed(self, texts: list[str]) -> list[list[float]]:
         return [list(map(float, self.e.embed(t))) for t in texts]
+
+
+EXTRACTIVE_LINES = setting("HERZIAN_EXTRACTIVE_LINES", 12, "Lines the extractive (model-free) summarizer keeps.")
+_KEEP = ("error", "fail", "pass", "decid", "because", "todo", "left", "changed", "created", "fixed", "goal")
+
+
+class ExtractiveSummarizer(Backend):
+    """An internal mechanism, no model: keeps the log's most informative lines (files, outcomes, decisions,
+    words the log repeats), in their original order. Always up; the router prefers a model that earns more."""
+    name, can, where, model_id = "extractive", ("summarize",), "in-process", "extractive-v1"
+
+    def complete(self, messages: list[dict], max_tokens: int) -> str:
+        import re
+        text = next((m.get("content") or "" for m in reversed(messages) if m.get("role") == "user"), "")
+        lines = list(dict.fromkeys(l.strip() for l in text.splitlines() if len(l.strip()) > 12))   # repeats once
+        if not lines:
+            return ""
+        freq: dict[str, int] = {}
+        for l in lines:
+            for w in set(re.findall(r"[a-z_][a-z0-9_./-]{3,}", l.lower())):
+                freq[w] = freq.get(w, 0) + 1
+
+        def score(i_l):
+            i, l = i_l
+            low = l.lower()
+            return (sum(freq.get(w, 0) for w in set(re.findall(r"[a-z_][a-z0-9_./-]{3,}", low))) / (1 + len(low) / 80)
+                    + 3 * any(k in low for k in _KEEP) + 2 * bool(re.search(r"\w+\.\w{1,4}\b", l)) + i / (10 * len(lines)))
+        keep = sorted(sorted(enumerate(lines), key=score, reverse=True)[:int(EXTRACTIVE_LINES)])
+        budget = max_tokens * 4
+        out, n = [], 0
+        for _, l in keep:
+            if n + len(l) > budget:
+                break
+            out.append("- " + l[:300])
+            n += len(l)
+        return "\n".join(out)

@@ -150,6 +150,12 @@ class Storage:
                 PRIMARY KEY (observation_id, entity_id)
             );
 
+            -- facts about the store itself (e.g. which embedder made its vectors)
+            CREATE TABLE IF NOT EXISTS meta (
+                key   TEXT PRIMARY KEY,
+                value TEXT NOT NULL
+            );
+
             CREATE INDEX IF NOT EXISTS idx_relations_src ON relations(src);
             CREATE INDEX IF NOT EXISTS idx_relations_dst ON relations(dst);
             CREATE INDEX IF NOT EXISTS idx_mentions_entity ON mentions(entity_id);
@@ -191,6 +197,16 @@ class Storage:
             self._has_emotion_cols = "valence" in cols and "arousal" in cols
         except Exception:
             self._has_emotion_cols = False
+
+    # ---- meta -------------------------------------------------------------
+    def get_meta(self, key: str) -> str | None:
+        r = self.conn.execute("SELECT value FROM meta WHERE key=?", (key,)).fetchone()
+        return r[0] if r else None
+
+    def set_meta(self, key: str, value: str) -> None:
+        self.conn.execute("INSERT INTO meta(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                          (key, value))
+        self.conn.commit()
 
     # ---- entities ---------------------------------------------------------
     def upsert_entity(
@@ -391,9 +407,18 @@ class Storage:
                 out.setdefault(int(r[0]), []).append(int(r[1]))
         return out
 
-    def observation_id_by_content(self, content: str) -> int | None:
-        row = self.conn.execute("SELECT id FROM observations WHERE content=? LIMIT 1", (content,)).fetchone()
-        return int(row["id"]) if row is not None else None
+    def observation_id_by_content(self, content: str, **provenance) -> int | None:
+        """The row holding this exact text; with provenance given (source, origin, person, session), only a row
+        from the same place and person: the same words from someone else are a separate memory with their own
+        provenance and access, never folded into another's."""
+        sql, args = "SELECT * FROM observations WHERE content=?", [content]
+        rows = self.conn.execute(sql + " ORDER BY id", args).fetchall()
+        for r in rows:
+            p = _provenance(r)
+            if all(p.get(k, "") == (v or ("lived" if k == "source" else "")) for k, v in provenance.items()
+                   if k in ("source", "origin", "person")):
+                return int(r["id"])
+        return None
 
     def link_mentions(self, observation_id: int, entity_ids: list[int]) -> None:
         for eid in entity_ids or []:
@@ -435,7 +460,8 @@ class Storage:
 
     # ---- provenance (Phase 15-A) ------------------------------------------
     def meta_for(self, contents: list[str]) -> dict[str, dict]:
-        """content -> {source, origin, person, session, created} (the oldest row)."""
+        """content -> {source, origin, person, session, created} (the oldest row), plus `people`: everyone the
+        same words came from (a privacy check must consider all of them, not only the oldest)."""
         out: dict[str, dict] = {}
         for i in range(0, len(contents), 500):
             part = [c for c in contents[i:i + 500] if isinstance(c, str)]
@@ -445,8 +471,11 @@ class Storage:
             for r in self.conn.execute(f"SELECT * FROM observations WHERE content IN ({marks}) "
                                        f"ORDER BY created DESC", part):
                 keys = r.keys()
-                out[r["content"]] = dict(_provenance(r), created=float(r["created"]),
+                people = (out.get(r["content"]) or {}).get("people", set()) | ({r["person"]} if "person" in keys and r["person"] else set())
+                out[r["content"]] = dict(_provenance(r), created=float(r["created"]), people=people,
                                          stale=bool(r["stale"]) if "stale" in keys and r["stale"] else False)
+        for v in out.values():
+            v["people"] = sorted(v["people"])
         return out
 
     def sources_of(self, ids: list[int]) -> dict[int, tuple[str, bool]]:

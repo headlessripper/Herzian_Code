@@ -1,3 +1,4 @@
+import { HerzianMark } from "@/lib/mark";
 import { useEffect, useState } from "react";
 import type { Identity, MemNode } from "@/contract/types";
 import { Icon } from "@/lib/icons";
@@ -8,6 +9,8 @@ import { useSessions } from "@/store/sessions";
 import { routeSessionId, useUi } from "@/store/ui";
 import { Rows, Sec, Switch, TextField, useChange } from "../Rows";
 import { SETTING } from "../schema";
+import { useProfile } from "@/store/profile";
+import type { ProfilePatch } from "@/contract/types";
 
 /** SettingsAlpha.dc.html, plus Alpha's identity (read-only) and moving memory in and out. */
 export function YourAlphaTab() {
@@ -56,6 +59,7 @@ export function YourAlphaTab() {
 
   return (
     <>
+      <YouSection />
       <Sec title="Instructions">
         <textarea className="box" rows={3} aria-label="Instructions" key={String(values[instr.key] ?? "")} defaultValue={String(values[instr.key] ?? "")}
           onBlur={e => { if (e.target.value !== values[instr.key]) change(instr, e.target.value); }} />
@@ -92,7 +96,7 @@ export function YourAlphaTab() {
         <section className="card identity" aria-label="Alpha's identity">
           {identity ? (
             <>
-              <div className="row"><span className="logo" style={{ width: 28, height: 28, fontSize: 19, borderRadius: 8 }}>&#945;</span>
+              <div className="row"><span className="logo" style={{ width: 28, height: 28, fontSize: 19, borderRadius: 8 }}><HerzianMark /></span>
                 <b style={{ fontWeight: 600 }}>{identity.name}</b><span className="tag v" style={{ marginLeft: "auto" }}>Alpha's own</span></div>
               <p className="muted" style={{ margin: 0, fontSize: 13 }}>{identity.persona}</p>
               <ul className="identity-values">{identity.values.map(v => <li key={v}>{v}</li>)}</ul>
@@ -118,5 +122,42 @@ export function YourAlphaTab() {
         </Confirm>
       )}
     </>
+  );
+}
+
+const COLORS = ["", "#c2410c", "#0f766e", "#4338ca", "#be185d", "#15803d", "#7c3aed"];
+
+/** You: the person's name, how Herzian addresses them, and the avatar's colour. Saved on blur. */
+function YouSection() {
+  const c = useBackend();
+  const p = useProfile(s => s.p);
+  const put = useProfile(s => s.put);
+  if (!p) return null;
+  const save = (patch: ProfilePatch) => void c.call("profile.set", { patch }).then(put).catch(() => {});
+  const field = (k: keyof ProfilePatch, label: string, placeholder = "") => (
+    <div className="sr"><span>{label}</span>
+      <input className="field" style={{ width: 260 }} aria-label={label} key={`${k}:${p[k]}`} defaultValue={p[k]} placeholder={placeholder}
+        onBlur={e => { if (e.target.value.trim() !== p[k]) save({ [k]: e.target.value }); }} />
+    </div>
+  );
+  return (
+    <Sec title="You">
+      <div className="row" style={{ gap: 12, padding: "4px 0 8px" }}>
+        <span className="me welcome-me" style={p.color ? { background: p.color } : undefined} aria-hidden>{p.initials}</span>
+        <span className="muted" style={{ fontSize: 12.5 }}>Kept on this computer. Your Windows account is {p.systemName || "unknown"}.</span>
+      </div>
+      {field("name", "Your name", p.systemName)}
+      {field("callMe", "Herzian calls you")}
+      {field("email", "Email")}
+      {field("role", "What you work on")}
+      <div className="sr"><span>Avatar colour</span>
+        <div className="row" style={{ gap: 6 }} role="radiogroup" aria-label="Avatar colour">
+          {COLORS.map(col => (
+            <button key={col || "theme"} type="button" role="radio" aria-checked={p.color === col} aria-label={col || "Theme colour"}
+              className={p.color === col ? "swatch on" : "swatch"} style={{ background: col || "var(--acc)" }} onClick={() => save({ color: col })} />
+          ))}
+        </div>
+      </div>
+    </Sec>
   );
 }

@@ -15,7 +15,7 @@ async function makeClient(): Promise<RpcClient> {
     const { inprocClient } = await import("./dev/inproc");
     return inprocClient(q.get("stage") === "done" ? "done" : "mid");
   }
-  return new RpcClient(createWsTransport(env.ALPHA_CODE_URL));
+  return new RpcClient(createWsTransport(env.HERZIAN_URL));
 }
 
 void makeClient().then(client => {

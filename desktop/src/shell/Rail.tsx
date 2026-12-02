@@ -1,3 +1,5 @@
+import { HerzianMark } from "@/lib/mark";
+import { useProfile } from "@/store/profile";
 import { useEffect, useState } from "react";
 import { Icon, type IconName } from "@/lib/icons";
 import { useBackend } from "@/rpc/BackendProvider";
@@ -18,6 +20,7 @@ const PC: { key: BubblePanel; label: string; icon: IconName }[] = [
 ];
 
 export function Rail() {
+  const me = useProfile(s => s.p);
   const route = useUi(s => s.route);
   const ui = useUi();
   const list = useSessions(s => s.list);
@@ -43,7 +46,7 @@ export function Rail() {
 
   return (
     <nav className="rail" aria-label="Herzian Code">
-      <button type="button" className="logo" aria-label="New session" onClick={() => ui.go({ view: "new" })}>&#945;</button>
+      <button type="button" className="logo" aria-label="New session" onClick={() => ui.go({ view: "new" })}><HerzianMark /></button>
       {TOP.map(it => (
         <button key={it.key} type="button" className={active === it.key ? "rt on" : "rt"} aria-current={active === it.key ? "page" : undefined}
           aria-label={it.label} onClick={() => goTo(it.key)}>
@@ -61,7 +64,8 @@ export function Rail() {
       <div className="grow" />
       <button type="button" className="rbtn" aria-label="Help" onClick={() => ui.set({ overlay: "help" })}><Icon name="help" size={20} /></button>
       <button type="button" className={ui.settingsTab ? "rbtn on" : "rbtn"} aria-label="Settings" onClick={() => ui.set({ settingsTab: "code" })}><Icon name="settings" size={20} /></button>
-      <button type="button" className="me" aria-label="Your Alpha" onClick={() => ui.set({ settingsTab: "alpha" })}>N</button>
+      <button type="button" className="me" aria-label={`You: ${me?.name ?? ""}`} title={me?.name}
+        style={me?.color ? { background: me.color } : undefined} onClick={() => ui.set({ settingsTab: "alpha" })}>{me?.initials ?? ""}</button>
     </nav>
   );
 }

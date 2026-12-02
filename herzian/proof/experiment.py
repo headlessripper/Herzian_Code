@@ -35,11 +35,11 @@ from .stats import ALPHA, discordant, holm, mcnemar_one_sided
 from .trial import _stores, _write, score
 
 HERE = os.path.dirname(__file__)
-SECOND_URL = setting("ALPHA_AC_SECOND_CORTEX_URL", "http://127.0.0.1:11434",
+SECOND_URL = setting("HERZIAN_SECOND_CORTEX_URL", "http://127.0.0.1:11434",
                      "OpenAI-compatible URL of the second cortex used for cross-model experiments (Ollama).")
-SECOND_MODEL = setting("ALPHA_AC_SECOND_CORTEX_MODEL", "qwen3.5-4b-8k",
+SECOND_MODEL = setting("HERZIAN_SECOND_CORTEX_MODEL", "qwen3.5-4b-8k",
                        "Model name of the second cortex for cross-model experiments.")
-SECOND_MIN_REPLY = setting("ALPHA_AC_SECOND_CORTEX_MIN_REPLY_TOKENS", 4096,
+SECOND_MIN_REPLY = setting("HERZIAN_SECOND_CORTEX_MIN_REPLY_TOKENS", 4096,
                            "Reply token floor for the second cortex, which thinks before it answers.")
 
 

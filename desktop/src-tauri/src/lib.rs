@@ -12,6 +12,27 @@ pub mod pty;
 pub mod shot;
 pub mod sidecar;
 
+/// The app was `com.alpha.code` before the rename: its data folder (folders, settings, the backend's state)
+/// moves to the new identifier's folder the first time the renamed app starts.
+pub const OLD_IDENTIFIER: &str = "com.alpha.code";
+
+pub fn migrate_dir(new_dir: &std::path::Path) -> bool {
+  let Some(old) = new_dir.parent().map(|p| p.join(OLD_IDENTIFIER)) else { return false };
+  if new_dir.exists() || !old.is_dir() {
+    return false;
+  }
+  std::fs::rename(&old, new_dir).is_ok()
+}
+
+fn migrate_data(app: &tauri::AppHandle) {
+  use tauri::Manager;
+  for d in [app.path().app_data_dir(), app.path().app_config_dir(), app.path().app_local_data_dir()].into_iter().flatten() {
+    if migrate_dir(&d) {
+      log::info!("moved {} to {}", OLD_IDENTIFIER, d.display());
+    }
+  }
+}
+
 pub fn run() {
   let mut builder = tauri::Builder::default();
   #[cfg(desktop)]
@@ -42,12 +63,13 @@ pub fn run() {
       }
     })
     .setup(|app| {
+      migrate_data(app.handle());
       folders::restore(app.handle());
       {
         use tauri::Manager;
         let logs = app.path().app_log_dir().unwrap_or_else(|_| std::env::temp_dir());
         let resources = app.path().resource_dir().ok();
-        let data = app.path().app_data_dir().unwrap_or_else(|_| std::env::temp_dir().join("alpha-code"));
+        let data = app.path().app_data_dir().unwrap_or_else(|_| std::env::temp_dir().join("herzian-code"));
         sidecar::start(&app.state::<sidecar::Sidecar>(), logs, resources, data);
         let h = app.handle().clone();
         std::thread::spawn(move || sidecar::wait_ready(&h.state::<sidecar::Sidecar>()));
@@ -75,4 +97,20 @@ pub fn run() {
         sidecar::stop(&app.state::<sidecar::Sidecar>());
       }
     });
+}
+
+#[cfg(test)]
+mod tests {
+  #[test]
+  fn the_old_data_folder_moves_once() {
+    let root = std::env::temp_dir().join(format!("herzian-migrate-{}", std::process::id()));
+    let old = root.join(super::OLD_IDENTIFIER);
+    std::fs::create_dir_all(&old).unwrap();
+    std::fs::write(old.join("folders.json"), "[]").unwrap();
+    let new = root.join("com.zashiron.herzian");
+    assert!(super::migrate_dir(&new));
+    assert!(new.join("folders.json").exists() && !old.exists());
+    assert!(!super::migrate_dir(&new));
+    let _ = std::fs::remove_dir_all(&root);
+  }
 }
