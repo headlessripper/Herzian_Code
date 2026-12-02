@@ -11,6 +11,7 @@ import asyncio
 import json
 import logging
 import threading
+import time
 
 from Core.config import setting
 
@@ -19,6 +20,7 @@ from .backend import Backend, RpcError
 HOST = setting("HERZIAN_HOST", "127.0.0.1", "Address the Herzian Code sidecar listens on (keep it local).")
 PORT = setting("HERZIAN_PORT", 7841, "Port the Herzian Code sidecar listens on.")
 WORKERS = setting("HERZIAN_RPC_WORKERS", 64, "Threads the sidecar answers calls on at once (each call gets its own).")
+FIRST_RUN_NOTICE_S = setting("HERZIAN_FIRST_RUN_NOTICE_S", 5.0, "Seconds the boot screen shows why a first-run model download failed before booting on.")
 MAX_MESSAGE_MB = setting("HERZIAN_RPC_MAX_MB", 300, "Largest message the sidecar takes, in MB (a pasted or dropped file travels as one).")
 
 log = logging.getLogger("alpha.code.server")
@@ -43,6 +45,7 @@ class Hub:
         self.conns: dict = {}                 # websocket -> {"app": bool, "sessions": set}
         self.backend: Backend | None = None   # None while the mind is still loading
         self.stage = "starting"
+        self.progress: dict | None = None       # a first-run download: {message, file, done, total, error}
 
     def emit(self, event: dict, session_id: str | None = None) -> None:
         """Called from any thread."""
@@ -85,7 +88,8 @@ async def _handle(ws, hub: Hub) -> None:
                 continue
             if method == "app.status":
                 await ws.send(json.dumps({"jsonrpc": "2.0", "id": rid,
-                                          "result": {"ready": hub.backend is not None, "stage": hub.stage}}))
+                                          "result": {"ready": hub.backend is not None, "stage": hub.stage,
+                                                     "progress": hub.progress}}))
                 continue
             backend = hub.backend
             if backend is None:
@@ -128,6 +132,15 @@ async def serve_async(host: str = HOST, port: int = PORT, backend=None, ready=No
     make = backend if callable(backend) and not isinstance(backend, Backend) else (lambda: backend or Backend())
 
     def boot() -> Backend:
+        from ..models.bundled import ensure_first_run, first_run_due
+        if first_run_due():                           # the first launch: the specialist models, once, with progress
+            def progress(p: dict) -> None:
+                hub.stage, hub.progress = p["message"], p
+                hub.emit({"type": "app.boot", "stage": hub.stage, "progress": p})
+            got = ensure_first_run(progress)
+            if got["failed"]:
+                time.sleep(float(FIRST_RUN_NOTICE_S))  # long enough to read why, then boot without it
+            hub.progress = None
         hub.stage = "loading Alpha's memory"
         hub.emit({"type": "app.boot", "stage": hub.stage})
         b = make()

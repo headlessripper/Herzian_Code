@@ -7,7 +7,7 @@ export type Route =
   | { view: "new" }
   | { view: "agents" | "memory" | "tools" | "models"; sessionId: string };
 export type PaneId = "terminal" | "changes" | "browser" | "files" | "tasks" | "sidechat";
-export type SettingsTab = "code" | "notifications" | "capabilities" | "alpha" | "customize" | "developer" | "environment" | "appearance";
+export type SettingsTab = "profile" | "code" | "notifications" | "capabilities" | "alpha" | "customize" | "developer" | "environment" | "appearance";
 export type BubblePanel = "pc" | "downloads" | "bridge" | "tasks";
 /** The side panels Nate can fold away: the sessions list, the pane dock, a canvas inspector. */
 export type Collapsible = "sidebar" | "dock" | "inspector";

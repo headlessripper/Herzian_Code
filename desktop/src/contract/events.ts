@@ -1,9 +1,9 @@
-import type { AgentGraph, BgTask, ContextState, Download, Mission, DevStatus, ModelDownload, RunStatus, RecordEntry, Profile, RouteInfo, SessionSummary, SettingValue, SideMessage, Turn } from "./types";
+import type { AgentGraph, BgTask, BootProgress, ContextState, Download, Mission, DevStatus, ModelDownload, RunStatus, RecordEntry, Profile, RouteInfo, SessionSummary, SettingValue, SideMessage, Turn } from "./types";
 
 /** Server -> client notifications: {"jsonrpc":"2.0","method":"event","params":AppEvent}. */
 export type AppEvent =
   | { type: "session.summary"; summary: SessionSummary }
-  | { type: "app.boot"; stage: string }
+  | { type: "app.boot"; stage: string; progress?: BootProgress }
   | { type: "app.ready" }
   | { type: "mission"; sessionId: string; mission: Mission }
   | { type: "route"; sessionId: string; route: RouteInfo }

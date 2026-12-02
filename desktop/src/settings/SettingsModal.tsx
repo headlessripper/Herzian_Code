@@ -11,9 +11,11 @@ import { CustomizeTab } from "./tabs/Customize";
 import { DeveloperTab } from "./tabs/Developer";
 import { EnvironmentTab } from "./tabs/Environment";
 import { NotificationsTab } from "./tabs/Notifications";
-import { YourAlphaTab } from "./tabs/YourAlpha";
+import { ProfileTab, YourAlphaTab } from "./tabs/YourAlpha";
+import { useProfile } from "@/store/profile";
 
 const TABS: [SettingsTab, string, IconName, string][] = [
+  ["profile", "Profile", "user", "Who you are to Herzian: your name, what it calls you, your avatar. Kept on this computer."],
   ["code", "Code", "terminal", "How Alpha works in your projects."],
   ["notifications", "Notifications", "bell", "When and how Alpha gets your attention."],
   ["capabilities", "Capabilities", "shield", "What Alpha may do on this PC. Learning can narrow these, never widen them."],
@@ -27,6 +29,7 @@ const TABS: [SettingsTab, string, IconName, string][] = [
 /** The settings overlay (Settings*.dc.html): six tabs on the left, the tab's sections on the right. */
 export function SettingsModal({ tab }: { tab: SettingsTab }) {
   const c = useBackend();
+  const me = useProfile(s => s.p);
   const set = useUi(s => s.set);
   const close = () => set({ settingsTab: null });
   useEffect(() => { void useSettings.getState().load(c); }, [c]);
@@ -50,7 +53,7 @@ export function SettingsModal({ tab }: { tab: SettingsTab }) {
             </button>
           ))}
           <div className="grow" />
-          <div className="muted" style={{ fontSize: 12, padding: "0 10px", lineHeight: 1.5 }}>{env.USER_NAME}<br />Settings sync to your account. Appearance stays on this computer.</div>
+          <div className="muted" style={{ fontSize: 12, padding: "0 10px", lineHeight: 1.5 }}>{me?.name || env.USER_NAME}<br />Settings sync to your account. Appearance stays on this computer.</div>
         </nav>
         <div className="mbody">
           <div className="mhead">
@@ -58,7 +61,7 @@ export function SettingsModal({ tab }: { tab: SettingsTab }) {
             <button type="button" className="ib" style={{ marginLeft: "auto" }} aria-label="Close settings" onClick={close}><Icon name="x" /></button>
           </div>
           <div className="mscroll">
-            {tab === "code" ? <CodeTab /> : tab === "notifications" ? <NotificationsTab /> : tab === "capabilities" ? <CapabilitiesTab />
+            {tab === "profile" ? <ProfileTab /> : tab === "code" ? <CodeTab /> : tab === "notifications" ? <NotificationsTab /> : tab === "capabilities" ? <CapabilitiesTab />
               : tab === "alpha" ? <YourAlphaTab /> : tab === "customize" ? <CustomizeTab /> : tab === "developer" ? <DeveloperTab />
               : tab === "environment" ? <EnvironmentTab /> : <AppearanceTab />}
           </div>

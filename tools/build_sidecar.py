@@ -109,10 +109,9 @@ def llama_stage() -> int:
 
 
 def bundled_stage() -> int:
-    """The models that ship with Herzian (see herzian/models/bundled.py): Needle 3's pinned engine and weights for
-    the router, and the chat specialist and embedding GGUFs. Fails the build when one is missing."""
+    """What ships in resources/models (see herzian/models/bundled.py): Needle 3's pinned engine and weights for the
+    router. The specialist GGUFs are not packed: the app downloads them on its first launch (pinned, checksummed)."""
     from herzian.models.bundled import CACTUS_LIB, NEEDLE
-    from tools.specialist_server import EMBED_MODEL, SPECIALIST_MODEL
     os.environ["CACTUS_TELEMETRY"] = "0"
     from cactus.agent import fetch                     # verified against Cactus's pinned checksums
     lib = fetch.fetch_library(dest_dir=fetch.engine_cache_dir())
@@ -121,12 +120,6 @@ def bundled_stage() -> int:
     os.makedirs(os.path.join(MODELS_OUT, "cactus"))
     shutil.copy2(lib, os.path.join(MODELS_OUT, "cactus", CACTUS_LIB))
     shutil.copy2(weights, os.path.join(MODELS_OUT, "cactus", NEEDLE))
-    dirs = [x if os.path.isabs(x) else os.path.normpath(os.path.join(ROOT, x)) for x in str(MODELS_DIRS).split(";") if x.strip()]
-    for name in (SPECIALIST_MODEL, EMBED_MODEL):
-        src = next((os.path.join(d, name) for d in dirs if os.path.isfile(os.path.join(d, name))), "")
-        if not src:
-            raise SystemExit(f"no {name} in {MODELS_DIRS}: run python -m tools.get_models")
-        shutil.copy2(src, os.path.join(MODELS_OUT, name))
     size = sum(os.path.getsize(os.path.join(r, f)) for r, _, fs in os.walk(MODELS_OUT) for f in fs)
     print(f"staged bundled models in {MODELS_OUT} ({size / 1e6:.0f} MB)")
     return size

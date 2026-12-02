@@ -280,3 +280,7 @@ export interface RouterRoleStatus {
     confidence?: number; cost?: number; suitability?: number; last?: RouteVerdict }>;
 }
 export type RouterStatus = Record<string, RouterRoleStatus | Record<string, unknown>>;
+
+/** A first-run model download, while the backend boots (herzian/models/bundled.py). */
+export interface BootProgress { message: string; file: string; done: number; total: number; error: string }
+export interface BootStatus { ready: boolean; stage: string; progress?: BootProgress | null }

@@ -1,4 +1,5 @@
-"""Download the specialist model files into models/ (they are not in git).
+"""Download the specialist models into models/ (they are not in git): the same pinned, checksummed files the
+installed app downloads on its first launch (herzian/models/bundled.py FIRST_RUN).
 
     .venv/Scripts/python -m tools.get_models
 """
@@ -8,20 +9,16 @@ import os
 
 from Core.paths import MODELS_DIR
 
-FILES = [("LiquidAI/LFM2.5-350M-GGUF", "LFM2.5-350M-Q8_0.gguf"),
-         ("Qwen/Qwen3-Embedding-0.6B-GGUF", "Qwen3-Embedding-0.6B-Q8_0.gguf")]
-
 
 def main() -> int:
-    os.environ.setdefault("HF_HUB_DISABLE_SYMLINKS_WARNING", "1")
-    from huggingface_hub import hf_hub_download
-    os.makedirs(MODELS_DIR, exist_ok=True)
-    for repo, name in FILES:
-        if os.path.isfile(os.path.join(MODELS_DIR, name)):
-            print("have", name)
+    from herzian.models.bundled import FIRST_RUN, fetch
+    for p in FIRST_RUN:
+        if os.path.isfile(os.path.join(MODELS_DIR, p.file)):
+            print("have", p.file)
             continue
-        print("downloading", name, flush=True)
-        hf_hub_download(repo, name, local_dir=MODELS_DIR)
+        print(f"downloading {p.file} ({p.size / 1e6:.0f} MB)", flush=True)
+        fetch(p, MODELS_DIR, lambda n, p=p: print(f"  {n * 100 // p.size}%", end="", flush=True))
+        print()
     return 0
 
 

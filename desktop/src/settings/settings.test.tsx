@@ -5,7 +5,7 @@ import { useSettings } from "@/store/settings";
 import { SETTINGS } from "./schema";
 import { settingsDefaults } from "../../mock/scenario";
 
-const TABS = ["Code", "Notifications", "Capabilities", "Your Alpha", "Customize", "Developer", "Environment", "Appearance"];
+const TABS = ["Profile", "Code", "Notifications", "Capabilities", "Your Alpha", "Customize", "Developer", "Environment", "Appearance"];
 
 async function openSettings(tab: "code" | "notifications" | "capabilities" | "alpha" | "customize" | "developer" | "environment" | "appearance" = "code") {
   renderApp();

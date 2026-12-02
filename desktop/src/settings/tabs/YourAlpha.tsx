@@ -59,7 +59,6 @@ export function YourAlphaTab() {
 
   return (
     <>
-      <YouSection />
       <Sec title="Instructions">
         <textarea className="box" rows={3} aria-label="Instructions" key={String(values[instr.key] ?? "")} defaultValue={String(values[instr.key] ?? "")}
           onBlur={e => { if (e.target.value !== values[instr.key]) change(instr, e.target.value); }} />
@@ -127,8 +126,8 @@ export function YourAlphaTab() {
 
 const COLORS = ["", "#c2410c", "#0f766e", "#4338ca", "#be185d", "#15803d", "#7c3aed"];
 
-/** You: the person's name, how Herzian addresses them, and the avatar's colour. Saved on blur. */
-function YouSection() {
+/** Settings > Profile: the person's name, how Herzian addresses them, the avatar's colour. Saved on blur. */
+export function ProfileTab() {
   const c = useBackend();
   const p = useProfile(s => s.p);
   const put = useProfile(s => s.put);
@@ -141,6 +140,7 @@ function YouSection() {
     </div>
   );
   return (
+    <>
     <Sec title="You">
       <div className="row" style={{ gap: 12, padding: "4px 0 8px" }}>
         <span className="me welcome-me" style={p.color ? { background: p.color } : undefined} aria-hidden>{p.initials}</span>
@@ -159,5 +159,11 @@ function YouSection() {
         </div>
       </div>
     </Sec>
+    <Sec title="Welcome">
+      <div className="sr"><span>Show the welcome screen again</span>
+        <button type="button" className="btn" onClick={() => void c.call("profile.set", { onboarded: false }).then(put).catch(() => {})}>Show it</button>
+      </div>
+    </Sec>
+    </>
   );
 }

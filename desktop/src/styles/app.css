@@ -691,3 +691,17 @@ html[data-density="compact"] .side { padding-top: 12px; }
 .welcome-me { width: 44px; height: 44px; font-size: 16px; flex: none; display: inline-grid; place-items: center; }
 .swatch { width: 22px; height: 22px; border-radius: 50%; border: 2px solid transparent; cursor: pointer; padding: 0; }
 .swatch.on { border-color: var(--text); }
+
+/* Boot screen: the backend is starting (and, on the first launch, downloading Herzian's models) */
+.boot { position: fixed; inset: 0; display: grid; place-items: center; background: var(--bg); color: var(--text); font-family: var(--sans); padding: 16px; }
+.boot-card { width: min(420px, 100%); display: flex; flex-direction: column; align-items: center; gap: 10px; text-align: center; }
+.boot-mark { width: 64px; height: 64px; border-radius: 16px; display: grid; place-items: center; color: var(--acc); background: var(--acc-bg); border: 1px solid var(--acc-line); }
+.boot-title { font-size: 18px; font-weight: 600; margin: 4px 0 0; }
+.boot-stage { font-size: 13px; color: var(--text-2); margin: 0; min-height: 1.4em; }
+.boot-bar { width: 100%; height: 8px; border-radius: 999px; background: var(--line); overflow: hidden; margin-top: 6px; }
+.boot-fill { height: 100%; background: var(--acc); border-radius: inherit; transition: width .25s ease; }
+.boot-fill.bad { background: var(--bad); }
+.boot-detail { font-size: 12px; color: var(--text-2); margin: 0; font-variant-numeric: tabular-nums; }
+.boot-note { font-size: 12px; color: var(--text-3); margin: 0; }
+.boot-error { font-size: 12px; color: var(--bad); margin: 0; word-break: break-word; }
+@media (prefers-reduced-motion: reduce) { .boot-fill { transition: none; } }

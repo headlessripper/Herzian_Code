@@ -65,7 +65,7 @@ export function Rail() {
       <button type="button" className="rbtn" aria-label="Help" onClick={() => ui.set({ overlay: "help" })}><Icon name="help" size={20} /></button>
       <button type="button" className={ui.settingsTab ? "rbtn on" : "rbtn"} aria-label="Settings" onClick={() => ui.set({ settingsTab: "code" })}><Icon name="settings" size={20} /></button>
       <button type="button" className="me" aria-label={`You: ${me?.name ?? ""}`} title={me?.name}
-        style={me?.color ? { background: me.color } : undefined} onClick={() => ui.set({ settingsTab: "alpha" })}>{me?.initials ?? ""}</button>
+        style={me?.color ? { background: me.color } : undefined} onClick={() => ui.set({ settingsTab: "profile" })}>{me?.initials ?? ""}</button>
     </nav>
   );
 }

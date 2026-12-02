@@ -1,11 +1,11 @@
-import type { AgentGraph, AgentProfileDef, AttachmentInfo, BgTask, Connector, CortexRef, DevConfig, DevKey, DevRequest, DevStatus, Download, EnvItem, FileChange, HfCard, HfFile, HfRepo, HfSort, Identity, Profile, ProfilePatch, MemGraph, MemNode, MindState, ModelDownload, ModelFolder, ModelTemplateInfo, RouteRequest, RouteResult, RouterStatus, MarketPlugin, ModelsOverview, PermissionChoice, PermissionMode, PluginView, PrState, ProviderModel, ProjectInfo, Proposal, RecordEntry, RunEstimate, RunSettings, RunStatus, Session, SessionStyle, SessionSummary, SettingValue, Settings, SideMessage, SkillInfo, SleepReport, SystemInfo, TermEntry, ToolNode, WhyStep } from "./types";
+import type { AgentGraph, BootStatus, AgentProfileDef, AttachmentInfo, BgTask, Connector, CortexRef, DevConfig, DevKey, DevRequest, DevStatus, Download, EnvItem, FileChange, HfCard, HfFile, HfRepo, HfSort, Identity, Profile, ProfilePatch, MemGraph, MemNode, MindState, ModelDownload, ModelFolder, ModelTemplateInfo, RouteRequest, RouteResult, RouterStatus, MarketPlugin, ModelsOverview, PermissionChoice, PermissionMode, PluginView, PrState, ProviderModel, ProjectInfo, Proposal, RecordEntry, RunEstimate, RunSettings, RunStatus, Session, SessionStyle, SessionSummary, SettingValue, Settings, SideMessage, SkillInfo, SleepReport, SystemInfo, TermEntry, ToolNode, WhyStep } from "./types";
 
 export type Empty = Record<string, never>;
 
 /** Method name -> [params, result]. `serve` must implement exactly these. */
 export interface Methods {
   /** Whether Alpha has finished booting (the sidecar answers this, and nothing else, while it loads). */
-  "app.status": [Empty, { ready: boolean; stage: string }];
+  "app.status": [Empty, BootStatus];
   "session.list": [Empty, { sessions: SessionSummary[]; proposals: Proposal[] }];
   "session.get": [{ id: string }, Session];
   "session.create": [{ objective: string; project: string; cortexId: string; mode: PermissionMode; constraints?: string[]; attachments?: string[] }, { id: string }];

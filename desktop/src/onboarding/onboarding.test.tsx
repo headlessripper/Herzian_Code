@@ -24,6 +24,29 @@ describe("first run", () => {
   });
 });
 
+describe("profile in settings", () => {
+  it("the avatar opens Settings > Profile, where your details change", async () => {
+    renderApp();
+    fireEvent.click(await screen.findByRole("button", { name: "You: Nate" }));
+    const dlg = await screen.findByRole("dialog", { name: "Settings" });
+    const nav = within(dlg).getByRole("navigation", { name: "Settings sections" });
+    expect(within(nav).getByRole("button", { name: /Profile/ }).getAttribute("aria-current")).toBe("page");
+    const set = spyOnCall("profile.set");
+    const name = await within(dlg).findByLabelText("Your name");
+    fireEvent.change(name, { target: { value: "Ikenna Great" } });
+    fireEvent.blur(name);
+    await waitFor(() => expect(set).toHaveBeenCalledWith({ patch: { name: "Ikenna Great" } }));
+  });
+
+  it("can show the welcome screen again", async () => {
+    renderApp();
+    fireEvent.click(await screen.findByRole("button", { name: "You: Nate" }));
+    const dlg = await screen.findByRole("dialog", { name: "Settings" });
+    fireEvent.click(await within(dlg).findByRole("button", { name: "Show it" }));
+    await screen.findByRole("dialog", { name: "Welcome to Herzian Code" });
+  });
+});
+
 describe("chat or work", () => {
   it("pinning Chat drops the mission and dock; Work brings them back", async () => {
     await openSession("csv");
