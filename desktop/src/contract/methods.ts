@@ -70,6 +70,7 @@ export interface Methods {
   "models.status": [Empty, RunStatus];
   "models.template": [{ path: string }, ModelTemplateInfo];
   "router.status": [Empty, RouterStatus];
+  "router.interaction": [Empty, { mode: string; ready: boolean; embedder: string; examples: number; tuned: boolean; error: string; specialists: Record<string, string> }];
   "router.route": [{ request: RouteRequest }, RouteResult];
   "models.settings": [{ path: string; patch?: Partial<RunSettings>; reset?: boolean }, RunSettings];
   "models.estimate": [{ path: string; settings?: Partial<RunSettings> }, RunEstimate];

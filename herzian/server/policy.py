@@ -61,7 +61,7 @@ def best_cortex(record: dict, agent: str, candidates: list[str], min_trials: int
     scored = [((w + 1) / (n + 2), cid) for cid, (w, n) in rows.items() if cid in candidates and n >= min_trials]
     return max(scored)[1] if scored else None
 INSTALL_TOOLS = {"pip_install", "npm_install"}
-SPECIALIST_TOOLS = {"delegate", "spawn_subagent", "deploy_agent", "agent_status", "wait_agent", "stop_agent"}
+SPECIALIST_TOOLS = {"delegate", "spawn_subagent", "deploy_agent", "agent_status", "wait_agent", "stop_agent", "task_graph"}
 
 _UNITS = {"step": "steps", "steps": "steps", "token": "tokens", "tokens": "tokens", "tok": "tokens",
           "min": "minutes", "mins": "minutes", "minute": "minutes", "minutes": "minutes", "m": "minutes"}

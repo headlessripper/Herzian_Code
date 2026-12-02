@@ -24,6 +24,7 @@ LLAMA_DIR = setting("ALPHA_SIDECAR_LLAMA_DIR", os.path.join("tools", "llama.cpp"
 
 OUT = os.path.join(ROOT, "desktop", "src-tauri", "sidecar")
 LLAMA_OUT = os.path.join(ROOT, "desktop", "src-tauri", "llama")
+MODELS_OUT = os.path.join(ROOT, "desktop", "src-tauri", "models")      # resources/models once installed
 # What llama-server needs: itself, llama.cpp's libraries, every ggml backend (CPU variants, CUDA) and the CUDA runtime.
 LLAMA_KEEP = ("llama-server.exe", "llama-server-impl.dll", "llama-common.dll", "llama.dll", "mtmd.dll", "libomp.dll",
               "cudart64_12.dll", "cublas64_12.dll", "cublasLt64_12.dll", "LICENSE-LLVM-OpenMP")
@@ -65,7 +66,9 @@ EXCLUDE = ["torch", "torchvision", "torchaudio", "transformers", "sentence_trans
            "matplotlib", "IPython", "jupyter", "notebook", "pytest", "scipy", "sklearn", "pandas", "PyQt5", "tkinter",
            # voice (Language_Drive's speech organs): the backend never loads them
            "av", "ctranslate2", "onnxruntime", "faster_whisper", "sounddevice", "soundfile", "pyttsx3", "kokoro",
-           "PIL", "hf_xet", "huggingface_hub", "pydantic", "pydantic_core"]
+           "PIL", "hf_xet",           # huggingface_hub stays: Cactus imports it before reading its bundled-file overrides
+           # Cactus's training, MLX and CLI parts: the router only embeds and classifies
+           "cactus.model", "cactus.mlx", "cactus.cli", "cactus.playground", "cactus.environments", "jax", "optax", "flax"]
 MODEL_FILES = ["config.json", "model.safetensors", "tokenizer.json", "tokenizer_config.json", "special_tokens_map.json",
                "vocab.txt", "modules.json", "sentence_bert_config.json", "config_sentence_transformers.json",
                os.path.join("1_Pooling", "config.json")]
@@ -105,9 +108,34 @@ def llama_stage() -> int:
     return size
 
 
+def bundled_stage() -> int:
+    """The models that ship with Herzian (see herzian/models/bundled.py): Needle 3's pinned engine and weights for
+    the router, and the chat specialist and embedding GGUFs. Fails the build when one is missing."""
+    from herzian.models.bundled import CACTUS_LIB, NEEDLE
+    from tools.specialist_server import EMBED_MODEL, SPECIALIST_MODEL
+    os.environ["CACTUS_TELEMETRY"] = "0"
+    from cactus.agent import fetch                     # verified against Cactus's pinned checksums
+    lib = fetch.fetch_library(dest_dir=fetch.engine_cache_dir())
+    weights = fetch.fetch_weights(3)
+    shutil.rmtree(MODELS_OUT, ignore_errors=True)
+    os.makedirs(os.path.join(MODELS_OUT, "cactus"))
+    shutil.copy2(lib, os.path.join(MODELS_OUT, "cactus", CACTUS_LIB))
+    shutil.copy2(weights, os.path.join(MODELS_OUT, "cactus", NEEDLE))
+    dirs = [x if os.path.isabs(x) else os.path.normpath(os.path.join(ROOT, x)) for x in str(MODELS_DIRS).split(";") if x.strip()]
+    for name in (SPECIALIST_MODEL, EMBED_MODEL):
+        src = next((os.path.join(d, name) for d in dirs if os.path.isfile(os.path.join(d, name))), "")
+        if not src:
+            raise SystemExit(f"no {name} in {MODELS_DIRS}: run python -m tools.get_models")
+        shutil.copy2(src, os.path.join(MODELS_OUT, name))
+    size = sum(os.path.getsize(os.path.join(r, f)) for r, _, fs in os.walk(MODELS_OUT) for f in fs)
+    print(f"staged bundled models in {MODELS_OUT} ({size / 1e6:.0f} MB)")
+    return size
+
+
 def main() -> int:
     os.makedirs(WORK, exist_ok=True)
     llama_stage()
+    bundled_stage()
     if "--llama-only" in sys.argv:
         return 0
     model = model_stage()
@@ -125,6 +153,10 @@ def main() -> int:
         args += ["--collect-submodules", p]
     # the OS credential store (API keys, the Hugging Face token): keyring finds its Windows backend by entry point
     args += ["--collect-submodules", "keyring", "--copy-metadata", "keyring", "--hidden-import", "keyring.backends.Windows"]
+    # Needle 3 (the router) runs in-process through Cactus; the specialist servers' command line comes from tools/
+    args += ["--collect-submodules", "cactus.agent", "--hidden-import", "cactus", "--hidden-import", "cactus._telemetry",
+             "--hidden-import", "tools.specialist_server", "--hidden-import", "pydantic", "--hidden-import", "pydantic_core",
+             "--hidden-import", "huggingface_hub"]
     for m in EXCLUDE:
         args += ["--exclude-module", m]
     for p in PACKAGES:

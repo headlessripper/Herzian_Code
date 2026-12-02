@@ -19,7 +19,7 @@ from ..contract import new_id, now
 from ..core.internal import CortexInternal, NoInternal
 from ..core.process import Mind
 from ..instruments import keys
-from ..instruments.agents import (AGENT_MAX_STEPS, PRESET_AGENTS, READ, SUBAGENTS_MAX, AgentProfile, SubagentPool,
+from ..instruments.agents import (AGENT_MAX_STEPS, PRESET_AGENTS, READ, SUBAGENTS_MAX, AgentProfile, Record, SubagentPool,
                                   empty_agents, tools_from)
 from ..instruments.cortex import PRESETS, CortexError, OpenAICortex, make_cortex
 from ..instruments.mcp import MCPClient, MCPServerConfig
@@ -119,7 +119,7 @@ class Backend:
         self.verify_calibration = Calibration(self._p("verify_calibration.json"))   # what audits taught
         from ..instruments.autoperm import Learned
         self.auto_learned = Learned(self._p("auto_permissions.json"))              # what the person's answers taught auto mode
-        self.router = Router(cache_dir=self._p("router"))       # Needle 3 loads in warm(); rules until then
+        self.router = Router(cache_dir=self._p("router"))       # Needle 3 (bundled) loads in warm(); rules until then
         from ..models import build_models
         self.models = build_models(self.home, internal=self.internal,
                                    needle=lambda: self.router._vote.embedder if self.router._vote is not None else None,
@@ -135,6 +135,7 @@ class Backend:
         self.instruments.register("forge", "forge", lambda: self.forge.approved(), description="tools Herzian made and you approved")
         self.plugins = PluginStore(self.home)
         self.custom_agents: list[dict] = load_json(self._p("agents.json"), [])
+        self.agent_record = Record(self._p("agent_record.json"))      # how each agent did on each kind of job
         self._agent_emit: dict[str, float] = {}
         self.specialists: dict = load_json(self._p("specialists.json"), {})
         self.sleep_log: dict = load_json(self._p("sleep.json"), {})
@@ -582,6 +583,9 @@ class Backend:
         threading.Thread(target=sysinfo.toolchain, name="toolchain", daemon=True).start()
         getattr(self.mind.lessons.embedder, "warm", lambda: None)()
         threading.Thread(target=self.router.warm, name="router", daemon=True).start()
+        from ..models.bundled import SpecialistServers
+        self.specialists = SpecialistServers()          # the bundled summarizer/reviewer and code-search embedder
+        threading.Thread(target=self.specialists.start, name="specialists", daemon=True).start()
         self.engine.start()
         self.engine.ready.wait()
         self._clock = threading.Thread(target=self._sleep_clock, name="alpha-sleep", daemon=True)
@@ -1154,8 +1158,28 @@ class Backend:
 
     def session_pool(self, s) -> SubagentPool:
         if getattr(s, "pool", None) is None:
-            s.pool = SubagentPool(int(self.settings.get("code.subagentsMax") or SUBAGENTS_MAX))
+            s.pool = SubagentPool(int(self.settings.get("code.subagentsMax") or SUBAGENTS_MAX), self.agent_record,
+                                  on_finish=self.agent_finished)
         return s.pool
+
+    def agent_finished(self, run) -> None:
+        """An agent's job is over: the ontology keeps who did what and how it went, beside the harness's self-index."""
+        onto = self.mind.ontology
+        if onto is None:
+            return
+        try:
+            from ..instruments.agents import kind_of
+            onto.add(f"task:{run.id}", "herzian.Task", "herzian", {"objective": run.objective[:300], "state": run.state,
+                     "kind": kind_of(run.objective), "merge": run.merge[:200], "after": list(run.after)}, source="lived")
+            if onto.get(f"agent:{run.profile.id}", "herzian") is None:
+                onto.add(f"agent:{run.profile.id}", "herzian.Agent", "herzian", {"description": run.profile.description[:200]})
+            onto.relate(f"agent:{run.profile.id}", "worked_on" if run.state == "done" else "failed_at", f"task:{run.id}",
+                        "herzian", source="lived", strict=False)
+            for a in run.after:
+                if onto.get(f"task:{a}", "herzian") is not None:
+                    onto.relate(f"task:{run.id}", "depends_on", f"task:{a}", "herzian", source="lived", strict=False)
+        except Exception:
+            pass
 
     def agent_step(self, s, run) -> None:
         """An agent took a step: the Agents canvas and the bubble's Tasks follow it live (at most 4 updates a second)."""
@@ -1191,11 +1215,13 @@ class Backend:
                            "track": [r.step, r.profile.max_steps],
                            "state": {"running": "running", "done": "done", "stopped": "resting"}.get(r.state, "failed"),
                            "spawnedBy": r.spawned_by, "tools": r.profile.tools, "result": (r.result or "")[:1200],
-                           "log": r.log[-12:], "profile": r.profile.id, "kind": "run"})
+                           "log": r.log[-12:], "profile": r.profile.id, "kind": "run", "after": list(r.after),
+                           "verified": r.verified[:600], "merge": r.merge[:300], "redo": r.redo, "task": r.state})
         for a in self.agent_profiles():
+            done, total = self.agent_record.rate(a.id)
             agents.append({"id": a.id, "role": a.role, "cortex": a.cortex or s.cortex_id, "objective": a.description,
                            "step": 0, "maxSteps": a.max_steps, "track": [0, 0], "state": "resting", "tools": a.tools,
-                           "jobs": jobs.get(a.id, 0), "kind": self._agent_kind(a.id)})
+                           "jobs": jobs.get(a.id, 0), "kind": self._agent_kind(a.id), "record": [done, total]})
         entries = [{**e, "writtenBy": e["by"], "readBy": ["alpha"]} for e in s.record]
         return {"agents": agents, "entries": entries}
 
@@ -1525,6 +1551,11 @@ class Backend:
     def m_router_status(self):
         """The orchestration router: what serves each role, the ranking by judged record, every backend."""
         return self.models.status()
+
+    def m_router_interaction(self):
+        """The chat-vs-work router (Needle 3) and the bundled specialist servers: what loaded, and why not."""
+        sp = getattr(self, "specialists", None)
+        return {**self.router.state(), "specialists": dict(sp.status) if sp is not None else {}}
 
     def m_router_route(self, request):
         """Classify a request, serve it with the best backend for what it needs, judge the result."""

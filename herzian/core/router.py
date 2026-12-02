@@ -144,9 +144,10 @@ class NeedleEmbedder:
     """Needle 3 through Cactus, loaded once, in-process, CPU. Telemetry off."""
 
     def __init__(self, weights: str = ""):
-        os.environ["CACTUS_TELEMETRY"] = "0"
+        from ..models.bundled import use_bundled_cactus
+        use_bundled_cactus()                            # the installer's engine and weights: nothing is downloaded
         os.environ.setdefault("HF_HUB_DISABLE_SYMLINKS_WARNING", "1")
-        import cactus                                   # optional dependency: cactus-compute
+        import cactus                                   # cactus-compute (bundled)
         self._lock = threading.Lock()
         self.agent = cactus.Cactus(tools=[], weights=weights or NEEDLE_WEIGHTS or None, stateless=True)
         self.model_id = "needle3" + (":" + os.path.basename(weights or NEEDLE_WEIGHTS) if (weights or NEEDLE_WEIGHTS) else "")
@@ -247,7 +248,15 @@ class Router:
                 self._clf = NeedleClassifier(NEEDLE_ROUTER_WEIGHTS)
             except Exception as e:
                 self.error = f"tuned router: {type(e).__name__}: {e}"
-        self._voter()
+        if self._voter() is None and self.mode == "auto":
+            import logging
+            logging.getLogger("alpha.code.router").warning("Needle 3 did not load; routing by rules only: %s", self.error)
+
+    def state(self) -> dict:
+        """What the chat-vs-work router is running on, for the status page and the logs."""
+        v = self._vote
+        return {"mode": self.mode, "ready": v is not None, "embedder": getattr(getattr(v, "embedder", None), "model_id", "") if v else "",
+                "examples": len(v.data) if v else 0, "tuned": self._clf is not None, "error": self.error}
 
     def _voter(self) -> EmbeddingVote | None:
         if self.mode != "auto":
@@ -257,7 +266,7 @@ class Router:
                 self._tried = True
                 try:
                     self._vote = EmbeddingVote(self._embedder or NeedleEmbedder(), self.cache_dir)
-                except Exception as e:                # no cactus-compute, no weights, no network: rules only
+                except Exception as e:                # a broken install: rules only, and the status says why
                     self.error = f"{type(e).__name__}: {e}"
             return self._vote
 

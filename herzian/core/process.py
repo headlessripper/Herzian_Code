@@ -51,6 +51,7 @@ from ..ontology import Ontology
 
 BUDGET_TOKENS = setting("HERZIAN_BUDGET_TOKENS", 12000, "Tokens (prompt + completion) one objective may spend.")
 MAX_STEPS = setting("HERZIAN_MAX_STEPS", 8, "Cortex calls one objective may make.")
+DELEGATE_WAIT_S = setting("HERZIAN_DELEGATE_WAIT_S", 120.0, "Seconds delegate/spawn_subagent wait for a helper before handing back its run id so the lead keeps working.")
 REPEAT_FAIL_WARN = setting("HERZIAN_REPEAT_FAIL_WARN", 2, "Times one error may come back before Alpha is told to change approach.")
 REPEAT_FAIL_LIMIT = setting("HERZIAN_REPEAT_FAIL_LIMIT", 4, "Times one error may come back before the run stops and says it is stuck.")
 MEMORY_CHARS = setting("HERZIAN_MEMORY_CHARS", 1200, "Characters of recalled memory shown to the cortex.")
@@ -331,8 +332,39 @@ class ObjectiveProcess:
             self._pool = pool
             return pool
 
-        def list_agents():
-            return "\n".join(f"{a.id}: {a.role} - {a.description}" for a in _profiles() if not a.empty)
+        futs = self.__dict__.setdefault("_agent_futs", {})
+
+        def _record():
+            return getattr(_pool(), "record", None)
+
+        def list_agents(objective=""):
+            rec = _record()
+            rows = []
+            for a in _profiles():
+                if a.empty:
+                    continue
+                done, total = rec.rate(a.id, objective) if rec is not None else (0, 0)
+                rows.append(((done + 1) / (total + 2), f"{a.id}: {a.role} - {a.description}" + (f" [{done}/{total} done" + (" on jobs like this]" if objective else "]") if total else "")))
+            if objective:                                 # the best record on this kind of job first
+                rows.sort(key=lambda r: -r[0])
+            return "\n".join(r[1] for r in rows)
+
+        def _finish(r, label):
+            self.usage.add(r.usage)
+            futs.pop(r.id, None)
+            return f"{label} {r.state}: {r.result}"
+
+        def _await(r, fut, label):
+            """Wait a while for a helper; if it is still going, hand back its run id so the lead keeps working."""
+            try:
+                fut.result(timeout=max(0.0, float(DELEGATE_WAIT_S)))
+            except Exception:
+                pass
+            if fut.done():
+                return _finish(r, label)
+            futs[r.id] = fut
+            return (f"{label} is still working as {r.id}. Keep working; agent_status shows how it is doing and "
+                    f"wait_agent {r.id} collects its report.")
 
         def delegate(agent, objective):
             prof = next((a for a in _profiles() if a.id == agent or a.role == agent), None)
@@ -345,13 +377,14 @@ class ObjectiveProcess:
                 r, fut = _pool().spawn(objective, cortex, self.ctx, profile=prof, on_step=getattr(self, "on_agent_step", None))
             except RuntimeError as e:
                 return f"error: {e}"
-            fut.result()
-            self.usage.add(r.usage)
-            if self.self_model is not None:
-                self.self_model.record("", "agent:" + agent, r.state == "done")
-            if getattr(self, "on_specialist", None):
-                self.on_specialist(agent, cid, r.state == "done")
-            return f"{agent} {r.state}: {r.result}"
+
+            def _learn(f, r=r):
+                if self.self_model is not None:
+                    self.self_model.record("", "agent:" + agent, r.state == "done")
+                if getattr(self, "on_specialist", None):
+                    self.on_specialist(agent, cid, r.state == "done")
+            fut.add_done_callback(_learn)
+            return _await(r, fut, agent)
 
         def spawn_subagent(objective, tools=""):
             names = [t.strip() for t in tools.split(",") if t.strip()] or None
@@ -359,12 +392,24 @@ class ObjectiveProcess:
                 run, fut = _pool().spawn(objective, self.cortex, self.ctx, names, on_step=getattr(self, "on_agent_step", None))
             except RuntimeError as e:
                 return f"error: {e}"
-            fut.result()
-            self.usage.add(run.usage)
-            return f"subagent {run.id} {run.state}: {run.result}"
+            return _await(run, fut, f"subagent {run.id}")
+
+        def task_graph():
+            g = _pool().graph()
+            if not g:
+                return "No agent jobs yet."
+            out = []
+            for t in g:
+                line = f"{t['id']} ({t['role']}) {t['state']}" + (f", after {', '.join(t['after'])}" if t["after"] else "")
+                line += f": {t['objective'][:120]}"
+                if t["merge"]:
+                    line += f"\n  change: {t['merge'][:200]}"
+                if t["redo"]:
+                    line += f"\n  re-run {t['redo']}x after a conflict"
+                out.append(line)
+            return "\n".join(out)
 
         # Alpha's hands on its team: deploy an agent and keep working, look in on it, wait for its report, stop it.
-        futs = self.__dict__.setdefault("_agent_futs", {})
 
         def _run_line(r):
             last = (r.result or r.last or "").strip().replace("\n", " ")
@@ -452,7 +497,7 @@ class ObjectiveProcess:
                  agent_status=agent_status, wait_agent=wait_agent, stop_agent=stop_agent, use_skill=use_skill, read_skill_file=read_skill_file)
         h.update(ask_user=ask_user, recall=recall, note_decision=note_decision, note_constraint=note_constraint,
                  predict_effects=predict_effects, check_criteria=check_criteria, knowledge=knowledge, code_search=code_search, list_agents=list_agents,
-                 delegate=delegate, spawn_subagent=spawn_subagent)
+                 delegate=delegate, spawn_subagent=spawn_subagent, task_graph=task_graph)
 
     # ---- the tool loop ---------------------------------------------------------------
     def _loop(self, msgs: list[dict], step_cap: int) -> None:

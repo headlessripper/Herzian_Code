@@ -375,6 +375,8 @@ export function createMockBackend(opts: MockOptions = {}): MockBackend {
           extractive: { calls: 3, fails: 0, ms: 4, model: "", judged: 3, quality: 0.55, confidence: 0.9, cost: 0, suitability: 0.6 } } },
       review: { order: ["specialist", "reasoner", "internal", "none"], serving: null, ranked: ["internal"], stats: {} },
     }),
+    "router.interaction": () => ({ mode: "auto", ready: true, embedder: "needle3", examples: 120, tuned: false, error: "",
+      specialists: { chat: "started", embed: "started" } }),
     "router.route": p => ({ need: { role: "summarize", capability: "text", modality: "text", difficulty: "easy", reason: "a summary was asked for" },
       result: String(p.request.text ?? "").trim().slice(0, 80), backend: "extractive", verdict: { quality: 0.55, confidence: 0.9, cost: 0, suitability: 0.6, notes: "" } }),
     "models.folder": p => {

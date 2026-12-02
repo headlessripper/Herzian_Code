@@ -114,6 +114,10 @@ export interface Agent {
   track: [number, number]; state: AgentState; spawnedBy?: string; tools: string[]; keeps?: string; jobs?: number;
   /** alpha, a live run, or a profile that can be deployed (preset, the person's own, or from a plugin). */
   kind?: "alpha" | "run" | "preset" | "custom" | "plugin"; result?: string; log?: string[]; profile?: string;
+  /** Task graph (live runs): run ids it waits for, the check of its change, how the change came back, re-runs after a conflict. */
+  after?: string[]; verified?: string; merge?: string; redo?: number;
+  /** A profile's record: [done, total] jobs. */
+  record?: [number, number];
 }
 export interface AgentProfileDef { id?: string; role: string; description: string; tools: string[]; maxSteps?: number; cortex?: string; prompt?: string; kind?: string }
 export type SharedEntry = RecordEntry & { writtenBy: string; readBy: string[] };

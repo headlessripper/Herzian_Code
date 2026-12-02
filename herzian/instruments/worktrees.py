@@ -58,22 +58,63 @@ def patch_of(path: str, base_tree: str) -> str:
     return _git(path, "diff", "--cached", "--binary", base_tree)
 
 
+def changed(path: str, base_tree: str) -> list[str]:
+    """Files the agent changed in its worktree, relative to it."""
+    _git(path, "add", "-A")
+    return [f for f in _git(path, "diff", "--cached", "--name-only", base_tree).splitlines() if f.strip()]
+
+
 def merge_back(root: str, path: str, base_tree: str) -> tuple[bool, str, str]:
-    """Apply the agent's change to the lead's workspace. Returns (merged, message, patch)."""
+    """Apply the agent's change to the lead's workspace. Returns (merged, message, patch). A change that does not
+    apply leaves the lead's files and index exactly as they were (a failed three-way apply would leave conflict
+    markers, so the touched files are restored)."""
     patch = patch_of(path, base_tree)
     if not patch.strip():
         return True, "no file changes", ""
-    files = sorted({l[6:] for l in patch.splitlines() if l.startswith("+++ b/")})
-    try:
-        _git(root, "apply", "--3way", "--whitespace=nowarn", "-", input=patch)
+    files = sorted({l[6:] for l in patch.splitlines() if l.startswith("+++ b/")} |
+                   {l[6:] for l in patch.splitlines() if l.startswith("--- a/")})
+    try:                                                  # applies cleanly: no merge needed
+        _git(root, "apply", "--check", "--whitespace=nowarn", "-", input=patch)
+        _git(root, "apply", "--whitespace=nowarn", "-", input=patch)
         return True, "merged " + ", ".join(files[:12]) + (" …" if len(files) > 12 else ""), patch
     except RuntimeError:
         pass
+    saved = {}
+    for rel in files:
+        full = os.path.join(root, rel)
+        try:
+            with open(full, "rb") as f:
+                saved[rel] = f.read()
+        except OSError:
+            saved[rel] = None
+    index = os.path.join(_git(root, "rev-parse", "--git-dir").strip(), "index")
+    index = index if os.path.isabs(index) else os.path.join(root, index)
     try:
-        _git(root, "apply", "--whitespace=nowarn", "-", input=patch)
-        return True, "merged " + ", ".join(files[:12]), patch
+        with open(index, "rb") as f:
+            saved_index = f.read()
+    except OSError:
+        saved_index = None
+    try:
+        _git(root, "apply", "--3way", "--whitespace=nowarn", "-", input=patch)
+        _git(root, "reset", "-q", "--", *files, check=False)   # merged into the files; leave the index as it was
+        if saved_index is not None:
+            with open(index, "wb") as f:
+                f.write(saved_index)
+        return True, "merged " + ", ".join(files[:12]) + (" …" if len(files) > 12 else ""), patch
     except RuntimeError as e:
-        return False, f"conflict merging {', '.join(files[:6])}: {e}", patch
+        for rel, data in saved.items():                   # put the lead's files back exactly
+            full = os.path.join(root, rel)
+            if data is None:
+                if os.path.exists(full):
+                    os.remove(full)
+            else:
+                os.makedirs(os.path.dirname(full) or ".", exist_ok=True)
+                with open(full, "wb") as f:
+                    f.write(data)
+        if saved_index is not None:
+            with open(index, "wb") as f:
+                f.write(saved_index)
+        return False, f"conflict merging {', '.join(files[:6])}: {str(e)[:300]}", patch
 
 
 def remove(root: str, path: str) -> None:
