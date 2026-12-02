@@ -58,8 +58,12 @@ state/.alpha.lock
 library/*
 !library/.gitkeep
 
-# The llama.cpp server binaries stay local (.env.local is committed, by choice: private repo)
+# The llama.cpp server binaries stay local
 tools/llama.cpp/
+
+# Secrets and per-machine values stay on the machine (API keys live here, never in .env)
+.env.local
+.env.secrets
 
 # Phase 7.6b: borrowed dialogue corpora (third-party licences) stay local
 data/
