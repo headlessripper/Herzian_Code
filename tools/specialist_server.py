@@ -26,6 +26,16 @@ SPECIALIST_CONTEXT = setting("HERZIAN_SPECIALIST_CONTEXT", 8192, "Context window
 EMBED_MODEL = setting("HERZIAN_EMBED_MODEL", "Qwen3-Embedding-0.6B-Q8_0.gguf", "GGUF (in models/) the embedding server loads.")
 EMBED_PORT = setting("HERZIAN_EMBED_PORT", 8082, "Port of the embedding server.")
 EMBED_CONTEXT = setting("HERZIAN_EMBED_CONTEXT", 2048, "Context window of the embedding server.")
+VISION_MODEL = setting("HERZIAN_VISION_MODEL", "LFM2-VL-450M-Q8_0.gguf",
+                       "GGUF (in models/) the vision specialist loads: a small model that reads screenshots and photos.")
+VISION_MMPROJ = setting("HERZIAN_VISION_MMPROJ", "mmproj-LFM2-VL-450M-Q8_0.gguf", "The vision specialist's image encoder (mmproj GGUF).")
+VISION_PORT = setting("HERZIAN_VISION_PORT", 8083, "Port of the vision specialist server.")
+VISION_CONTEXT = setting("HERZIAN_VISION_CONTEXT", 4096, "Context window of the vision specialist server.")
+REASONER_MODEL = setting("HERZIAN_REASONER_MODEL", "LFM2.5-1.2B-Thinking-Q4_K_M.gguf",
+                         "GGUF (in models/) the reasoning specialist loads: a small thinking model for second opinions.")
+REASONER_PORT = setting("HERZIAN_REASONER_PORT", 8084, "Port of the reasoning specialist server.")
+REASONER_CONTEXT = setting("HERZIAN_REASONER_CONTEXT", 16384,
+                           "Context window of the reasoning specialist server (context given + its thinking + answer).")
 GPU_MARGIN_MB = setting("HERZIAN_SPECIALIST_GPU_MARGIN_MB", 768,
                         "VRAM (MB) left free for the cortex's cache when deciding to put a specialist on the GPU.")
 
@@ -51,14 +61,18 @@ def gpu_layers_for(model_path: str, free_mb: int) -> int:
     return 99 if free_mb - int(GPU_MARGIN_MB) >= need else 0
 
 
-def build_command(role: str, exe: str, model: str, ngl: int, api_key: str = "") -> list[str]:
-    port, ctx = (EMBED_PORT, EMBED_CONTEXT) if role == "embed" else (SPECIALIST_PORT, SPECIALIST_CONTEXT)
+def build_command(role: str, exe: str, model: str, ngl: int, api_key: str = "", mmproj: str = "") -> list[str]:
+    port, ctx = {"embed": (EMBED_PORT, EMBED_CONTEXT), "vision": (VISION_PORT, VISION_CONTEXT),
+                 "reasoner": (REASONER_PORT, REASONER_CONTEXT)}.get(
+        role, (SPECIALIST_PORT, SPECIALIST_CONTEXT))
     cmd = [exe, "-m", model, "--host", "127.0.0.1", "--port", str(port), "-c", str(ctx), "-ngl", str(ngl),
            "--parallel", "2", "--alias", os.path.basename(model)]
     if role == "embed":
         cmd += ["--embedding", "--pooling", "last"]
     else:
         cmd += ["--jinja"]
+    if role == "vision" and mmproj:
+        cmd += ["--mmproj", mmproj]
     if api_key:
         cmd += ["--api-key", api_key]
     return cmd

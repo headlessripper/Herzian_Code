@@ -15,6 +15,15 @@ HEALTH_TTL_S = setting("HERZIAN_MODELS_HEALTH_TTL_S", 30.0, "Seconds a specialis
 SPECIALIST_TIMEOUT_S = setting("HERZIAN_SPECIALIST_TIMEOUT_S", 60.0, "Seconds one specialist model call may take.")
 
 
+
+def strip_thoughts(text: str) -> str:
+    """A reply without a thinking model's <think> block (closed, or cut off by the token limit)."""
+    import re
+    text = re.sub(r"<think>.*?</think>", "", text, flags=re.S)
+    if "<think>" in text:
+        text = text.split("<think>", 1)[0]
+    return text.strip()
+
 class Backend:
     name = "?"
     can: tuple[str, ...] = ()
@@ -88,7 +97,7 @@ class ServerBackend(_Checked):
         r = httpx.post(self.url + "/v1/chat/completions", json=body, headers=self._headers(), timeout=float(SPECIALIST_TIMEOUT_S))
         r.raise_for_status()
         msg = r.json()["choices"][0]["message"]
-        return (msg.get("content") or "").strip()
+        return strip_thoughts(msg.get("content") or "")
 
     def embed(self, texts: list[str]) -> list[list[float]]:
         import httpx
@@ -101,7 +110,7 @@ class ServerBackend(_Checked):
 
 class InternalBackend(Backend):
     """The pinned internal model (core/internal.py), usually the same llama-server as the cortex."""
-    name, can, where = "internal", ("complete",), "gpu"
+    name, can, where = "internal", ("complete", "reason"), "gpu"     # the cortex itself thinks hard steps through
 
     def __init__(self, get_internal):
         self._get = get_internal                     # a function: the internal model may come up later

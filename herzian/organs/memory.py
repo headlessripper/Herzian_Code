@@ -145,6 +145,14 @@ class Episode:
 
 
 class EpisodeStore:
+    def forget(self, eid: str) -> None:
+        """Erase an episode for good."""
+        before = len(self.episodes)
+        self.episodes = [e for e in self.episodes if e.id != eid]
+        if len(self.episodes) == before:
+            raise KeyError(eid)
+        save_json(self.path, [asdict(e) for e in self.episodes])
+
     def __init__(self, path: str, embedder=None):
         self.path = path
         self.embedder = embedder or default_embedder()

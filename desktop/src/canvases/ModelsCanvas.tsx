@@ -1,8 +1,8 @@
 import { useTick } from "@/lib/refresh";
 import { useAutosave, usePersisted } from "@/lib/persist";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { HfCard, HfFile, HfRepo, HfSort, LocalModel, ModelDownload, ModelsOverview, RouterRoleStatus, RouterStatus, RunEstimate, RunSettings, RunStatus } from "@/contract/types";
-import { Icon } from "@/lib/icons";
+import type { GpuStatus, HfCard, HfFile, HfRepo, HfSort, LocalModel, ModelDownload, ModelsOverview, RouterRoleStatus, RouterStatus, RunEstimate, RunSettings, RunStatus } from "@/contract/types";
+import { Icon, type IconName } from "@/lib/icons";
 import { Markdown } from "@/lib/markdown";
 import { openUrl, pickFolder } from "@/native/tauri";
 import { useUi } from "@/store/ui";
@@ -552,7 +552,34 @@ function ModelDetail({ repo, vram, fits, downloads, act, onClose, onLocal }: {
   );
 }
 
+type LogChannel = "llama" | "network" | "specialists" | "app";
+const LOGS: [LogChannel, string, string][] = [
+  ["llama", "llama-server", "Nothing yet. Load a model to see llama-server's output here."],
+  ["network", "Network", "No network traffic yet. Every request the backend makes (models, APIs, downloads) and each app connection shows here."],
+  ["specialists", "Specialists", "No specialist output yet. The chat, code-search, vision and reasoning servers write here as they start and run."],
+  ["app", "Everything else", "Nothing logged yet. The backend's own logs, stdout and stderr show here."],
+];
+
+/** The Models page's logs: llama-server (the cortex), the network, the specialist servers, and everything else. */
 function ServerLog({ st }: { st: RunStatus }) {
+  const [ch, setCh] = usePersisted<LogChannel>("models.logTab", "llama");
+  const [follow, setFollow] = useState(true);
+  return (
+    <div className="col models-col" style={{ height: "100%", gap: 10 }}>
+      <div className="row" style={{ gap: 10 }}>
+        <nav className="seg sm" aria-label="Which log">
+          {LOGS.map(([id, name]) => <button key={id} type="button" className={ch === id ? "on" : ""} aria-pressed={ch === id} onClick={() => setCh(id)}>{name}</button>)}
+        </nav>
+        <label className="row muted" style={{ marginLeft: "auto", gap: 6, fontSize: 12.5 }}>
+          <input type="checkbox" checked={follow} onChange={e => setFollow(e.target.checked)} /> Follow
+        </label>
+      </div>
+      <LogView key={ch} channel={ch} since={ch === "llama" ? st.since : undefined} follow={follow} empty={LOGS.find(x => x[0] === ch)![2]} />
+    </div>
+  );
+}
+
+function LogView({ channel, since, follow, empty }: { channel: LogChannel; since?: unknown; follow: boolean; empty: string }) {
   const c = useBackend();
   const [lines, setLines] = useState<string[]>([]);
   const next = useRef(0);
@@ -561,7 +588,7 @@ function ServerLog({ st }: { st: RunStatus }) {
     next.current = 0;
     setLines([]);
     let gone = false;
-    const pull = () => void c.call("models.logs", { since: next.current }).then(r => {
+    const pull = () => void c.call("models.logs", channel === "llama" ? { since: next.current } : { since: next.current, channel }).then(r => {
       if (gone) return;
       if (r.next < next.current) { next.current = 0; setLines([]); return; }   // a new run started: the log began again
       next.current = r.next;
@@ -570,16 +597,70 @@ function ServerLog({ st }: { st: RunStatus }) {
     pull();
     const t = setInterval(pull, LOG_POLL_MS);
     return () => { gone = true; clearInterval(t); };
-  }, [c, st.since]);
-  useEffect(() => { const el = box.current; if (el) el.scrollTop = el.scrollHeight; }, [lines]);
-  return (
-    <div className="col models-col" style={{ height: "100%" }}>
-      <pre ref={box} className="mdl-log" aria-label="Server log">{lines.length ? lines.join("\n") : "Nothing yet. Load a model to see llama-server's output here."}</pre>
-    </div>
-  );
+  }, [c, channel, since]);
+  useEffect(() => { const el = box.current; if (el && follow) el.scrollTop = el.scrollHeight; }, [lines, follow]);
+  return <pre ref={box} className="mdl-log" aria-label={channel === "llama" ? "Server log" : `${LOGS.find(x => x[0] === channel)![1]} log`}>{lines.length ? lines.join("\n") : empty}</pre>;
 }
 
 const pct = (x?: number) => (x == null ? "–" : `${Math.round(x * 100)}%`);
+
+/** What each routed role is for, in plain words, and its icon. */
+const ROLE: Record<string, [string, string, IconName]> = {
+  summarize: ["Summarize", "Condenses long tool output and files", "book"],
+  review: ["Review", "Reads a diff and points out problems", "eye"],
+  extract: ["Extract", "Pulls names, paths and facts out of text", "doc"],
+  embed_code: ["Code search", "Finds code by meaning, not just by name", "search"],
+  reason: ["Reason", "Thinks through a hard step with a larger model", "brain"],
+  describe_image: ["Describe images", "Reads screenshots, photos and attached images", "image"],
+};
+/** The backends a role can go to, named for people. */
+const BACKEND: Record<string, string> = {
+  specialist: "Chat specialist", internal: "The cortex", extractive: "Built-in rules", embedder: "Code embedder",
+  graph: "Code graph", needle: "Needle 3", reasoner: "Reasoner", vision: "Vision specialist",
+};
+const roleName = (r: string) => ROLE[r]?.[0] ?? r.replace(/_/g, " ").replace(/^./, x => x.toUpperCase());
+const backendName = (b: string) => BACKEND[b] ?? b;
+
+const HELPER: Record<string, string> = { chat: "Chat specialist", embed: "Code search", vision: "Vision", reasoner: "Reasoner", "voice-hear": "Speech recognition", "voice-speak": "Voice" };
+
+/** Where the helper models run: the GPU broker puts the ones in demand on the GPU when it has room, the rest on the CPU. */
+function GpuPlacement({ tick }: { tick: number }) {
+  const c = useBackend();
+  const [g, setG] = useState<GpuStatus | null>(null);
+  useEffect(() => { void c.call("gpu.status", {}).then(setG).catch(() => setG(null)); }, [c, tick]);
+  if (!g || !g.helpers.length) return null;
+  const why = g.forceCpu ? "Every helper runs on the CPU (HERZIAN_FORCE_CPU)." : !g.gpu ? "No NVIDIA GPU here, so every helper runs on the CPU." : !g.on ? "The broker is off: helpers stay where they started."
+    : `${g.gpu.name ?? "GPU"}: ${Math.max(0, g.budgetMb)} MB the helpers may use. In-demand helpers move up when they fit; the cortex always comes first.`;
+  return (
+    <section className="route-card gpu-card" aria-label="GPU placement">
+      <div className="route-head">
+        <span className="route-ic"><Icon name="cpu" size={17} /></span>
+        <span className="col" style={{ gap: 2, minWidth: 0, flex: 1 }}><b>GPU placement</b><span className="muted" style={{ fontSize: 12.5 }}>{why}</span></span>
+      </div>
+      <table className="mdl-table route-table">
+        <thead><tr><th align="left">Helper</th><th>Runs on</th><th>VRAM</th><th>Uses/min</th><th>CPU ms</th><th>GPU ms</th></tr></thead>
+        <tbody>
+          {g.helpers.map(h => (
+            <tr key={h.name}><td>{HELPER[h.name] ?? h.name}</td><td align="center"><span className={h.device === "gpu" ? "tag g" : "tag"}>{h.device.toUpperCase()}</span></td>
+              <td align="center">{h.needMb} MB</td><td align="center">{h.perMin.toFixed(1)}</td><td align="center">{h.cpuMs}</td><td align="center">{h.gpuMs}</td></tr>
+          ))}
+        </tbody>
+      </table>
+      {g.moves.length > 0 && <p className="muted" style={{ fontSize: 12, margin: 0 }}>Last move: {HELPER[g.moves[g.moves.length - 1].helper] ?? g.moves[g.moves.length - 1].helper} to {g.moves[g.moves.length - 1].to.toUpperCase()} ({g.moves[g.moves.length - 1].why})</p>}
+    </section>
+  );
+}
+
+/** The specialist server behind each role. */
+const SERVER_OF: Record<string, string> = { describe_image: "vision", reason: "reasoner", embed_code: "embed", summarize: "chat", review: "chat", extract: "chat" };
+function whyNot(role: string, sp: Record<string, string>): string {
+  const st = sp[SERVER_OF[role] ?? ""] ?? "";
+  if (/^downloading/.test(st)) return `Downloading the model · ${st.replace("downloading ", "")}`;
+  if (/^download failed/.test(st)) return "Download failed; retries on next launch";
+  if (st === "downloaded") return "Starting…";
+  if (/^no /.test(st)) return "Model not downloaded";
+  return "Not available yet";
+}
 
 /** Routing: for each role, which backend serves it now, how the router ranks the rest, and what judging taught it. */
 function Routing() {
@@ -588,32 +669,56 @@ function Routing() {
   const [rs, setRs] = useState<RouterStatus | null>(null);
   const [err, setErr] = useState<string | null>(null);
   useEffect(() => { void c.call("router.status", {}).then(setRs).catch(e => setErr(String(e?.message ?? e))); }, [c, tick]);
+  // Why a role is not served yet: its specialist server's own status (downloading, not running, no model).
+  const [sp, setSp] = useState<Record<string, string>>({});
+  useEffect(() => { void c.call("router.interaction", {}).then(r => setSp(r.specialists ?? {})).catch(() => {}); }, [c, tick]);
   const roles = Object.entries(rs ?? {}).filter((e): e is [string, RouterRoleStatus] => Array.isArray((e[1] as RouterRoleStatus).order));
   if (err) return <div className="tag r" role="alert" style={{ margin: "16px 28px 0" }}>{err}</div>;
   if (!rs) return <div className="placeholder">Loading…</div>;
   if (!roles.length) return <div className="placeholder">No roles to route yet.</div>;
   return (
     <div className="col models-col" aria-label="Routing">
-      {roles.map(([role, r]) => (
-        <section key={role} className="card" aria-label={`Role ${role}`} style={{ marginBottom: 12 }}>
-          <div className="row" style={{ justifyContent: "space-between" }}>
-            <b>{role}</b>
-            <span className={r.serving ? "tag g" : "tag a"}>{r.serving ? `served by ${r.serving.name}${r.serving.model ? ` (${r.serving.model})` : ""}` : "no backend serves it"}</span>
-          </div>
-          <div className="muted" style={{ fontSize: 12.5, margin: "4px 0 8px" }}>Ranked now: {r.ranked.length ? r.ranked.join(" › ") : "none"} · Fallback order: {r.order.join(" › ")}</div>
-          {Object.keys(r.stats).length > 0 && (
-            <table className="mdl-table" style={{ width: "100%", fontSize: 12.5 }}>
-              <thead><tr><th align="left">Backend</th><th>Calls</th><th>Failed</th><th>Avg ms</th><th>Quality</th><th>Confidence</th><th>Suitability</th></tr></thead>
-              <tbody>
-                {Object.entries(r.stats).map(([name, s]) => (
-                  <tr key={name}><td>{name}</td><td align="center">{s.calls}</td><td align="center">{s.fails}</td><td align="center">{Math.round(s.ms)}</td>
-                    <td align="center">{pct(s.quality)}</td><td align="center">{pct(s.confidence)}</td><td align="center">{pct(s.suitability)}</td></tr>
-                ))}
-              </tbody>
-            </table>
-          )}
-        </section>
-      ))}
+      <p className="muted" style={{ margin: "0 0 4px", fontSize: 13 }}>Small jobs go to small models that run beside the cortex. Each role tries its backends in order and uses the first that answers.</p>
+      <GpuPlacement tick={tick} />
+      <div className="route-grid">
+      {roles.map(([role, r]) => {
+        const steps = r.order.filter(x => x !== "none");
+        const on = r.serving?.name;
+        return (
+          <section key={role} className={`route-card${on ? "" : " off"}`} aria-label={`Role ${role}`}>
+            <div className="route-head">
+              <span className="route-ic"><Icon name={ROLE[role]?.[2] ?? "layers"} size={17} /></span>
+              <span className="col" style={{ gap: 2, minWidth: 0, flex: 1 }}>
+                <b>{roleName(role)}</b>
+                {ROLE[role] && <span className="muted ellipsis" style={{ fontSize: 12.5 }}>{ROLE[role][1]}</span>}
+              </span>
+              <span className={on ? "route-state ok" : "route-state"}>
+                <span className={on ? "dot run" : "dot wait"} />{on ? `${backendName(on)}${r.serving?.model && r.serving.model !== on ? ` · ${r.serving.model}` : ""}` : whyNot(role, sp)}
+              </span>
+            </div>
+            <div className="route-steps" aria-label="Tries, in order">
+              {steps.map((b, i) => (
+                <span key={b} className="row" style={{ gap: 6 }}>
+                  {i > 0 && <Icon name="right" size={12} />}
+                  <span className={b === on ? "route-step on" : "route-step"} title={r.stats[b] ? `${r.stats[b].calls} calls, ${r.stats[b].fails} failed` : undefined}>{backendName(b)}</span>
+                </span>
+              ))}
+            </div>
+            {Object.keys(r.stats).length > 0 && (
+              <table className="mdl-table route-table">
+                <thead><tr><th align="left">Backend</th><th>Calls</th><th>Failed</th><th>Avg ms</th><th>Quality</th><th>Confidence</th></tr></thead>
+                <tbody>
+                  {Object.entries(r.stats).map(([name, st]) => (
+                    <tr key={name}><td>{backendName(name)}</td><td align="center">{st.calls}</td><td align="center">{st.fails}</td><td align="center">{Math.round(st.ms)}</td>
+                      <td align="center">{pct(st.quality)}</td><td align="center">{pct(st.confidence)}</td></tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </section>
+        );
+      })}
+      </div>
     </div>
   );
 }

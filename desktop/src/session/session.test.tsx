@@ -151,11 +151,12 @@ test("Enter sends, Shift+Enter is a newline", async () => {
   expect(box).toHaveValue("");
 });
 
-test("mode chips set the permission mode", async () => {
+test("the permission menu sets the mode", async () => {
   const user = userEvent.setup();
   await openSession("csv");
   const spy = spyOnCall("session.setMode");
-  await user.click(screen.getByRole("button", { name: "Plan" }));
+  await user.click(screen.getAllByRole("button", { name: /^Permission mode/ }).at(-1)!);
+  await user.click(screen.getByRole("menuitemradio", { name: /^Plan/ }));
   expect(spy).toHaveBeenCalledWith({ id: "csv", mode: "plan" });
   expect(useSessions.getState().open.csv.mode).toBe("plan");
 });

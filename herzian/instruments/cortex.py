@@ -13,9 +13,11 @@ assistant with tool_calls / tool) and returns a CortexReply, so the organs never
 know which provider is connected."""
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import re
+import threading
 import uuid
 from dataclasses import dataclass, field
 
@@ -130,6 +132,7 @@ class CortexReply:
     content: str
     tool_calls: list[ToolCall] = field(default_factory=list)
     usage: Usage = field(default_factory=Usage)
+    thinking: str = ""                  # the model's reasoning before its reply, when it thought out loud
 
 
 class CortexError(RuntimeError):
@@ -175,6 +178,88 @@ _THINK = re.compile(r"<think>.*?</think>\s*", re.DOTALL)
 _HARMONY_CALL = re.compile(r"to=functions\.([A-Za-z0-9_.:-]+)[^<]*?(?:<\|constrain\|>\s*\w+\s*)?<\|message\|>(.*?)(?:<\|call\|>|<\|end\|>|$)",
                            re.DOTALL)
 _HARMONY_FINAL = re.compile(r"<\|channel\|>\s*final\s*<\|message\|>(.*?)(?:<\|return\|>|<\|end\|>|$)", re.DOTALL)
+
+
+_live = threading.local()
+
+
+@contextlib.contextmanager
+def streaming(sink):
+    """While inside, a chat on this thread streams its reply as it is written: sink(kind, piece) with kind "text" or
+    "thinking", and ("reset", "") as each call starts. Only this thread: agents and judges on others stay quiet."""
+    prev = getattr(_live, "sink", None)
+    _live.sink = sink
+    try:
+        yield
+    finally:
+        _live.sink = prev
+
+
+def live_sink():
+    return getattr(_live, "sink", None)
+
+
+_HIDE_TAG = re.compile(r"<\|?\s*/?\s*(tool_call|tool_calls|function|tool|channel|start|im_start|\|)", re.I)
+
+
+class ThinkSplit:
+    """Streamed content routed as it arrives: <think>...</think> to thinking, the rest to text. From a tool-call or
+    template tag on, nothing more is shown (the finished turn says what the model meant)."""
+
+    def __init__(self, sink):
+        self.sink, self.buf, self.mode = sink, "", "text"
+
+    def feed(self, piece: str) -> None:
+        self.buf += piece
+        while self.buf and self.mode != "hidden":
+            i = self.buf.find("<")
+            if i < 0:
+                self._out(self.buf)
+                self.buf = ""
+                return
+            if i:
+                self._out(self.buf[:i])
+                self.buf = self.buf[i:]
+            if len(self.buf) > 1 and not re.match(r"[A-Za-z/|!]", self.buf[1]):
+                self._out("<")                              # a less-than sign, not a tag
+                self.buf = self.buf[1:]
+                continue
+            j = self.buf.find(">")
+            k = self.buf.find("<", 1)
+            if 0 < k < (j if j >= 0 else len(self.buf)):    # another '<' before this one closes: not a tag
+                self._out(self.buf[:k])
+                self.buf = self.buf[k:]
+                continue
+            if j < 0:
+                if len(self.buf) <= 40:
+                    return                                   # maybe a tag still arriving
+                self._out(self.buf[0])
+                self.buf = self.buf[1:]
+                continue
+            tag = self.buf[:j + 1]
+            if tag == "<think>":
+                self.mode = "think"
+            elif tag == "</think>":
+                self.mode = "text"
+            elif self.mode == "text" and _HIDE_TAG.match(tag):
+                self.mode = "hidden"
+                self.buf = ""
+                return
+            else:
+                self._out(tag)
+            self.buf = self.buf[j + 1:]
+
+    def _out(self, s: str) -> None:
+        if s:
+            self.sink("thinking" if self.mode == "think" else "text", s)
+
+
+def thoughts_in(content: str) -> str:
+    """The reasoning a model wrote inside <think> blocks (or before a lone </think>), for showing to the person."""
+    found = [x.strip() for x in re.findall(r"<think>(.*?)</think>", content or "", re.DOTALL)]
+    if not found and "</think>" in (content or ""):
+        found = [content.split("</think>", 1)[0].replace("<think>", "").strip()]
+    return "\n\n".join(x for x in found if x)
 
 
 def clean_reply(content: str) -> str:
@@ -254,6 +339,10 @@ class Cortex:
     def __init__(self):
         self.seed: int | None = None
 
+    think = False                       # let a thinking model reason before it answers (Settings > Code, or the Think chip)
+    see = None                          # describes an image (data URL) in words, for a cortex that cannot see: the vision specialist
+    blind = False                       # this cortex refused images once: describe them up front from then on
+
     @property
     def model_id(self) -> str:
         return "unknown"
@@ -267,15 +356,21 @@ class Cortex:
 
     def chat(self, messages: list[dict], tools: list[dict] | None = None,
              max_tokens: int = MAX_TOKENS, temperature: float = TEMPERATURE) -> CortexReply:
-        from .attachments import has_images, strip_images
+        from .attachments import describe_images, has_images
+        sink = live_sink()
+        if sink is not None:
+            sink("reset", "")
+        if self.blind and has_images(messages):
+            return self._chat(describe_images(messages, self.see), tools, max_tokens, temperature)
         try:
             return self._chat(messages, tools, max_tokens, temperature)
         except CortexError as e:
             said = str(e).lower()
             if not has_images(messages) or (e.down and not any(w in said for w in ("image", "mmproj", "multimodal", "vision"))):
                 raise
-            # a model without vision refused the attached images: answer from the text, told they were there
-            return self._chat(strip_images(messages), tools, max_tokens, temperature)
+            # a model without vision refused the images: the vision specialist puts them into words for it
+            self.blind = True
+            return self._chat(describe_images(messages, self.see), tools, max_tokens, temperature)
 
     def _chat(self, messages, tools, max_tokens, temperature) -> CortexReply:
         raise NotImplementedError
@@ -449,6 +544,53 @@ class OpenAICortex(Cortex):
         if not props:                  # no server to read: keep the generic switches, only the tool protocol is planned
             self.template_kwargs = None
 
+    def _check(self, r) -> None:
+        if r.status_code >= 500:
+            raise CortexError(f"cortex at {self.url} answered {r.status_code}: {r.text[:200]}", down=True)
+        if r.status_code >= 400:
+            raise CortexError(f"cortex at {self.url} refused ({r.status_code}): {r.text[:200]}")
+
+    def _stream(self, p: dict, sink) -> tuple[dict, str | None, dict]:
+        """The reply as the server streams it: text and thinking go to `sink` as they come; tool calls are gathered.
+        Returns what the non-streaming call would: (message, finish_reason, usage)."""
+        import httpx
+        body = {**p, "stream": True, "stream_options": {"include_usage": True}}
+        last = None
+        for _ in range(2):
+            split = ThinkSplit(sink)
+            content, reasoning, calls, finish, usage = [], [], {}, None, {}
+            try:
+                with self._http.stream("POST", self._path("/v1/chat/completions"), json=body) as r:
+                    if r.status_code >= 400:
+                        r.read()
+                        self._check(r)
+                    for ev in _sse(r.iter_lines()):
+                        usage = ev.get("usage") or usage
+                        for ch in ev.get("choices") or []:
+                            d = ch.get("delta") or {}
+                            if d.get("reasoning_content"):
+                                reasoning.append(d["reasoning_content"])
+                                sink("thinking", d["reasoning_content"])
+                            if d.get("content"):
+                                content.append(d["content"])
+                                split.feed(d["content"])
+                            for tc in d.get("tool_calls") or []:
+                                slot = calls.setdefault(tc.get("index", len(calls)),
+                                                        {"id": "", "function": {"name": "", "arguments": ""}})
+                                slot["id"] = tc.get("id") or slot["id"]
+                                fn = tc.get("function") or {}
+                                slot["function"]["name"] += fn.get("name") or ""
+                                args = fn.get("arguments")
+                                slot["function"]["arguments"] += args if isinstance(args, str) else json.dumps(args) if args else ""
+                            finish = ch.get("finish_reason") or finish
+                return ({"content": "".join(content), "reasoning_content": "".join(reasoning),
+                         "tool_calls": [calls[k] for k in sorted(calls)]}, finish, usage)
+            except httpx.TransportError as e:
+                if content or reasoning or calls:
+                    raise CortexError(f"cortex at {self.url} broke off mid-reply: {e}", down=True) from e
+                last = e
+        raise CortexError(f"cortex unreachable at {self.url}: {last}", down=True) from last
+
     def _chat(self, messages, tools, max_tokens, temperature) -> CortexReply:
         import httpx
         if self.plan is None and TEMPLATE_AUTO:
@@ -468,22 +610,25 @@ class OpenAICortex(Cortex):
         if self.local_kwargs:
             p["chat_template_kwargs"] = (dict(self.template_kwargs) if self.template_kwargs is not None
                                          else {"enable_thinking": False, "reasoning_effort": REASONING_EFFORT})
-        last = None
-        for _ in range(2):
-            try:
-                r = self._http.post(self._path("/v1/chat/completions"), json=p)
-                break
-            except httpx.TransportError as e:
-                last = e
+            if self.think:
+                p["chat_template_kwargs"]["enable_thinking"] = True
+        sink = live_sink()
+        if sink is not None:
+            msg, finish, u = self._stream(p, sink)
         else:
-            raise CortexError(f"cortex unreachable at {self.url}: {last}", down=True) from last
-        if r.status_code >= 500:
-            raise CortexError(f"cortex at {self.url} answered {r.status_code}: {r.text[:200]}", down=True)
-        if r.status_code >= 400:
-            raise CortexError(f"cortex at {self.url} refused ({r.status_code}): {r.text[:200]}")
-        data = r.json()
-        choice = (data.get("choices") or [{}])[0]
-        msg = choice.get("message") or {}
+            last = None
+            for _ in range(2):
+                try:
+                    r = self._http.post(self._path("/v1/chat/completions"), json=p)
+                    break
+                except httpx.TransportError as e:
+                    last = e
+            else:
+                raise CortexError(f"cortex unreachable at {self.url}: {last}", down=True) from last
+            self._check(r)
+            data = r.json()
+            choice = (data.get("choices") or [{}])[0]
+            msg, finish, u = choice.get("message") or {}, choice.get("finish_reason"), data.get("usage") or {}
         calls = []
         for c in msg.get("tool_calls") or []:
             fn = c.get("function") or {}
@@ -492,19 +637,33 @@ class OpenAICortex(Cortex):
                                   args, err))
         content = msg.get("content") or ""
         self.last_raw = content
+        thinking = str(msg.get("reasoning_content") or "").strip() or thoughts_in(content)
         if not calls:
             content, calls = text_tool_calls(content)
         content = clean_reply(content)
-        if not content and not calls and msg.get("reasoning_content") and choice.get("finish_reason") == "length":
+        if not content and not calls and msg.get("reasoning_content") and finish == "length":
             content = "(the model spent its whole reply budget thinking; raise HERZIAN_MAX_TOKENS or lower its reasoning)"
-            if not calls and choice.get("finish_reason") == "length" and "<tool_call>" in content:
+            if not calls and finish == "length" and "<tool_call>" in content:
                 calls = [ToolCall("c" + uuid.uuid4().hex[:8], _cut_name(content), {}, "arguments are not valid JSON: cut off")]
-        if choice.get("finish_reason") == "length":
+        if finish == "length":
             cut_off(calls, p["max_tokens"])
         self._adapter.observe(self, offered, calls)
-        u = data.get("usage") or {}
         return CortexReply(content, calls, Usage(int(u.get("prompt_tokens") or 0),
-                                                 int(u.get("completion_tokens") or 0), 1))
+                                                 int(u.get("completion_tokens") or 0), 1), thinking)
+
+
+def _sse(lines):
+    """The JSON events of a server-sent-event stream."""
+    for line in lines:
+        if not line.startswith("data:"):
+            continue
+        d = line[5:].strip()
+        if d == "[DONE]":
+            return
+        try:
+            yield json.loads(d)
+        except ValueError:
+            continue
 
 
 def _to_anthropic(messages: list[dict]) -> tuple[str, list[dict]]:
@@ -570,8 +729,20 @@ class AnthropicCortex(Cortex):
             kw["tools"] = [{"name": t["function"]["name"], "description": t["function"].get("description", ""),
                             "input_schema": t["function"].get("parameters") or {"type": "object"}}
                            for t in tools]
+        sink = live_sink()
         try:
-            r = self._client.messages.create(**kw)
+            if sink is not None and hasattr(self._client.messages, "stream"):
+                with self._client.messages.stream(**kw) as st:
+                    for ev in st:
+                        if getattr(ev, "type", "") == "content_block_delta":
+                            d = ev.delta
+                            if getattr(d, "type", "") == "text_delta":
+                                sink("text", d.text)
+                            elif getattr(d, "type", "") == "thinking_delta":
+                                sink("thinking", d.thinking)
+                    r = st.get_final_message()
+            else:
+                r = self._client.messages.create(**kw)
         except anthropic.APIConnectionError as e:
             raise CortexError(f"Claude unreachable: {e}", down=True) from e
         except anthropic.APIStatusError as e:
@@ -643,24 +814,41 @@ class GoogleCortex(Cortex):
                 {"name": t["function"]["name"], "description": t["function"].get("description", ""),
                  "parameters": t["function"].get("parameters") or {"type": "object", "properties": {}}}
                 for t in tools]}]
+        if self.think:
+            body["generationConfig"]["thinkingConfig"] = {"includeThoughts": True}
+        sink = live_sink()
+        text, thought, calls, u = [], [], [], {}
+
+        def take(data: dict) -> None:
+            nonlocal u
+            u = data.get("usageMetadata") or u
+            for p in ((data.get("candidates") or [{}])[0].get("content") or {}).get("parts") or []:
+                if "text" in p:
+                    (thought if p.get("thought") else text).append(p["text"])
+                    if sink is not None:
+                        sink("thinking" if p.get("thought") else "text", p["text"])
+                if "functionCall" in p:
+                    fc = p["functionCall"]
+                    calls.append(ToolCall("g" + uuid.uuid4().hex[:8], fc.get("name", ""), dict(fc.get("args") or {})))
+
         try:
-            r = self._http.post(f"/models/{self.model}:generateContent", json=body)
+            if sink is not None:
+                with self._http.stream("POST", f"/models/{self.model}:streamGenerateContent", params={"alt": "sse"},
+                                       json=body) as r:
+                    if r.status_code >= 400:
+                        r.read()
+                        raise CortexError(f"Gemini refused ({r.status_code}): {r.text[:200]}", down=r.status_code >= 500)
+                    for ev in _sse(r.iter_lines()):
+                        take(ev)
+            else:
+                r = self._http.post(f"/models/{self.model}:generateContent", json=body)
+                if r.status_code >= 400:
+                    raise CortexError(f"Gemini refused ({r.status_code}): {r.text[:200]}", down=r.status_code >= 500)
+                take(r.json())
         except httpx.TransportError as e:
             raise CortexError(f"Gemini unreachable: {e}", down=True) from e
-        if r.status_code >= 400:
-            raise CortexError(f"Gemini refused ({r.status_code}): {r.text[:200]}", down=r.status_code >= 500)
-        data = r.json()
-        parts = ((data.get("candidates") or [{}])[0].get("content") or {}).get("parts") or []
-        text, calls = [], []
-        for p in parts:
-            if "text" in p:
-                text.append(p["text"])
-            if "functionCall" in p:
-                fc = p["functionCall"]
-                calls.append(ToolCall("g" + uuid.uuid4().hex[:8], fc.get("name", ""), dict(fc.get("args") or {})))
-        u = data.get("usageMetadata") or {}
         return CortexReply("".join(text), calls, Usage(int(u.get("promptTokenCount") or 0),
-                                                       int(u.get("candidatesTokenCount") or 0), 1))
+                                                       int(u.get("candidatesTokenCount") or 0), 1), "".join(thought).strip())
 
 
 def make_cortex(provider: str, model: str | None = None, api_key: str = "", url: str | None = None) -> Cortex:

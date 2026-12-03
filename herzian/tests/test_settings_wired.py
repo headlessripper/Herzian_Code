@@ -86,6 +86,24 @@ def test_default_cortex_is_the_settings_row(tmp_path):
     assert b.m_settings_get()["code.defaultCortex"] == "lmstudio"
 
 
+def test_switching_everywhere_moves_every_session_and_the_default(tmp_path):
+    b, _ = _b(tmp_path)
+    (tmp_path / "p").mkdir()
+    a = b.m_session_create("", str(tmp_path / "p"), "llama-server", "default")["id"]
+    c = b.m_session_create("", str(tmp_path / "p"), "llama-server", "default")["id"]
+    seen = []
+    b.emit = lambda ev, *rest: seen.append(ev)
+    r = b.m_cortex_switch(a, "lmstudio", everywhere=True)
+    assert r["sessions"] == 2
+    missions = {e["sessionId"]: e["mission"]["cortex"]["id"] for e in seen if e.get("type") == "mission"}
+    assert missions == {a: "lmstudio", c: "lmstudio"}       # the top bar updates without a reload
+    assert b._session(a).cortex_id == b._session(c).cortex_id == "lmstudio"
+    assert b.default_cortex() == "lmstudio"
+    b.m_cortex_switch(a, "ollama")                     # this session only
+    assert b._session(a).cortex_id == "ollama" and b._session(c).cortex_id == "lmstudio"
+    assert b.default_cortex() == "lmstudio"
+
+
 def test_frontier_cortexes_wait_for_the_frontier_switch(tmp_path):
     b, _ = _b(tmp_path)
     b.m_settings_set("code.frontier", False)

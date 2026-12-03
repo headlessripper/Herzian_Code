@@ -70,6 +70,9 @@ class Hub:
 async def _handle(ws, hub: Hub) -> None:
     hub.conns[ws] = {"app": False, "sessions": set()}
     pending: set[asyncio.Task] = set()
+    from .. import logbook
+    peer = ":".join(str(x) for x in (getattr(ws, "remote_address", None) or ("?",))[:2])
+    logbook.add("network", f"WS     open    app connection from {peer}")
     try:
         async for raw in ws:
             try:
@@ -103,6 +106,7 @@ async def _handle(ws, hub: Hub) -> None:
             t.add_done_callback(pending.discard)
     finally:
         hub.conns.pop(ws, None)
+        logbook.add("network", f"WS     closed  app connection from {peer}")
 
 
 async def _answer(ws, backend, rid, method: str, params: dict) -> None:
@@ -126,6 +130,8 @@ async def serve_async(host: str = HOST, port: int = PORT, backend=None, ready=No
     loaded, `app.status` says what is booting and every other method answers BOOTING."""
     import websockets
     from concurrent.futures import ThreadPoolExecutor
+    from .. import logbook
+    logbook.install()                                 # the Models page's network, specialist and app logs
     hub = Hub()
     hub.loop = asyncio.get_running_loop()
     hub.loop.set_default_executor(ThreadPoolExecutor(max_workers=WORKERS, thread_name_prefix="rpc"))

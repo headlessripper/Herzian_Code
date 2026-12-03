@@ -87,7 +87,7 @@ export function Sidebar() {
   const menuFor = menu ? list.find(s => s.id === menu.id) : undefined;
 
   return (
-    <aside className="side" aria-label="Sessions">
+    <aside className="side side-in" aria-label="Sessions">
       <EdgeGrip panel="sidebar" edge="right" />
       <div className="side-h">
         <b>Sessions</b>
@@ -100,6 +100,9 @@ export function Sidebar() {
         <span className="kbd">Ctrl K</span>
       </label>
       <div className="side-list">
+        {!sections.some(([, rows]) => rows.length) && (
+          <div className="side-empty">{q ? `No session matches "${q}".` : "No sessions yet. Start one from the + above or the box on the right."}</div>
+        )}
         {sections.filter(([, rows]) => rows.length).map(([name, rows]) => (
           <section key={name} aria-label={name}>
             <div className="sl">{name}</div>
@@ -161,5 +164,18 @@ export function Sidebar() {
           onCancel={() => setDeleting(null)} onConfirm={() => void remove(deleting)} />
       )}
     </aside>
+  );
+}
+
+/** The way back to a hidden sessions list: at the start of the session's top bar, or floating at the top left of a
+ *  page without one. Shown only while the list is hidden. */
+export function ExpandSessions({ floating }: { floating?: boolean }) {
+  const hidden = useUi(s => s.collapsed.sidebar);
+  if (!hidden) return null;
+  return (
+    <button type="button" className={floating ? "ib sm sb-expand floating" : "ib sm sb-expand"} aria-label="Expand sessions"
+      title="Show sessions (Ctrl B)" onClick={() => useUi.getState().toggle("sidebar", false)}>
+      <Icon name="panelLeftOpen" />
+    </button>
   );
 }

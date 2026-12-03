@@ -7,6 +7,7 @@ import { useUi, type SettingsTab } from "@/store/ui";
 import { AppearanceTab } from "./tabs/Appearance";
 import { CapabilitiesTab } from "./tabs/Capabilities";
 import { CodeTab } from "./tabs/Code";
+import { VoiceTab } from "./tabs/Voice";
 import { CustomizeTab } from "./tabs/Customize";
 import { DeveloperTab } from "./tabs/Developer";
 import { EnvironmentTab } from "./tabs/Environment";
@@ -17,6 +18,7 @@ import { useProfile } from "@/store/profile";
 const TABS: [SettingsTab, string, IconName, string][] = [
   ["profile", "Profile", "user", "Who you are to Herzian: your name, what it calls you, your avatar. Kept on this computer."],
   ["code", "Code", "terminal", "How Alpha works in your projects."],
+  ["voice", "Voice", "wave", "Talk with Alpha and hear it answer, through OpenVox. Everything runs on this computer."],
   ["notifications", "Notifications", "bell", "When and how Alpha gets your attention."],
   ["capabilities", "Capabilities", "shield", "What Alpha may do on this PC. Learning can narrow these, never widen them."],
   ["alpha", "Your Alpha", "brain", "One mind across every session and every cortex."],
@@ -61,7 +63,7 @@ export function SettingsModal({ tab }: { tab: SettingsTab }) {
             <button type="button" className="ib" style={{ marginLeft: "auto" }} aria-label="Close settings" onClick={close}><Icon name="x" /></button>
           </div>
           <div className="mscroll">
-            {tab === "profile" ? <ProfileTab /> : tab === "code" ? <CodeTab /> : tab === "notifications" ? <NotificationsTab /> : tab === "capabilities" ? <CapabilitiesTab />
+            {tab === "profile" ? <ProfileTab /> : tab === "code" ? <CodeTab /> : tab === "voice" ? <VoiceTab /> : tab === "notifications" ? <NotificationsTab /> : tab === "capabilities" ? <CapabilitiesTab />
               : tab === "alpha" ? <YourAlphaTab /> : tab === "customize" ? <CustomizeTab /> : tab === "developer" ? <DeveloperTab />
               : tab === "environment" ? <EnvironmentTab /> : <AppearanceTab />}
           </div>

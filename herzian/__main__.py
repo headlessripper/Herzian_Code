@@ -14,6 +14,8 @@ def main(argv=None) -> int:
     s.add_argument("--port", type=int, default=None)
     a = ap.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s")
+    from .logsafe import install
+    install()                                   # no API keys in the log
     from .server.app import HOST, PORT, serve
     serve(a.host or HOST, a.port or PORT)
     return 0

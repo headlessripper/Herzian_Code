@@ -5,11 +5,13 @@ The installer carries (resources/models/):
 The first launch downloads, once, into the person's models folder (kept, reused, listed on the Models page):
     LFM2.5-350M-Q8_0.gguf                        the chat specialist (summarize, review, extract)
     Qwen3-Embedding-0.6B-Q8_0.gguf               the embedding server (code search)
+    LFM2-VL-450M-Q8_0.gguf + its mmproj          the vision specialist (screenshots, photos, attached images)
+    LFM2.5-1.2B-Thinking-Q4_K_M.gguf             the reasoning specialist (second opinions on hard questions)
 Each download is pinned to a Hugging Face revision and checked against its sha256 before it is kept; an
 interrupted one resumes. The boot screen shows the progress; Herzian boots when they are in place.
 
 Needle 3 runs in-process through Cactus, pointed at the bundled files so nothing is fetched at run time.
-The two GGUFs run on the bundled llama-server, on the CPU by default, so the GPU stays the cortex's.
+The GGUFs run on the bundled llama-server, on the CPU by default, so the GPU stays the cortex's.
 """
 from __future__ import annotations
 
@@ -34,6 +36,8 @@ SPECIALISTS_AUTOSTART = setting("HERZIAN_SPECIALISTS_AUTOSTART", True,
                                 "Start the bundled chat specialist and embedding servers with the backend when nothing answers on their ports.")
 SPECIALIST_GPU_LAYERS = setting("HERZIAN_SPECIALIST_GPU_LAYERS", 0,
                                 "Layers of the bundled specialist models put on the GPU (0 = CPU, leaving the GPU to the cortex).")
+SPECIALISTS_FETCH = setting("HERZIAN_SPECIALISTS_FETCH", True,
+                             "Download a missing specialist model (pinned, checksummed) in the background and start it when it lands.")
 SPECIALIST_THREADS = setting("HERZIAN_SPECIALIST_THREADS", 4, "CPU threads each bundled specialist server may use.")
 
 FIRST_RUN_DOWNLOAD = setting("HERZIAN_FIRST_RUN_DOWNLOAD", "auto",
@@ -52,6 +56,7 @@ class Pinned:
     sha256: str
     size: int
     role: str
+    url: str = ""          # where to fetch it, when not from MODEL_BASE_URL (Hugging Face)
 
 
 # Pinned so every install runs the same bytes; tools/get_models.py fetches the same files for a source checkout.
@@ -60,6 +65,12 @@ FIRST_RUN = [
            "be036a757295e550098b85e13f6af2735d0fa73b41e1156a40c7d8e8e32a5766", 379217632, "the chat specialist"),
     Pinned("Qwen/Qwen3-Embedding-0.6B-GGUF", "370f27d7550e0def9b39c1f16d3fbaa13aa67728", "Qwen3-Embedding-0.6B-Q8_0.gguf",
            "06507c7b42688469c4e7298b0a1e16deff06caf291cf0a5b278c308249c3e439", 639150592, "the code-search embedder"),
+    Pinned("LiquidAI/LFM2-VL-450M-GGUF", "7cf9679aa137039135e342aa77014f7b5f2bef73", "LFM2-VL-450M-Q8_0.gguf",
+           "e97704a0cf0a1d00ca604b4c672c82f4234318dba9d43a7f7a4c0d2df6747844", 379215264, "the vision specialist"),
+    Pinned("LiquidAI/LFM2-VL-450M-GGUF", "7cf9679aa137039135e342aa77014f7b5f2bef73", "mmproj-LFM2-VL-450M-Q8_0.gguf",
+           "a6a813fae4ba3f90852a990fdd4786a017dba0e80e599a366853ba539ee2b5ef", 103890016, "the vision specialist's image encoder"),
+    Pinned("LiquidAI/LFM2.5-1.2B-Thinking-GGUF", "b71945805f7d4d87dabd73e26098d44bcad6c35f", "LFM2.5-1.2B-Thinking-Q4_K_M.gguf",
+           "4a1e1824f71091f368137b6966094461019f6af3a5aadd96033bee59fc9eaeea", 730899072, "the reasoning specialist"),
 ]
 
 CACTUS_LIB = "libcactus.dll" if os.name == "nt" else "libcactus.dylib" if sys.platform == "darwin" else "libcactus.so"
@@ -121,7 +132,7 @@ def fetch(p: Pinned, dest_dir: str, on_bytes=None, stop: threading.Event | None 
     os.makedirs(dest_dir, exist_ok=True)
     out = os.path.join(dest_dir, p.file)
     part = out + ".part"
-    url = f"{str(MODEL_BASE_URL).rstrip('/')}/{p.repo}/resolve/{p.revision}/{p.file}"
+    url = p.url or f"{str(MODEL_BASE_URL).rstrip('/')}/{p.repo}/resolve/{p.revision}/{p.file}"
     tries = 0
     while True:
         have = os.path.getsize(part) if os.path.isfile(part) else 0
@@ -201,6 +212,19 @@ def _answers(host: str, port: int) -> bool:
         return False
 
 
+def _drain(role: str, p: subprocess.Popen) -> None:
+    """A specialist server's output, line by line, into the Models page's specialist log."""
+    from .. import logbook
+    logbook.add("specialists", f"[{role}] started: pid {p.pid}")
+    try:
+        for line in p.stdout:
+            if line.strip():
+                logbook.add("specialists", f"[{role}] {line.rstrip()}")
+    except Exception:
+        pass
+    logbook.add("specialists", f"[{role}] exited ({p.poll()})")
+
+
 class SpecialistServers:
     """The bundled chat specialist and embedding servers, started beside the backend and stopped with it."""
 
@@ -208,8 +232,10 @@ class SpecialistServers:
         self._exe = exe_candidates
         self.procs: dict[str, subprocess.Popen] = {}
         self.status: dict[str, str] = {}
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()
         self._job = None
+        self.ngl: dict[str, int] = {}              # per role, set by the GPU broker (else HERZIAN_SPECIALIST_GPU_LAYERS)
+        self.models: dict[str, str] = {}           # role -> the model file it runs (for the broker's VRAM estimate)
 
     def _exe_path(self) -> str:
         if self._exe is None:
@@ -217,13 +243,17 @@ class SpecialistServers:
             self._exe = _bundled_exe()
         return next((p for p in self._exe if os.path.isfile(p)), "")
 
-    def plan(self) -> list[tuple[str, list[str]]]:
-        """(role, command) for each server that should start now."""
-        from tools.specialist_server import EMBED_MODEL, SPECIALIST_MODEL, build_command
-        from . import EMBED_URL, SPECIALIST_KEY, SPECIALIST_URL
+    def plan(self, roles=None) -> list[tuple[str, list[str]]]:
+        """(role, command) for each server that should start now (only `roles`, when given)."""
+        from tools.specialist_server import (EMBED_MODEL, REASONER_MODEL, SPECIALIST_MODEL, VISION_MMPROJ, VISION_MODEL,
+                                             build_command)
+        from . import EMBED_URL, REASONER_URL, SPECIALIST_KEY, SPECIALIST_URL, VISION_URL
         exe = self._exe_path()
         out = []
-        for role, url, name in (("chat", SPECIALIST_URL, SPECIALIST_MODEL), ("embed", EMBED_URL, EMBED_MODEL)):
+        for role, url, name in (("chat", SPECIALIST_URL, SPECIALIST_MODEL), ("embed", EMBED_URL, EMBED_MODEL),
+                                ("vision", VISION_URL, VISION_MODEL), ("reasoner", REASONER_URL, REASONER_MODEL)):
+            if roles is not None and role not in roles:
+                continue
             u = urlparse(str(url or ""))
             if u.hostname not in ("127.0.0.1", "localhost") or not u.port:
                 self.status[role] = "not local"
@@ -235,19 +265,102 @@ class SpecialistServers:
             if not exe or not model:
                 self.status[role] = "no llama-server" if not exe else f"no {name}"
                 continue
-            cmd = build_command(role, exe, model, int(SPECIALIST_GPU_LAYERS), SPECIALIST_KEY)
+            mmproj = find(str(VISION_MMPROJ)) if role == "vision" else ""
+            if role == "vision" and not mmproj:
+                self.status[role] = f"no {VISION_MMPROJ}"
+                continue
+            self.models[role] = model + ("|" + mmproj if mmproj else "")
+            cmd = build_command(role, exe, model, int(self.ngl.get(role, SPECIALIST_GPU_LAYERS)), SPECIALIST_KEY, mmproj)
             cmd[cmd.index("--port") + 1] = str(u.port)
             out.append((role, cmd + ["-t", str(int(SPECIALIST_THREADS))]))
         return out
 
-    def start(self) -> dict[str, str]:
+    def wanted_files(self) -> dict[str, list[str]]:
+        """role -> the model files it needs."""
+        from tools.specialist_server import EMBED_MODEL, REASONER_MODEL, SPECIALIST_MODEL, VISION_MMPROJ, VISION_MODEL
+        return {"chat": [str(SPECIALIST_MODEL)], "embed": [str(EMBED_MODEL)], "vision": [str(VISION_MODEL), str(VISION_MMPROJ)],
+                "reasoner": [str(REASONER_MODEL)]}
+
+    def fetch_missing(self, on_ready=None, pins: list[Pinned] | None = None) -> list[str]:
+        """Download the pinned models a local specialist still lacks (a source checkout, or one added in an update),
+        one role at a time; `on_ready(role)` once its files are in. The status says how far each has got."""
+        if not SPECIALISTS_AUTOSTART or not SPECIALISTS_FETCH:
+            return []
+        pins = FIRST_RUN if pins is None else pins
+        ready = []
+        for role, files in self.wanted_files().items():
+            if not str(self.status.get(role, "")).startswith("no "):
+                continue                                   # running, up elsewhere, or not local
+            need = [p for p in pins if p.file in files and not find(p.file)]
+            if not need or len(need) < len([f for f in files if not find(f)]):
+                continue                                   # not a file Herzian pins: the person picked it
+            total, done = sum(p.size for p in need), 0
+            try:
+                for p in need:
+                    def tick(n, base=done, role=role):
+                        self.status[role] = f"downloading {int((base + n) * 100 / max(total, 1))}%"
+                    fetch(p, user_models_dir(), tick)
+                    done += p.size
+            except Exception as e:
+                self.status[role] = f"download failed: {str(e)[:160]}"
+                continue
+            self.status[role] = "downloaded"
+            ready.append(role)
+            if on_ready is not None:
+                on_ready(role)
+        return ready
+
+    def owned(self) -> list[str]:
+        """The roles this process will run itself (the broker may move only these)."""
         if not SPECIALISTS_AUTOSTART:
-            return {"chat": "off", "embed": "off"}
+            return []
         with self._lock:
-            for role, cmd in self.plan():
+            planned = [r for r, _ in self.plan()]
+            return planned + [r for r in self.procs if r not in planned]
+
+    def need_mb(self, role: str) -> int:
+        """VRAM a role takes fully on the GPU: its weights (and image encoder) plus room for its cache."""
+        total = 0
+        for f in self.models.get(role, "").split("|"):
+            if f and os.path.isfile(f):
+                total += os.path.getsize(f) // 2**20
+        return int(total * 1.15) + 300 if total else 0
+
+    def set_device(self, role: str, device: str) -> None:
+        """Run `role` on the GPU (every layer) or the CPU: its server restarts with the new layer count."""
+        ngl = 99 if device == "gpu" else 0
+        with self._lock:
+            if self.ngl.get(role, int(SPECIALIST_GPU_LAYERS)) == ngl and role in self.procs:
+                return
+            self.ngl[role] = ngl
+            p = self.procs.pop(role, None)
+            if p is None:
+                return                                  # not started yet: it starts on that device
+            try:
+                p.terminate()
+                p.wait(timeout=10)
+            except (OSError, subprocess.TimeoutExpired):
+                pass
+            deadline = time.time() + 5
+            from . import EMBED_URL, REASONER_URL, SPECIALIST_URL, VISION_URL
+            port = urlparse(str({"chat": SPECIALIST_URL, "embed": EMBED_URL, "vision": VISION_URL,
+                                 "reasoner": REASONER_URL}[role])).port
+            while port and _answers("127.0.0.1", port) and time.time() < deadline:
+                time.sleep(0.1)
+            self.start([role])
+            if self.status.get(role, "").startswith("failed") or role not in self.procs:
+                raise RuntimeError(self.status.get(role) or f"{role} did not restart")
+
+    def start(self, roles=None) -> dict[str, str]:
+        if not SPECIALISTS_AUTOSTART:
+            return {"chat": "off", "embed": "off", "vision": "off", "reasoner": "off"}
+        with self._lock:
+            for role, cmd in self.plan(roles):
                 try:
                     flags = 0x08000000 if os.name == "nt" else 0          # CREATE_NO_WINDOW
-                    p = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=flags)
+                    p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                                         creationflags=flags, text=True, encoding="utf-8", errors="replace", bufsize=1)
+                    threading.Thread(target=_drain, args=(role, p), name=f"log-{role}", daemon=True).start()
                     if self._job is None:
                         from ..server.runner import _Job
                         self._job = _Job()

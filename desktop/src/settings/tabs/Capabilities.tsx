@@ -3,6 +3,7 @@ import { useBackend } from "@/rpc/BackendProvider";
 import { useSettings } from "@/store/settings";
 import { Rows, Sec, Switch, TextField } from "../Rows";
 import { SETTING } from "../schema";
+import { WinPermissions } from "../WinPermissions";
 
 const ICON: Record<string, IconName> = {
   "capabilities.browser": "globe", "bridge.screenshots": "camera", "bridge.readHardware": "cpu", "bridge.keepAwake": "coffee",
@@ -17,6 +18,7 @@ const icons = Object.fromEntries(Object.entries(ICON).map(([k, n]) => [k,
 export function CapabilitiesTab() {
   return (
     <>
+      <WinPermissions />
       <Sec title="Hands"><Rows tab="capabilities" section="Hands" icons={icons} /></Sec>
       <Sec title="Files and computer use"><Rows tab="capabilities" section="Files and computer use" icons={icons} /></Sec>
       <Sec title="Mind">

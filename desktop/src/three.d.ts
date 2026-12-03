@@ -20,6 +20,26 @@ declare module "three" {
   }
   export class Sprite extends Object3D { constructor(m?: SpriteMaterial); material: SpriteMaterial }
   export const AdditiveBlending: number;
+  // The voice orb (src/voice/VoiceOrb.tsx): one shaded icosphere.
+  export class Color { constructor(r?: number, g?: number, b?: number); setRGB(r: number, g: number, b: number): this; r: number; g: number; b: number }
+  export class Scene extends Object3D {}
+  export class PerspectiveCamera extends Object3D { constructor(fov: number, aspect: number, near: number, far: number) }
+  export class WebGLRenderer {
+    constructor(p?: { antialias?: boolean; alpha?: boolean; powerPreference?: string });
+    domElement: HTMLCanvasElement;
+    setPixelRatio(r: number): void; setSize(w: number, h: number, style?: boolean): void;
+    render(scene: Scene, camera: PerspectiveCamera): void; dispose(): void;
+  }
+  export class IcosahedronGeometry { constructor(radius?: number, detail?: number); dispose(): void }
+  export class ShaderMaterial {
+    constructor(p: { uniforms: Record<string, { value: unknown }>; vertexShader: string; fragmentShader: string; transparent?: boolean });
+    dispose(): void;
+  }
+  export class Mesh extends Object3D {
+    constructor(g: IcosahedronGeometry, m: ShaderMaterial);
+    rotation: { x: number; y: number; z: number };
+    geometry: IcosahedronGeometry; material: ShaderMaterial;
+  }
   export const NormalBlending: number;
 }
 declare module "three/examples/jsm/postprocessing/UnrealBloomPass.js" {

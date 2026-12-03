@@ -21,7 +21,8 @@ async function ready() {
 
 test("the composer's camera button opens the camera, and closing it turns the camera off", async () => {
   await ready();
-  fireEvent.click(await screen.findByRole("button", { name: "Take a photo" }));
+  fireEvent.click(await screen.findByRole("button", { name: /Add files, a screenshot/ }));
+  fireEvent.click(await screen.findByRole("menuitem", { name: /Take a photo/ }));
   const dlg = await screen.findByRole("dialog", { name: "Camera" });
   await waitFor(() => expect(navigator.mediaDevices.getUserMedia).toHaveBeenCalled());
   expect(within(dlg).getByRole("button", { name: /Take photo/ })).toBeInTheDocument();

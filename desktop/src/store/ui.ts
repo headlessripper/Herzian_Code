@@ -7,7 +7,7 @@ export type Route =
   | { view: "new" }
   | { view: "agents" | "memory" | "tools" | "models"; sessionId: string };
 export type PaneId = "terminal" | "changes" | "browser" | "files" | "tasks" | "sidechat";
-export type SettingsTab = "profile" | "code" | "notifications" | "capabilities" | "alpha" | "customize" | "developer" | "environment" | "appearance";
+export type SettingsTab = "profile" | "code" | "voice" | "notifications" | "capabilities" | "alpha" | "customize" | "developer" | "environment" | "appearance";
 export type BubblePanel = "pc" | "downloads" | "bridge" | "tasks";
 /** The side panels Nate can fold away: the sessions list, the pane dock, a canvas inspector. */
 export type Collapsible = "sidebar" | "dock" | "inspector";
@@ -22,7 +22,7 @@ interface UiState {
   activePane: PaneId;
   split: PaneId | null;
   settingsTab: SettingsTab | null;
-  overlay: "screenshot" | "camera" | "cortex" | "help" | "tools" | null;
+  overlay: "screenshot" | "camera" | "cortex" | "help" | "tools" | "voice" | null;
   /** Alpha asked for a screenshot: which session, and in its words. */
   shotAsk: { sessionId: string; text: string; pictureId?: string } | null;
   panel: BubblePanel | null;

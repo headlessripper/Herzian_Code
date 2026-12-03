@@ -1,4 +1,4 @@
-import type { AgentGraph, BootStatus, AgentProfileDef, AttachmentInfo, BgTask, Connector, CortexRef, DevConfig, DevKey, DevRequest, DevStatus, Download, EnvItem, FileChange, HfCard, HfFile, HfRepo, HfSort, Identity, Profile, ProfilePatch, MemGraph, MemNode, MindState, ModelDownload, ModelFolder, ModelTemplateInfo, RouteRequest, RouteResult, RouterStatus, MarketPlugin, ModelsOverview, PermissionChoice, PermissionMode, PluginView, PrState, ProviderModel, ProjectInfo, Proposal, RecordEntry, RunEstimate, RunSettings, RunStatus, Session, SessionStyle, SessionSummary, SettingValue, Settings, SideMessage, SkillInfo, SleepReport, SystemInfo, TermEntry, ToolNode, WhyStep } from "./types";
+import type { GpuStatus, PermissionsStatus, AgentGraph, BootStatus, AgentProfileDef, AttachmentInfo, BgTask, Connector, CortexRef, DevConfig, DevKey, DevRequest, DevStatus, Download, EnvItem, FileChange, HfCard, HfFile, HfRepo, HfSort, Identity, Profile, ProfilePatch, MemGraph, MemNode, MindState, ModelDownload, ModelFolder, ModelTemplateInfo, RouteRequest, RouteResult, RouterStatus, MarketPlugin, ModelsOverview, PermissionChoice, PermissionMode, PluginView, PrState, ProviderModel, ProjectInfo, Proposal, RecordEntry, RunEstimate, RunSettings, RunStatus, Session, SessionStyle, SessionSummary, SettingValue, Settings, SideMessage, SkillInfo, SleepReport, SystemInfo, TermEntry, ToolNode, VoiceStatus, WhyStep } from "./types";
 
 export type Empty = Record<string, never>;
 
@@ -6,6 +6,19 @@ export type Empty = Record<string, never>;
 export interface Methods {
   /** Whether Alpha has finished booting (the sidecar answers this, and nothing else, while it loads). */
   "app.status": [Empty, BootStatus];
+  /** Voice (OpenVox): what is ready, its voices; prepare downloads the models once; speak streams voice.audio events. */
+  /** The GPU broker: which helper models run on the GPU and why; hint says one will be used soon. */
+  "gpu.status": [Empty, GpuStatus];
+  /** Windows privacy switches Herzian needs; open shows that switch's page in Windows Settings. */
+  "permissions.status": [Empty, PermissionsStatus];
+  "permissions.open": [{ id: string }, { ok: boolean; opened: string }];
+  "gpu.hint": [{ helper: string; perMinute?: number }, { ok: boolean }];
+  "voice.status": [Empty, VoiceStatus];
+  "voice.prepare": [Empty, VoiceStatus];
+  "voice.speak": [{ text: string; voice?: string; speed?: number; id?: string }, { id: string; chars: number }];
+  "voice.stop": [{ id?: string }, { ok: boolean }];
+  /** 16-bit mono PCM, base64, at `rate` Hz -> the words. */
+  "voice.transcribe": [{ audio: string; rate: number }, { text: string; ms?: number }];
   "session.list": [Empty, { sessions: SessionSummary[]; proposals: Proposal[] }];
   "session.get": [{ id: string }, Session];
   "session.create": [{ objective: string; project: string; cortexId: string; mode: PermissionMode; constraints?: string[]; attachments?: string[] }, { id: string }];
@@ -25,7 +38,8 @@ export interface Methods {
   "decision.pin": [{ sessionId: string; entryId: string; pinned: boolean }, Empty];
   "decision.overrule": [{ sessionId: string; entryId: string; constraint: string }, RecordEntry];
   "cortex.list": [Empty, CortexRef[]];
-  "cortex.switch": [{ sessionId: string; cortexId: string; newSessionsToo?: boolean }, Empty];
+  /** everywhere: every open session and the default for new ones; else this session (and new ones with newSessionsToo). */
+  "cortex.switch": [{ sessionId?: string; cortexId: string; newSessionsToo?: boolean; everywhere?: boolean }, { cortexId: string; sessions: number }];
   /** The models a provider offers, asked of it with the person's key. */
   "cortex.models": [{ provider: string }, { models: ProviderModel[]; error?: string }];
   "cortex.setModel": [{ provider: string; model: string }, CortexRef];
@@ -76,7 +90,8 @@ export interface Methods {
   "models.estimate": [{ path: string; settings?: Partial<RunSettings> }, RunEstimate];
   "models.start": [{ path: string; settings?: Partial<RunSettings> }, RunStatus];
   "models.stop": [Empty, RunStatus];
-  "models.logs": [{ since?: number }, { lines: string[]; next: number }];
+  /** A Models page log: llama (the cortex's llama-server, default), network, specialists, or app (everything else). */
+  "models.logs": [{ since?: number; channel?: "llama" | "network" | "specialists" | "app" }, { lines: string[]; next: number }];
   "models.folder": [{ path: string; add: boolean }, ModelFolder[]];
   "models.autostart": [{ on?: boolean }, { autostart: boolean; last: string | null }];
   "models.search": [{ query?: string; sort?: HfSort; vision?: boolean; author?: string }, HfRepo[]];

@@ -510,7 +510,9 @@ class ObjectiveProcess:
                 msgs.append({"role": "user", "content": self.inbox.pop(0)})      # a str, or text + image parts
             self.keeper.fit(msgs, self._progress)
             self._maybe_rollover(msgs)
-            reply = self.cortex.chat(msgs, self.box.specs(), max_tokens=self.keeper.reply_budget(msgs, CORTEX_MAX_TOKENS))
+            from ..instruments.cortex import streaming
+            with streaming(getattr(self, "on_live", None)):          # the reply shows as it is written
+                reply = self.cortex.chat(msgs, self.box.specs(), max_tokens=self.keeper.reply_budget(msgs, CORTEX_MAX_TOKENS))
             self.usage.add(reply.usage)
             self.keeper.calibrate(msgs, reply.usage.prompt_tokens)
             self._event("context", **self.keeper.state(msgs), prompt=reply.usage.prompt_tokens,
@@ -518,8 +520,10 @@ class ObjectiveProcess:
             self.steps += 1
             if not reply.tool_calls:
                 msgs.append({"role": "assistant", "content": reply.content})
-                self._event("note", text=reply.content)
+                self._event("note", text=reply.content, thinking=reply.thinking)
                 return
+            if reply.thinking:                       # what it thought before these tool calls, for the person to read
+                self._event("note", text="", thinking=reply.thinking)
             msgs.append({"role": "assistant", "content": reply.content, "tool_calls": [
                 {"id": c.id, "type": "function", "function": {"name": c.name, "arguments": json.dumps(c.arguments)}}
                 for c in reply.tool_calls]})

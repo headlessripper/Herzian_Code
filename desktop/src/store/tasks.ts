@@ -1,7 +1,7 @@
 import { useEffect } from "react";
 import { create } from "zustand";
 import type { AppEvent } from "@/contract/events";
-import type { BgTask } from "@/contract/types";
+import type { BgTask, SessionSummary } from "@/contract/types";
 import type { RpcClient } from "@/rpc/client";
 
 /** Lines of a task's output the app keeps (and shows). */
@@ -33,6 +33,19 @@ export const useTasks = create<TasksState>((set, get) => ({
 /** The tasks of one session plus the ones that belong to no session (scheduled work). */
 export function tasksFor(byId: Record<string, BgTask>, sessionId: string) {
   return Object.values(byId).filter(t => t.sessionId === sessionId || t.sessionId === "");
+}
+
+/** What runs on this PC, the same everywhere it is shown (the dock's Tasks pane and the bubble's Tasks panel):
+ *  sessions working or waiting on Nate, background tasks, scheduled work, and how many run now. */
+export function taskSummary(list: SessionSummary[], byId: Record<string, BgTask>) {
+  const live = list.filter(s => !s.archived);
+  const running = live.filter(s => s.status === "running");
+  const waiting = live.filter(s => s.status === "waiting");
+  const all = Object.values(byId);
+  const background = all.filter(t => t.kind !== "session" && t.status !== "scheduled");
+  const scheduled = all.filter(t => t.status === "scheduled");
+  const runningCount = running.length + background.filter(t => t.status === "running").length;
+  return { running, waiting, background, scheduled, runningCount };
 }
 
 /** Seconds between task refreshes while something runs (background output has no event of its own). */

@@ -24,14 +24,23 @@ test("frontier rows without a key are disabled and say why", async () => {
   expect(within(dlg).getAllByText("needs an API key").length).toBeGreaterThan(0);
 });
 
-test("switch calls cortex.switch and pill updates on mission event", async () => {
+test("a pick applies at once, everywhere, and stays after the card closes", async () => {
   const dlg = await openCortex();
   const sw = spyOnCall("cortex.switch");
   fireEvent.click(await within(dlg).findByRole("radio", { name: /Qwen3\.5-9B/ }));
-  fireEvent.click(within(dlg).getByRole("button", { name: /^Switch at step \d+/ }));
-  await waitFor(() => expect(sw).toHaveBeenCalledWith({ sessionId: "csv", cortexId: "qwen3.5-9b", newSessionsToo: false }));
+  await waitFor(() => expect(sw).toHaveBeenCalledWith({ sessionId: "csv", cortexId: "qwen3.5-9b", everywhere: true }));
+  await waitFor(() => expect(within(dlg).getByRole("status")).toHaveTextContent(/Thinking with Qwen3\.5-9B everywhere/));
+  fireEvent.click(within(dlg).getByRole("button", { name: "Done" }));
   await waitFor(() => expect(screen.queryByRole("dialog", { name: "Switch cortex" })).toBeNull());
   await waitFor(() => expect(screen.getByRole("button", { name: "Switch cortex" })).toHaveTextContent("Qwen3.5-9B"));
+});
+
+test("This session only switches just this session", async () => {
+  const dlg = await openCortex();
+  const sw = spyOnCall("cortex.switch");
+  fireEvent.click(within(dlg).getByRole("button", { name: "This session only" }));
+  fireEvent.click(await within(dlg).findByRole("radio", { name: /Qwen3\.5-9B/ }));
+  await waitFor(() => expect(sw).toHaveBeenCalledWith({ sessionId: "csv", cortexId: "qwen3.5-9b" }));
 });
 
 test("model that does not fit is tagged", async () => {

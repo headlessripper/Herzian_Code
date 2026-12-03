@@ -250,6 +250,11 @@ export function settingsDefaults(): Settings {
   return {
     "code.defaultCortex": "qwen2.5-coder:7b",
     "code.routeSpecialists": true,
+    "code.thinking": false,
+    "voice.default": "af_heart",
+    "voice.speed": "1.0",
+    "voice.autoRead": false,
+    "voice.language": "",
     "code.permissionMode": "default",
     "code.worktree": true,
     "code.fullAccessHome": true,

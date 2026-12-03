@@ -90,7 +90,7 @@ function AgentEditor({ onSaved, onCancel }: { onSaved: () => void; onCancel: () 
       <label>Instructions<textarea className="field" rows={3} aria-label="Agent instructions" placeholder="How it should work and what it should hand back." value={prompt} onChange={e => setPrompt(e.target.value)} /></label>
       <fieldset className="row wrap" style={{ gap: 6, border: 0, padding: 0 }} aria-label="Tools it may use">
         {TOOL_CHOICES.map(t => (
-          <label key={t} className={tools.includes(t) ? "chip on" : "chip"} style={{ cursor: "pointer" }}>
+          <label key={t} className={tools.includes(t) ? "chip on" : "chip"} style={{ cursor: "pointer", position: "relative" }}>
             <input type="checkbox" className="sr-only" checked={tools.includes(t)} onChange={() => setTools(x => x.includes(t) ? x.filter(y => y !== t) : [...x, t])} />
             <span className="mono" style={{ fontSize: 11.5 }}>{t}</span>
           </label>
@@ -296,7 +296,7 @@ export function AgentsCanvas({ sessionId }: { sessionId: string }) {
   return (
     <CanvasFrame title="Agents" sessionId={sessionId} tabs={TABS} tab={tab} onTab={setTab} inspector={inspector} selection={sel}
       extra={<>
-        <button type="button" className="pill" disabled={!sessionId} onClick={() => setRestOpen(true)}><Icon name="zap" size={14} /> Deploy an agent</button>
+        <button type="button" className="pill" disabled={!sessionId} title={sessionId ? "Send an agent to work on this session" : "Open a session first: agents work on a session's job"} onClick={() => setRestOpen(true)}><Icon name="zap" size={14} /> Deploy an agent</button>
         <button type="button" className="pill" aria-label={`Open the resting ground (${resting.length} resting)`} onClick={() => setRestOpen(true)}>
           <Icon name="moon" size={14} /><span className="rg-word">Resting ground</span>{resting.length > 0 && <span className="n">{resting.length}</span>}</button>
       </>}
@@ -306,6 +306,14 @@ export function AgentsCanvas({ sessionId }: { sessionId: string }) {
           minZoom={0.3} maxZoom={1.6} nodesConnectable={false} proOptions={{ hideAttribution: true }} colorMode={light ? "light" : "dark"}>
           <Background gap={18} size={1} color="var(--hover)" />
         </ReactFlow>
+        {nodes.length === 0 && (
+          <div className="canvas-empty">
+            <Icon name="workflow" size={22} />
+            <b>No agents at work</b>
+            <span>When Alpha takes on a job it brings in specialists (a reviewer, a tester, a researcher). They show up here with what each is doing.</span>
+            <button type="button" className="btn sm pri" onClick={() => go({ view: "new" })}>Start a job in Code</button>
+          </div>
+        )}
       </div>
       {restOpen && <RestingGround resting={resting} onWake={wake} err={err} onDeploy={deploy} onDelete={remove}
         onClose={closeRest} onChanged={reload} />}

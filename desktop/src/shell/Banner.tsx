@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { env } from "@/lib/env";
 import { sidecarAvailable, sidecarStatus, type SidecarStatus } from "@/native/sidecar";
 import { useBackend, useConnection } from "@/rpc/BackendProvider";
-import { BootOverlay } from "./BootOverlay";
+import { BootScreen } from "./BootGate";
 import { useBoot } from "./boot";
 
 const POLL_MS = 2000;
@@ -42,8 +42,8 @@ export function Banner() {
   useEffect(() => { if (state === "open" && stage === "ready") setBooted(); }, [state, stage, setBooted]);
 
   if (state === "open" && stage === "ready") return null;
-  if (state === "open") return <BootOverlay title="Booting Alpha" detail={stage ? `${stage[0].toUpperCase()}${stage.slice(1)}…` : "Waking up…"} />;
-  if (side?.error) return <BootOverlay failed title="Alpha couldn't start" detail={`AlphaVectis (Alpha's mind) could not start: ${side.error}.` + (side.log ? ` Log: ${side.log}` : "")} />;
-  if (side?.managed && !side.running) return <BootOverlay title="Booting Alpha" detail="Starting AlphaVectis…" />;
-  return <BootOverlay title="Booting Alpha" detail="Herzian Code isn't running. Retrying…" />;
+  if (state === "open") return <BootScreen status={null} detail={stage ? `${stage[0].toUpperCase()}${stage.slice(1)}…` : "Waking up…"} />;
+  if (side?.error) return <BootScreen status={null} failed title="Herzian couldn't start" detail={`The backend could not start: ${side.error}.` + (side.log ? ` Log: ${side.log}` : "")} />;
+  if (side?.managed && !side.running) return <BootScreen status={null} detail="Starting the backend…" />;
+  return <BootScreen status={null} detail="Reconnecting to the backend…" />;
 }

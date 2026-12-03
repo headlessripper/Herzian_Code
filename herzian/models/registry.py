@@ -63,6 +63,7 @@ class ModelRouter:
         self._lock = threading.Lock()
         self._n = 0
         self.last: dict[str, dict] = {}        # role -> the backend and verdict of its latest result
+        self.on_use = None                     # (backend name, ms): every successful call, heard by the GPU broker
 
     def order(self, role: str) -> list[str]:
         cap, names = ROLES[role]
@@ -110,6 +111,11 @@ class ModelRouter:
             self._n += 1
             if self.stats_path and (self._n % 10 == 0 or not ok):
                 save_json(self.stats_path, self.stats)
+        if ok and self.on_use is not None:
+            try:
+                self.on_use(b.name, ms)
+            except Exception:
+                pass
 
     def run(self, role: str, fn, request=None):
         """fn(backend) on the best backend that serves the role; a failed or poorly judged result passes to

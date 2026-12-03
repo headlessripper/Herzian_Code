@@ -3,7 +3,7 @@ import type { ProjectInfo } from "@/contract/types";
 import { env } from "@/lib/env";
 import { Icon } from "@/lib/icons";
 import { bridgeHardware } from "@/native/hw";
-import { foldersAdd, foldersList, foldersRemove, foldersSetAccess, type Access, type Folder } from "@/native/folders";
+import { addProjectFolder, foldersAdd, foldersList, foldersRemove, foldersSetAccess, type Access, type Folder } from "@/native/folders";
 import { DesktopOnly, pickFolder } from "@/native/tauri";
 import { writePersisted } from "@/lib/persist";
 import { Confirm } from "@/overlays/Confirm";
@@ -153,7 +153,11 @@ export function ThisPcPanel({ side, top, onClose }: { side: "left" | "right"; to
       )}
 
       <div className="row">
-        <button className="btn sm" type="button" onClick={() => foldersAdd("", "read").then(f => { setFolders(f); setTab("folders"); }).catch(fail)}><Icon name="folder" size={14} /> Open a folder</button>
+        <button className="btn sm" type="button" onClick={() => void addProjectFolder().then(async p => {
+          if (!p) return;
+          setFolders(await foldersList()); writePersisted("new.project", p);       // ready to start a session in it
+          setNote(`Added ${p}. Start a session in it from Code.`); go({ view: "new" }); onClose();
+        }).catch(fail)}><Icon name="folder" size={14} /> Open a folder</button>
         <button className="btn sm" type="button" aria-expanded={cloning} onClick={() => setCloning(v => !v)}><Icon name="github" size={14} /> Clone</button>
       </div>
       {cloning && (

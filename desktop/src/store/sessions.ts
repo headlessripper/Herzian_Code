@@ -8,13 +8,21 @@ interface SessionsState {
   proposals: Proposal[];
   open: Record<string, Session>;
   recalled: Record<string, string[]>;
+  /** Per session, the reply being written now (streamed); gone once its turn lands. */
+  live: Record<string, { text: string; thinking: string }>;
   loaded: boolean;
   load(c: RpcClient): Promise<void>;
   openSession(c: RpcClient, id: string): Promise<void>;
   apply(e: AppEvent): void;
 }
 
-export const initialSessions = { list: [], proposals: [], open: {}, recalled: {}, loaded: false };
+export const initialSessions = { list: [], proposals: [], open: {}, recalled: {}, live: {}, loaded: false };
+
+const without = <T,>(o: Record<string, T>, k: string): Record<string, T> => {
+  if (!(k in o)) return o;
+  const { [k]: _, ...rest } = o;
+  return rest;
+};
 
 export const useSessions = create<SessionsState>((set, get) => ({
   ...initialSessions,
@@ -36,7 +44,8 @@ export const useSessions = create<SessionsState>((set, get) => ({
         const i = list.findIndex(x => x.id === s.id);
         const next = s.archived ? rest : i >= 0 ? list.map(x => (x.id === s.id ? s : x)) : [s, ...list];
         const o = open[s.id];
-        set({ list: next, open: o ? { ...open, [s.id]: { ...o, summary: s } } : open });
+        const live = s.status === "running" ? get().live : without(get().live, s.id);   // a stopped reply stops showing
+        set({ list: next, open: o ? { ...open, [s.id]: { ...o, summary: s } } : open, live });
         return;
       }
       case "mission": {
@@ -44,9 +53,16 @@ export const useSessions = create<SessionsState>((set, get) => ({
         if (o) set({ open: { ...open, [e.sessionId]: { ...o, mission: e.mission } } });
         return;
       }
+      case "stream": {
+        const cur = get().live[e.sessionId];
+        const base = e.reset || !cur ? { text: "", thinking: "" } : cur;
+        if (e.reset && !e.text && !e.thinking) { set({ live: { ...get().live, [e.sessionId]: base } }); return; }
+        set({ live: { ...get().live, [e.sessionId]: { text: base.text + (e.text ?? ""), thinking: base.thinking + (e.thinking ?? "") } } });
+        return;
+      }
       case "route": {
         const o = open[e.sessionId];
-        if (o) set({ open: { ...open, [e.sessionId]: { ...o, mission: { ...o.mission, route: e.route }, worked: o.worked || e.route.mode === "execute" } } });
+        if (o?.mission) set({ open: { ...open, [e.sessionId]: { ...o, mission: { ...o.mission, route: e.route }, worked: o.worked || e.route.mode === "execute" } } });
         return;
       }
       case "context": {
@@ -59,7 +75,8 @@ export const useSessions = create<SessionsState>((set, get) => ({
         if (!o) return;
         const i = o.turns.findIndex(t => t.id === e.turn.id);
         const turns = i >= 0 ? o.turns.map(t => (t.id === e.turn.id ? e.turn : t)) : [...o.turns, e.turn];
-        set({ open: { ...open, [e.sessionId]: { ...o, turns } } });
+        const live = e.turn.kind === "user" ? get().live : without(get().live, e.sessionId);
+        set({ open: { ...open, [e.sessionId]: { ...o, turns } }, live });
         return;
       }
       case "record": {

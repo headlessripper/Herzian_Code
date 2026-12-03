@@ -1,7 +1,9 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { PermissionChoice, RecordEntry, Turn } from "@/contract/types";
 import { Icon } from "@/lib/icons";
 import { Confirm } from "@/overlays/Confirm";
+import { Markdown } from "@/lib/markdown";
+import { openUrl } from "@/native/tauri";
 import { useBackend } from "@/rpc/BackendProvider";
 import { answerAsk } from "./answer";
 
@@ -14,12 +16,47 @@ type AskTurn = Extract<Turn, { kind: "ask" }>;
 type LearnedTurn = Extract<Turn, { kind: "learned" }>;
 
 /** Alpha's text, with `code` spans. */
+/** Alpha's words: Markdown (lists, code, links, tables), the way the model wrote them. */
 export function Rich({ text }: { text: string }) {
-  const parts = text.split("`");
-  return <>{parts.map((p, i) => (i % 2 ? <code key={i}>{p}</code> : <span key={i}>{p}</span>))}</>;
+  return <Markdown text={text} className="md md-turn" onLink={u => void openUrl(u)} />;
 }
 
-const secs = (ms: number) => `${(ms / 1000).toFixed(1)} s`;
+/** What the model thought before it answered: folded by default, one click to read, like other harnesses show it. */
+export function Thinking({ text }: { text: string }) {
+  const words = text.trim().split(/\s+/).length;
+  return (
+    <details className="thinking">
+      <summary><Icon name="brain" size={13} /> Thought process <span className="dim">· {words.toLocaleString()} words</span></summary>
+      <Markdown text={text} className="md thinking-body" />
+    </details>
+  );
+}
+
+/** The reply the model is writing now: its thinking unfolds live (open while it thinks, folded once it answers),
+ * then the answer streams in under it. The finished turn replaces this. */
+export function LiveReply({ text, thinking }: { text: string; thinking: string }) {
+  const answering = text.trim().length > 0;
+  const words = thinking.trim() ? thinking.trim().split(/\s+/).length : 0;
+  const body = useRef<HTMLDivElement>(null);
+  useEffect(() => { const el = body.current; if (el) el.scrollTop = el.scrollHeight; }, [thinking]);
+  return (
+    <div className="live-reply" aria-live="polite" aria-busy="true">
+      {thinking.trim() && (
+        <details className="thinking live" open={!answering}>
+          <summary>
+            <Icon name="brain" size={13} /> {answering ? "Thought process" : <span className="shimmer">Thinking</span>}
+            <span className="dim">· {words.toLocaleString()} words</span>
+          </summary>
+          <div className="thinking-body" ref={body}><Markdown text={thinking} className="md" /></div>
+        </details>
+      )}
+      {answering ? <div className="live-text"><Rich text={text} /><span className="caret" aria-hidden /></div>
+        : !thinking.trim() && <div className="live-wait"><span className="shimmer">Writing</span><span className="dots" aria-hidden><i /><i /><i /></span></div>}
+    </div>
+  );
+}
+
+const secs = (ms: number) => (ms < 1000 ? `${Math.max(1, Math.round(ms))} ms` : `${(ms / 1000).toFixed(1)} s`);
 
 export function TurnTool({ t }: { t: ToolTurn }) {
   return (
@@ -35,8 +72,8 @@ export function TurnTool({ t }: { t: ToolTurn }) {
         )}
       </div>
       <dl>
-        <dt>Expected</dt><dd>{t.expected}</dd>
-        <dt>Got</dt><dd>{plain(t.got)}</dd>
+        {t.expected && <><dt>Expected</dt><dd>{t.expected}</dd></>}
+        <dt>Got</dt><dd className="tool-out">{plain(t.got) || <span className="dim">(no output)</span>}</dd>
         {t.replanned && <><dt>Replanned</dt><dd className="hi">{t.replanned}</dd></>}
       </dl>
     </div>

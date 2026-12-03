@@ -12,11 +12,13 @@ import { JobRecord } from "./JobRecord";
 import { MissionBar } from "./MissionBar";
 import { canLand, RED_NOTE, testsRed } from "./landing";
 import { isWork } from "./style";
+import { useVoiceReplies } from "@/voice/useVoiceReplies";
 
 export function SessionView({ id }: { id: string }) {
   const c = useBackend();
   const s = useSessions(st => st.open[id]);
   const setUi = useUi(st => st.set);
+  useVoiceReplies(id);                     // replies read aloud: in voice mode, or with Read replies aloud on
   const dockMax = useUi(st => st.dockMax);
   const [record, setRecord] = useState(false);
   const [landing, setLanding] = useState(false);

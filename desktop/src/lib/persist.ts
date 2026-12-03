@@ -24,7 +24,11 @@ export function writePersisted(key: string, value: unknown): void {
     if (value === undefined || value === null || value === "") localStorage.removeItem(PREFIX + key);
     else localStorage.setItem(PREFIX + key, JSON.stringify(value));
   } catch { /* storage blocked: this launch only */ }
+  try { window.dispatchEvent(new CustomEvent(CHANGED, { detail: { key, value } })); } catch { /* no window */ }
 }
+
+/** Fired on every write, so a hook already showing that key (the new-session project, say) follows a write from elsewhere. */
+const CHANGED = "alpha-code:persisted";
 
 /** useState that is saved as it changes and read back next time. `valid` drops a stored value that no longer fits. */
 export function usePersisted<T>(key: string, initial: T, valid?: (v: T) => boolean): [T, (v: T | ((x: T) => T)) => void] {
@@ -39,6 +43,14 @@ export function usePersisted<T>(key: string, initial: T, valid?: (v: T) => boole
     const got = readPersisted(key, initial);
     setV(valid && !valid(got) ? initial : got);
   }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    const on = (e: Event) => {
+      const d = (e as CustomEvent<{ key: string; value: unknown }>).detail;
+      if (d?.key === k.current) setV(prev => (Object.is(prev, d.value) ? prev : ((d.value ?? initial) as T)));
+    };
+    window.addEventListener(CHANGED, on);
+    return () => window.removeEventListener(CHANGED, on);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const set = useCallback((x: T | ((y: T) => T)) => {
     setV(prev => {
       const next = typeof x === "function" ? (x as (y: T) => T)(prev) : x;

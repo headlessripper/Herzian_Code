@@ -16,7 +16,8 @@ SUMMARY_INPUT_CHARS = setting("HERZIAN_SUMMARY_INPUT_CHARS", 12000, "Characters 
 SUMMARY_TOKENS = setting("HERZIAN_SUMMARY_TOKENS", 400, "Tokens the summarizer may write.")
 REVIEW_DIFF_CHARS = setting("HERZIAN_REVIEW_DIFF_CHARS", 10000, "Characters of a diff the reviewer specialist reads.")
 REVIEW_TOKENS = setting("HERZIAN_REVIEW_TOKENS", 600, "Tokens the reviewer specialist may write.")
-REASON_TOKENS = setting("HERZIAN_REASON_TOKENS", 1200, "Tokens a reasoner may write when asked for a second opinion.")
+REASON_TOKENS = setting("HERZIAN_REASON_TOKENS", 4096,
+                        "Tokens a reasoner may write when asked for a second opinion (its thinking counts against this).")
 DESCRIBE_TOKENS = setting("HERZIAN_DESCRIBE_TOKENS", 500, "Tokens a vision model may write describing an image.")
 REVIEW_FINDINGS = setting("HERZIAN_REVIEW_FINDINGS", 6, "Most findings the reviewer specialist reports.")
 

@@ -37,6 +37,9 @@ LOAD_TIMEOUT_S = setting("HERZIAN_RUN_LOAD_TIMEOUT_S", 600.0, "Seconds a model m
 HEALTH_S = setting("HERZIAN_RUN_HEALTH_S", 0.5, "Seconds between health checks while a model loads or runs.")
 SCAN_DEPTH = setting("HERZIAN_RUN_SCAN_DEPTH", 4, "Folder depth the runner searches for GGUF files.")
 TEMPLATE_PROBE = setting("HERZIAN_RUN_TEMPLATE_PROBE", True, "Check a model's chat template with two small calls once it loads.")
+LOAD_HEADROOM_MB = setting("HERZIAN_RUN_LOAD_HEADROOM_MB", 1024,
+                            "Memory (MB) left free when checking that a model fits in VRAM plus free RAM before it loads.")
+LOAD_CHECK = setting("HERZIAN_RUN_LOAD_CHECK", True, "Check a model before loading it: a whole GGUF, not a bundled specialist, and fits this PC's memory.")
 TEMPLATE_TRIES = setting("HERZIAN_RUN_TEMPLATE_TRIES", 3, "Chat-template plans the runner tries on a model before keeping the last one.")
 
 STATE = "runner.json"
@@ -195,6 +198,7 @@ class Runner:
         self._on_running = on_running or (lambda port: None)
         self._http = http
         self._exe = exe
+        self.before_load = None                       # (need_mb) -> None: the GPU broker makes room before a load
         self.state = load_json(os.path.join(home, STATE), {"folders": [], "per": {}, "last": None, "autostart": False})
         self.proc: subprocess.Popen | None = None
         self.status_ = {"state": "stopped"}
@@ -291,6 +295,55 @@ class Runner:
             self._meta[key] = gguf.read(path)
         return self._meta[key]
 
+    @staticmethod
+    def hidden(path: str) -> bool:
+        """The bundled specialist and embedding models: they run on their own servers from boot, never as the cortex,
+        so they stay off the model list."""
+        from ..models.bundled import FIRST_RUN
+        name = os.path.basename(path).lower()
+        return name in {p.file.lower() for p in FIRST_RUN} or os.path.basename(os.path.dirname(path)).lower() == "cactus"
+
+    def preflight(self, path: str, s: dict) -> list[str]:
+        """Why a model should not load, if anything: checked before the running model is stopped, so a bad pick never
+        leaves the person with nothing running. [] when it is safe to load."""
+        if not os.path.isfile(path):
+            return [f"there is no model file at {path}"]
+        if path.lower().endswith(".part") or os.path.isfile(path + ".part"):
+            return ["this model is still downloading"]
+        if self.hidden(path):
+            return ["this is one of Herzian's built-in specialist models; it already runs on its own and cannot be the cortex"]
+        m = self.meta(path)
+        if not m:
+            return ["this file is not a readable GGUF model (it may be damaged or only partly downloaded)"]
+        if "embed" in str(m.get("general.name", "")).lower() or m.get("pooling_type"):
+            return ["this is an embedding model: it turns text into vectors and cannot chat or use tools"]
+        if not LOAD_CHECK:
+            return []
+        out = []
+        need = self.estimate(path, s)["totalMb"]
+        from . import sysinfo
+        try:
+            mem = sysinfo.memory()
+            free_ram = max(0, int(mem.get("totalMb", 0)) - int(mem.get("usedMb", 0)))
+        except Exception:
+            free_ram = 0
+        try:
+            vram = sum(max(0, g["vramMb"] - g["usedMb"]) for g in sysinfo.gpus())
+        except Exception:
+            vram = 0
+        held = 0                                      # what the running model holds comes free when it stops
+        cur = self.status()
+        if cur.get("state") in ("running", "loading") and cur.get("model") and os.path.isfile(cur["model"]):
+            try:
+                held = self.estimate(cur["model"])["totalMb"]
+            except Exception:
+                held = 0
+        room = held + free_ram + (vram if str(s.get("gpuLayers", "auto")) not in ("0", "cpu") else 0) - int(LOAD_HEADROOM_MB)
+        if free_ram and need > room:
+            out.append(f"it needs about {need:,} MB but this PC has about {max(0, room):,} MB free (RAM plus GPU); "
+                       "lower its context length or close other programs")
+        return out
+
     def models(self) -> list[dict]:
         out, seen = [], set()
         for f in self.folders():
@@ -301,7 +354,7 @@ class Runner:
                 n = os.path.normcase(os.path.abspath(p))
                 name = os.path.basename(p)
                 split = SPLIT.search(name)
-                if n in seen or "mmproj" in name.lower() or (split and split.group(1) != "00001"):
+                if n in seen or "mmproj" in name.lower() or (split and split.group(1) != "00001") or self.hidden(p):
                     continue
                 seen.add(n)
                 try:
@@ -407,8 +460,16 @@ class Runner:
             raise ValueError(f"no model file {path}")
         if overrides:
             self.save_settings(path, overrides)
-        self.stop()
         s = self.settings(path)
+        if self.before_load is not None and not _try and str(s.get("gpuLayers", "auto")) not in ("0", "cpu"):
+            try:                                      # the GPU broker moves helpers off the GPU for the cortex
+                self.before_load(int(self.estimate(path, s)["totalMb"]))
+            except Exception as e:
+                self._add_log(f"[runner] could not make GPU room: {e}")
+        problems = self.preflight(path, s)
+        if problems:                                  # nothing is stopped: the model that runs now keeps running
+            raise ValueError("Not loading this model: " + "; ".join(problems) + ".")
+        self.stop()
         if self._port_busy(HOST, s["port"]):
             raise ValueError(f"port {s['port']} is already in use by another program; pick another port in this model's settings")
         d = os.path.dirname(path)

@@ -128,16 +128,23 @@ describe("models page", () => {
     await screen.findByRole("status", { name: /Running/ });
     fireEvent.click(screen.getByRole("button", { name: "Server log" }));
     await waitFor(() => expect(screen.getByLabelText("Server log").textContent).toContain("server is listening"));
+    fireEvent.click(screen.getByRole("button", { name: "Network" }));
+    await waitFor(() => expect(screen.getByLabelText("Network log").textContent).toContain("/v1/chat/completions"));
+    fireEvent.click(screen.getByRole("button", { name: "Specialists" }));
+    await waitFor(() => expect(screen.getByLabelText("Specialists log").textContent).toContain("[embed]"));
+    fireEvent.click(screen.getByRole("button", { name: "Everything else" }));
+    await waitFor(() => expect(screen.getByLabelText("Everything else log").textContent).toContain("[stdout]"));
   });
 
   it("routing shows which backend serves each role and how it has judged", async () => {
     await openModels();
     fireEvent.click(screen.getByRole("button", { name: "Routing" }));
     const role = await screen.findByRole("region", { name: "Role summarize" });
-    expect(role.textContent).toContain("served by specialist");
-    expect(role.textContent).toContain("specialist › extractive › internal");
+    expect(role.textContent).toContain("Summarize");
+    expect(role.textContent).toContain("specialist");
+    expect(within(role).getByLabelText("Tries, in order").textContent).toContain("Chat specialistThe cortexBuilt-in rules");
     expect(within(role).getByRole("table").textContent).toContain("81%");
-    expect(screen.getByRole("region", { name: "Role review" }).textContent).toContain("no backend serves it");
+    expect(screen.getByRole("region", { name: "Role review" }).textContent).toContain("Not available yet");
   });
 
   it("with no cortex, a new session offers to load a model", async () => {

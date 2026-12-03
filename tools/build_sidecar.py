@@ -64,11 +64,15 @@ def version_file() -> str:
 PACKAGES = ["herzian", "Core", "Memory_Drive", "websockets"]
 EXCLUDE = ["torch", "torchvision", "torchaudio", "transformers", "sentence_transformers", "llama_cpp", "tensorflow",
            "matplotlib", "IPython", "jupyter", "notebook", "pytest", "scipy", "sklearn", "pandas", "PyQt5", "tkinter",
-           # voice (Language_Drive's speech organs): the backend never loads them
-           "av", "ctranslate2", "onnxruntime", "faster_whisper", "sounddevice", "soundfile", "pyttsx3", "kokoro",
+           # voice runs through OpenVox (Kokoro on onnxruntime, faster-whisper on ctranslate2); never the torch stack,
+           # the old speech organs or local playback (the app plays the audio)
+           "sounddevice", "soundfile", "pyttsx3", "kokoro", "torchgen",
            "PIL", "hf_xet",           # huggingface_hub stays: Cactus imports it before reading its bundled-file overrides
            # Cactus's training, MLX and CLI parts: the router only embeds and classifies
            "cactus.model", "cactus.mlx", "cactus.cli", "cactus.playground", "cactus.environments", "jax", "optax", "flax"]
+VOICE = ["openvox", "kokoro_onnx", "espeakng_loader", "phonemizer", "faster_whisper", "ctranslate2", "onnxruntime",
+         "tokenizers", "av", "pysilero_vad"]
+VOICE_METADATA = ["openvox", "kokoro-onnx", "phonemizer", "faster-whisper", "ctranslate2", "onnxruntime"]
 MODEL_FILES = ["config.json", "model.safetensors", "tokenizer.json", "tokenizer_config.json", "special_tokens_map.json",
                "vocab.txt", "modules.json", "sentence_bert_config.json", "config_sentence_transformers.json",
                os.path.join("1_Pooling", "config.json")]
@@ -150,6 +154,11 @@ def main() -> int:
     args += ["--collect-submodules", "cactus.agent", "--hidden-import", "cactus", "--hidden-import", "cactus._telemetry",
              "--hidden-import", "tools.specialist_server", "--hidden-import", "pydantic", "--hidden-import", "pydantic_core",
              "--hidden-import", "huggingface_hub"]
+    # voice (herzian/voice.py): OpenVox and its engines, with their data files and native libraries
+    for p in VOICE:
+        args += ["--collect-all", p]
+    for d in VOICE_METADATA:
+        args += ["--copy-metadata", d]
     for m in EXCLUDE:
         args += ["--exclude-module", m]
     for p in PACKAGES:

@@ -6,6 +6,7 @@ settings file."""
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 import subprocess
@@ -66,9 +67,13 @@ def sleep_due(t: time.struct_time, at: str, last_date: str | None) -> bool:
 CORTEX_PROBE_CACHE_S = setting("HERZIAN_CORTEX_PROBE_CACHE_S", 10.0, "Seconds a local model server's health is remembered.")
 
 REMOTE = {"anthropic": "Anthropic (Claude)", "google": "Google (Gemini)"}
-DEFAULT_SETTINGS = {"defaultCortex": "llama-server", "defaultMode": "default", "subagentsMax": SUBAGENTS_MAX,
+from ..voice import VOICE_DEFAULT, VOICE_SPEED  # noqa: E402
+
+DEFAULT_SETTINGS = {"defaultCortex": "llama-server", "defaultMode": "auto", "subagentsMax": SUBAGENTS_MAX,
                     "learning": True, "quarantineLessons": False, "notifications": True,
-                    "code.fullAccessHome": True, "code.anywhere": True}
+                    "code.fullAccessHome": True, "code.anywhere": True,
+                    "voice.default": str(VOICE_DEFAULT), "voice.speed": str(float(VOICE_SPEED)), "voice.autoRead": False,
+                    "voice.language": ""}
 
 
 def _size_mb(root: str) -> int:
@@ -109,6 +114,8 @@ class Backend:
         self._internal = None
         self._probes: dict[str, tuple[float, bool]] = {}
         self._lock = threading.RLock()
+        self._self_lock = threading.Lock()                  # refresh_self: one know_self at a time
+        self._self_running = self._self_again = False
         self.tasks = TaskRegistry(self._p("tasks.json"), lambda: self.emit({"type": "tasks.changed"}))
         self.profiles = ModelProfiles(self._p("model_profiles.json"))
         from ..instruments import templates as _templates
@@ -142,6 +149,8 @@ class Backend:
         self._closing = threading.Event()
         self.remote = Remote(self)
         self.runner = Runner(self.home, self._runner_emit, on_running=self._runner_up, token=self._hf_token)
+        from ..voice import Voice
+        self.voice = Voice(lambda e: self.emit(e), lambda: self.settings)   # OpenVox: replies read aloud, speech heard
         self.dev = DevServer(self, self.home)
         if self.settings.get("code.remoteControl"):
             self._remote(True)
@@ -278,7 +287,7 @@ class Backend:
         self._plugin_servers(p.id)
         save_json(self._p("connectors.json"), self.connectors)
         self.emit({"type": "connectors.changed"})
-        threading.Thread(target=self.know_self, name="know-self", daemon=True).start()
+        self.refresh_self()
         return p.view()
 
     def m_plugins_toggle(self, id, enabled):
@@ -290,7 +299,7 @@ class Backend:
                     self._mcp.pop(c["id"]).stop()
         save_json(self._p("connectors.json"), self.connectors)
         self.emit({"type": "connectors.changed"})
-        threading.Thread(target=self.know_self, name="know-self", daemon=True).start()
+        self.refresh_self()
         return {}
 
     def m_plugins_remove(self, id):
@@ -301,7 +310,7 @@ class Backend:
             self.connectors.remove(c)
         save_json(self._p("connectors.json"), self.connectors)
         self.emit({"type": "connectors.changed"})
-        threading.Thread(target=self.know_self, name="know-self", daemon=True).start()
+        self.refresh_self()
         return {}
 
     def m_skills_list(self):
@@ -512,7 +521,11 @@ class Backend:
             model = str(self.settings.get(f"model.{provider}") or PROV.info(provider).get("default") or "")
         key = "" if PRESETS.get(provider, {}).get("local") else keys.get_key(provider)
         url = self.settings.get(f"url.{provider}") or None
-        return make_cortex(provider, model or None, key, url)
+        c = make_cortex(provider, model or None, key, url)
+        c.think = bool(self.settings.get("code.thinking"))
+        from ..models.specialists import describe_image
+        c.see = lambda url: describe_image(self.models, url)
+        return c
 
     # ---- Route specialists: each specialty to the cortex with the best record in it ----------
     def record_specialist(self, agent: str, cortex_id: str, ok: bool) -> None:
@@ -548,7 +561,7 @@ class Backend:
 
     # ---- MCP ------------------------------------------------------------------------------
     def mcp_tools(self) -> list:
-        out = []
+        out, started = [], False
         for c in self.connectors:
             if c.get("kind") != "mcp" or not c.get("enabled"):
                 continue
@@ -558,11 +571,13 @@ class Backend:
                     cl = self._mcp[c["id"]] = MCPClient(self._mcp_cfg(c)).start()
                     c["tools"] = [t["name"] for t in cl.tools]
                     c.pop("note", None)
+                    started = True
                 out += cl.as_tools()
             except Exception as e:
                 c["note"] = f"failed to start: {e}"
                 self.emit({"type": "connectors.changed"})
-        threading.Thread(target=self.know_self, name="know-self", daemon=True).start()
+        if started:                                  # a new server's tools: the harness changed
+            self.refresh_self()
         return out
 
     # ---- the methods ------------------------------------------------------------------------
@@ -584,15 +599,65 @@ class Backend:
         getattr(self.mind.lessons.embedder, "warm", lambda: None)()
         threading.Thread(target=self.router.warm, name="router", daemon=True).start()
         from ..models.bundled import SpecialistServers
-        self.specialists = SpecialistServers()          # the bundled summarizer/reviewer and code-search embedder
-        threading.Thread(target=self.specialists.start, name="specialists", daemon=True).start()
+        self.specialist_servers = SpecialistServers()   # the bundled summarizer/reviewer and code-search embedder (not self.specialists: that is the routing record)
+        threading.Thread(target=self._place_and_start, name="specialists", daemon=True).start()
         self.engine.start()
         self.engine.ready.wait()
         self._clock = threading.Thread(target=self._sleep_clock, name="alpha-sleep", daemon=True)
         self._clock.start()
         self.runner.boot()
         self.dev.boot()
-        threading.Thread(target=self.know_self, name="know-self", daemon=True).start()
+        self.refresh_self()
+
+    # ---- The GPU broker: helpers on the GPU when it has room and they are in demand ------------
+    def _place_and_start(self) -> None:
+        """Decide where each helper runs (gpu.py), then start the specialist servers there."""
+        from ..gpu import PRIORS, VOICE_VRAM_MB, GpuBroker
+        from ..voice import hear_gpu_ok, speak_gpu_ok
+        sp = self.specialist_servers
+        b = self.gpu = GpuBroker()
+        try:
+            for role in sp.owned():
+                need = sp.need_mb(role)
+                if need:
+                    cpu_ms, gpu_ms, rate = PRIORS[role]
+                    b.register(role, need, lambda d, r=role: sp.set_device(r, d), cpu_ms, gpu_ms, rate)
+            for part, ok in (("hear", hear_gpu_ok), ("speak", speak_gpu_ok)):
+                if ok():
+                    cpu_ms, gpu_ms, rate = PRIORS[f"voice-{part}"]
+                    b.register(f"voice-{part}", int(VOICE_VRAM_MB[part]), lambda d, p=part: self.voice.set_device(p, d),
+                               cpu_ms, gpu_ms, rate, device=self.voice.device[part])
+            names = {"specialist": "chat", "embedder": "embed", "reasoner": "reasoner", "vision": "vision"}
+            self.models.on_use = lambda name, ms: b.touch(names.get(name, name), ms)
+            self.voice.on_use = b.touch
+            self.runner.before_load = b.make_room
+            b.place()
+        except Exception as e:
+            logging.getLogger(__name__).warning("GPU broker could not place the helpers: %s", e)
+        self.specialist_servers.start()
+        b.start()
+
+        def arrived(role: str) -> None:              # a specialist's model finished downloading: place it, start it
+            sp.plan([role])
+            need = sp.need_mb(role)
+            if need and role in PRIORS:
+                cpu_ms, gpu_ms, rate = PRIORS[role]
+                b.register(role, need, lambda d, r=role: sp.set_device(r, d), cpu_ms, gpu_ms, rate)
+                b.admit(role)
+            sp.start([role])
+        sp.fetch_missing(arrived)
+
+    def m_gpu_status(self):
+        b = getattr(self, "gpu", None)
+        return b.status() if b is not None else {"gpu": None, "on": False, "forceCpu": False, "budgetMb": 0, "helpers": [], "moves": []}
+
+    def m_gpu_hint(self, helper="", perMinute=6.0):
+        """The app expects a helper to be used soon (voice mode opened, an image attached)."""
+        b = getattr(self, "gpu", None)
+        if b is not None:
+            b.hint(str(helper), float(perMinute or 6.0))
+            threading.Thread(target=b.rebalance, name="gpu-hint", daemon=True).start()
+        return {"ok": True}
 
     # ---- Alpha's mind: one pathway (see engine.py), its sleep and its morning summary ----------
     def memory_person(self, s) -> str | None:
@@ -876,17 +941,25 @@ class Backend:
         return self.settings.get("code.defaultCortex") or self.settings.get("defaultCortex") or "llama-server"
 
     def default_mode(self) -> str:
-        return self.settings.get("code.permissionMode") or self.settings.get("defaultMode") or "default"
+        return self.settings.get("code.permissionMode") or self.settings.get("defaultMode") or "auto"
 
-    def m_cortex_switch(self, sessionId, cortexId, newSessionsToo=False):
-        s = self._session(sessionId)
-        s.cortex_id = cortexId
-        if s.proc is not None:
-            s.proc.cortex = self.cortex(cortexId)    # the instrument changes; Alpha's state does not
-        if newSessionsToo:
+    def m_cortex_switch(self, sessionId="", cortexId="", newSessionsToo=False, everywhere=False):
+        """Think with another cortex from the next step. `everywhere`: every open session and every new one (the
+        default the whole app uses); else this session (and new ones with `newSessionsToo`)."""
+        if not cortexId:
+            raise RpcError(-32602, "no cortex given")
+        targets = [x for x in self.sessions.values() if not getattr(x, "archived", False)] if everywhere else [self._session(sessionId)]
+        for s in targets:
+            if s.cortex_id == cortexId:
+                continue
+            s.cortex_id = cortexId
+            if s.proc is not None:
+                s.proc.cortex = self.cortex(cortexId)    # the instrument changes; Alpha's state does not
+            self.emit({"type": "mission", "sessionId": s.id, "mission": s.mission()}, s.id)   # the top bar shows it now
+            s._touch()
+        if everywhere or newSessionsToo:
             self.m_settings_set("code.defaultCortex", cortexId)
-        s._touch()
-        return {}
+        return {"cortexId": cortexId, "sessions": len(targets)}
 
     # changes
     def _diff(self, cwd: str) -> list[dict]:
@@ -1270,6 +1343,28 @@ class Backend:
                    "Look over the project, do what your role is for where it is clearly worth it, and report what you found and did.")
         return self.m_agents_deploy(sessionId, agentId, job)
 
+    def refresh_self(self) -> None:
+        """Re-index the harness in the background: one run at a time, and asks made while it runs fold into one
+        more run after it (every step used to start its own, hundreds at once, starving the session's work)."""
+        with self._self_lock:
+            if self._self_running:
+                self._self_again = True
+                return
+            self._self_running = True
+
+        def run():
+            while True:
+                try:
+                    self.know_self()
+                finally:
+                    with self._self_lock:
+                        if not self._self_again:
+                            self._self_running = False
+                            return
+                        self._self_again = False
+
+        threading.Thread(target=run, name="know-self", daemon=True).start()
+
     def know_self(self) -> dict:
         """One picture of the harness: its models, instruments, tools, environments, agents and skills go into the
         ontology, so routing, permissions, memory and the model all reason over the same named things."""
@@ -1464,10 +1559,22 @@ class Backend:
         return self._node(nodeId)
 
     def m_memory_forget(self, nodeId):
+        """Forget for good: the memory is erased from its store, not hidden. A concept takes the memories that
+        are only about it; a lesson goes with all its versions."""
+        nid = str(nodeId)
         try:
-            self.mind.lessons.rollback(nodeId)
-        except KeyError:
-            self.mind.project.forget(nodeId)
+            if nid.startswith("g:"):
+                self.engine.forget(int(nid[2:]))
+            elif nid.startswith("project:"):
+                raise RpcError(-32000, "a project is not a memory; forget its memories one by one")
+            elif any(r.id == nid for r in self.mind.project.records):
+                self.mind.project.forget(nid)
+            elif any(v.id == nid for v in self.mind.lessons.versions):
+                self.mind.lessons.purge(nid)
+            else:
+                self.mind.episodes.forget(nid)
+        except (KeyError, ValueError):
+            raise RpcError(-32004, f"no memory {nid}")
         return {}
 
     def m_memory_merge(self, a, b):
@@ -1552,9 +1659,35 @@ class Backend:
         """The orchestration router: what serves each role, the ranking by judged record, every backend."""
         return self.models.status()
 
+    # ---- Windows privacy permissions (microphone, camera, notifications) -------------------------
+    def m_permissions_status(self):
+        from . import winperm
+        return winperm.status()
+
+    def m_permissions_open(self, id=""):
+        from . import winperm
+        return self._run(winperm.open_settings, str(id or ""))
+
+    # ---- Voice (OpenVox): read replies aloud, hear the person ----------------------------------
+    def m_voice_status(self):
+        return self.voice.status()
+
+    def m_voice_prepare(self):
+        return self._run(self.voice.prepare)
+
+    def m_voice_speak(self, text="", voice="", speed=None, id=""):
+        return self._run(self.voice.speak, str(text or ""), str(voice or ""), speed, str(id or ""))
+
+    def m_voice_stop(self, id=""):
+        self.voice.stop(str(id or ""))
+        return {"ok": True}
+
+    def m_voice_transcribe(self, audio="", rate=16000):
+        return self._run(self.voice.transcribe, str(audio or ""), int(rate or 16000))
+
     def m_router_interaction(self):
         """The chat-vs-work router (Needle 3) and the bundled specialist servers: what loaded, and why not."""
-        sp = getattr(self, "specialists", None)
+        sp = getattr(self, "specialist_servers", None)
         return {**self.router.state(), "specialists": dict(sp.status) if sp is not None else {}}
 
     def m_router_route(self, request):
@@ -1576,8 +1709,15 @@ class Backend:
     def m_models_stop(self):
         return self.runner.stop()
 
-    def m_models_logs(self, since=0):
-        return self.runner.logs(int(since))
+    def m_models_logs(self, since=0, channel="llama"):
+        """A log on the Models page: llama (the cortex's llama-server), network, specialists, or app (everything else)."""
+        if channel in ("llama", "", None):
+            return self.runner.logs(int(since))
+        from .. import logbook
+        try:
+            return logbook.read(str(channel), int(since))
+        except ValueError as e:
+            raise RpcError(-32602, str(e))
 
     def m_models_folder(self, path, add=True):
         return self._run(self.runner.folder, path, bool(add))
@@ -1689,6 +1829,10 @@ class Backend:
             self.emit({"type": "settings.changed", "key": f"hasKey.{provider}", "value": bool(value)})
             return self.m_settings_get()
         self.settings[key] = value
+        if key == "code.thinking":                   # running jobs pick it up from their next step
+            for sess in list(self.sessions.values()):
+                if getattr(sess, "proc", None) is not None and getattr(sess.proc, "cortex", None) is not None:
+                    sess.proc.cortex.think = bool(value)
         if key == "code.remoteControl":
             self._remote(bool(value))
         if key in ("code.fullAccessHome", "code.anywhere"):
@@ -1769,7 +1913,7 @@ class Backend:
             c["note"] = f"failed to start: {e}"
         save_json(self._p("connectors.json"), self.connectors)
         self.emit({"type": "connectors.changed"})
-        threading.Thread(target=self.know_self, name="know-self", daemon=True).start()
+        self.refresh_self()
 
     def m_connectors_add(self, name, command="", args=None, env=None, url="", headers=None):
         name, command, url = (name or "").strip(), (command or "").strip(), (url or "").strip()
@@ -1793,7 +1937,7 @@ class Backend:
         self.connectors.remove(c)
         save_json(self._p("connectors.json"), self.connectors)
         self.emit({"type": "connectors.changed"})
-        threading.Thread(target=self.know_self, name="know-self", daemon=True).start()
+        self.refresh_self()
         return {}
 
     def m_skills_create(self, name, description, instructions):
@@ -1806,7 +1950,7 @@ class Backend:
         self.connectors.append(c)
         save_json(self._p("connectors.json"), self.connectors)
         self.emit({"type": "connectors.changed"})
-        threading.Thread(target=self.know_self, name="know-self", daemon=True).start()
+        self.refresh_self()
         return self._connector_view(c)
 
     def m_connectors_restart(self, id):
@@ -1842,6 +1986,9 @@ class Backend:
         self._closing.set()
         self.dev.close()
         self.runner.close()
+        self.voice.stop()
+        if getattr(self, "gpu", None) is not None:
+            self.gpu.stop()
         self.engine.close()
         for s in self.sessions.values():
             s.stop()

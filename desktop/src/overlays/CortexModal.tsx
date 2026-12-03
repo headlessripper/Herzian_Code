@@ -4,7 +4,9 @@ import { Icon, type IconName } from "@/lib/icons";
 import { bridgeHardware, fitsLocal, type Hardware } from "@/native/hw";
 import { openUrl } from "@/native/tauri";
 import { useBackend } from "@/rpc/BackendProvider";
+import { usePersisted } from "@/lib/persist";
 import { useSessions } from "@/store/sessions";
+import { useSettings } from "@/store/settings";
 import { useUi } from "@/store/ui";
 
 const GROUPS: [CortexRef["where"], string, IconName, string, string][] = [
@@ -14,8 +16,9 @@ const GROUPS: [CortexRef["where"], string, IconName, string, string][] = [
 ];
 
 /**
- * Pick the model Alpha thinks with. Every row can be set up from here: the steps to get it running, the key
- * (the person types it; it goes to the OS keyring), the model, and a test call. The top bar pill changes when the
+ * Pick the model Alpha thinks with. A pick applies at once and stays: everywhere (every open session, agents and new
+ * sessions) unless "This session only" is chosen. Every row can be set up from here: the steps to get it running, the
+ * key (the person types it; it goes to the OS keyring), the model, and a test call. The top bar pill changes when the
  * backend's mission event says so, never before.
  */
 export function CortexModal({ sessionId }: { sessionId: string }) {
@@ -26,13 +29,14 @@ export function CortexModal({ sessionId }: { sessionId: string }) {
   const [hw, setHw] = useState<Hardware | null>(null);
   const [pick, setPick] = useState<string | null>(null);
   const [open, setOpen] = useState<string | null>(null);
-  const [newToo, setNewToo] = useState(false);
+  const [scope, setScope] = usePersisted<"everywhere" | "session">("cortex.scope", "everywhere");
   const [busy, setBusy] = useState(false);
+  const [applied, setApplied] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [frontier, setFrontier] = useState(true);
   const fresh = !mission;    // no session: the pick is the default for new sessions
   const [dflt, setDflt] = useState<string | null>(null);
-  const current = mission?.cortex.id ?? dflt ?? undefined;
+  const current = applied ?? mission?.cortex?.id ?? dflt ?? undefined;
 
   const close = () => setUi({ overlay: null });
   const reload = useCallback(() => c.call("cortex.list", {}).then(setList).catch(e => setErr(String(e))), [c]);
@@ -43,7 +47,7 @@ export function CortexModal({ sessionId }: { sessionId: string }) {
   useEffect(() => {
     void reload();
     void c.call("settings.get", {}).then(s => {
-      setDflt(String(s["code.defaultCortex"] ?? s.defaultCortex ?? "") || null);
+      setDflt(String(s["code.defaultCortex"] || s.defaultCortex || "llama-server") || null);
       setFrontier(s["code.frontier"] !== false);
     }).catch(() => {});
     bridgeHardware().then(setHw).catch(() => {});
@@ -60,17 +64,32 @@ export function CortexModal({ sessionId }: { sessionId: string }) {
   };
   const cost = (x: CortexRef) => (x.costPerMTok != null ? `$${x.costPerMTok} / M tokens` : x.where === "local" ? "free" : null);
   const chosen = pick ?? current ?? null;
+  const everywhere = fresh || scope === "everywhere";
+  const label = (id: string) => list.find(x => x.id === id)?.label ?? id;
 
-  const go = async () => {
-    if (!chosen || chosen === current) return;
+  /** Use `id` now: for the whole app (every open session and the default for new ones), or this session only. */
+  const apply = async (id: string, wide = everywhere) => {
+    setPick(id);
     setBusy(true);
+    setErr(null);
     try {
-      if (fresh) await c.call("settings.set", { key: "code.defaultCortex", value: chosen });
-      else await c.call("cortex.switch", { sessionId, cortexId: chosen, newSessionsToo: newToo });
-      close();
+      await c.call("cortex.switch", wide ? { sessionId, cortexId: id, everywhere: true } : { sessionId, cortexId: id });
+      if (wide) {
+        setDflt(id);
+        useSettings.setState(s => ({ values: { ...s.values, "code.defaultCortex": id } }));
+      }
+      setApplied(id);
+      useSettings.getState().toast(`Alpha now thinks with ${label(id)} ${wide ? "everywhere" : "in this session"}${fresh ? "" : `, from step ${(mission?.step ?? 0) + 1}`}.`);
     } catch (e) {
-      setErr(e instanceof Error ? e.message : String(e)); setBusy(false);
+      setPick(null);
+      setErr(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
     }
+  };
+  const changeScope = (v: "everywhere" | "session") => {
+    setScope(v);
+    if (v === "everywhere" && chosen && chosen !== dflt) void apply(chosen, true);   // widen what is in use now
   };
   const toggleFrontier = async () => {
     const v = !frontier; setFrontier(v);
@@ -118,7 +137,7 @@ export function CortexModal({ sessionId }: { sessionId: string }) {
                   return (
                     <div key={x.id} className="col" style={{ gap: 0 }}>
                       <label className={`cortex-row${on ? " on" : ""}${off ? " off" : ""}`}>
-                        <input type="radio" name="cortex" className="sr-only" value={x.id} checked={on} disabled={off} onChange={() => setPick(x.id)} />
+                        <input type="radio" name="cortex" className="sr-only" value={x.id} checked={on} disabled={off || busy} onChange={() => void apply(x.id)} />
                         <span className="radio" aria-hidden>{on && <i />}</span>
                         <span className="ic" style={{ color }}><Icon name={icon} size={17} /></span>
                         <span className="col grow" style={{ gap: 4, minWidth: 0 }}>
@@ -133,7 +152,7 @@ export function CortexModal({ sessionId }: { sessionId: string }) {
                             {off && <span className="tag a">{why}</span>}
                           </span>
                         </span>
-                        <span className="muted" style={{ fontSize: 12, textAlign: "right", maxWidth: 170 }}>{x.id === current ? "current" : off ? null : x.note}</span>
+                        <span className="muted" style={{ fontSize: 12, textAlign: "right", maxWidth: 170 }}>{x.id === current ? <span className="tag g">in use{everywhere ? " everywhere" : ""}</span> : off ? null : x.note}</span>
                         <button type="button" className={`btn sm ${off ? "pri" : "ghost"}`} aria-expanded={isOpen}
                           aria-label={`Set up ${x.label}`}
                           onClick={e => { e.preventDefault(); setOpen(isOpen ? null : x.id); }}>
@@ -150,18 +169,18 @@ export function CortexModal({ sessionId }: { sessionId: string }) {
           {err && <span className="tag r">{err}</span>}
         </div>
         {!fresh && <div className="row" style={{ padding: "14px 26px", borderTop: "1px solid var(--line)", gap: 12 }}>
-          <span className="muted" style={{ fontSize: 13 }}>Apply to</span>
-          <nav className="seg" aria-label="Apply to">
-            <button type="button" className={newToo ? "" : "on"} aria-pressed={!newToo} onClick={() => setNewToo(false)}>This session</button>
-            <button type="button" className={newToo ? "on" : ""} aria-pressed={newToo} onClick={() => setNewToo(true)}>New sessions too</button>
+          <span className="muted" style={{ fontSize: 13 }}>Use it</span>
+          <nav className="seg" aria-label="Use it">
+            <button type="button" className={scope === "everywhere" ? "on" : ""} aria-pressed={scope === "everywhere"} onClick={() => changeScope("everywhere")}>Everywhere</button>
+            <button type="button" className={scope === "session" ? "on" : ""} aria-pressed={scope === "session"} onClick={() => changeScope("session")}>This session only</button>
           </nav>
           <span className="muted" style={{ fontSize: 12.5, marginLeft: 12 }}>Specialists keep their own routing.</span>
         </div>}
-        <div className="row" style={{ padding: "14px 26px 20px", justifyContent: "flex-end", gap: 10 }}>
-          <button type="button" className="btn ghost" onClick={close}>Cancel</button>
-          <button type="button" className="btn pri" disabled={busy || !chosen || chosen === current} onClick={() => void go()}>
-            {fresh ? "Use for new sessions" : `Switch at step ${(mission?.step ?? 0) + 1}`} <Icon name="arrow" size={15} />
-          </button>
+        <div className="row" style={{ padding: "14px 26px 20px", gap: 10 }}>
+          <span className="muted" role="status" style={{ fontSize: 13 }}>
+            {busy ? "Switching…" : current ? <>Thinking with <b style={{ color: "var(--text)" }}>{label(current)}</b>{everywhere ? " everywhere" : " in this session"}. A pick applies at once.</> : "Pick a cortex; it applies at once."}
+          </span>
+          <button type="button" className="btn pri" style={{ marginLeft: "auto" }} onClick={close}>Done</button>
         </div>
       </div>
     </>

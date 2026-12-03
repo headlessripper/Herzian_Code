@@ -21,7 +21,7 @@ describe("boot screen", () => {
 
   it("shows only the stage while the mind loads", () => {
     render(<BootScreen status={{ ready: false, stage: "loading Alpha's memory" }} />);
-    expect(screen.getByText("loading Alpha's memory")).toBeTruthy();
+    expect(screen.getByText("Loading Alpha's memory")).toBeTruthy();
     expect(screen.queryByRole("progressbar")).toBeNull();
   });
 });

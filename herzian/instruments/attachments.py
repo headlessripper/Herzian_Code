@@ -262,6 +262,45 @@ def strip_images(messages: list[dict]) -> list[dict]:
     return out
 
 
+_SEEN: dict[str, str] = {}          # image digest -> its description, so an image is described once per run
+
+
+def describe_images(messages: list[dict], see=None) -> list[dict]:
+    """The conversation with each image replaced by the vision specialist's description of it (`see`, a data URL to
+    words), for a cortex that cannot see; an image nothing could describe becomes a note saying so."""
+    import hashlib
+    out = []
+    for m in messages:
+        c = m.get("content")
+        if not (isinstance(c, list) and any(p.get("type") == "image_url" for p in c)):
+            out.append(m)
+            continue
+        parts, missed = [], 0
+        for p in c:
+            if p.get("type") != "image_url":
+                parts.append(p.get("text", "") if p.get("type") == "text" else "")
+                continue
+            url = str((p.get("image_url") or {}).get("url") or "")
+            key = hashlib.sha1(url.encode()).hexdigest()
+            said = _SEEN.get(key)
+            if said is None and see is not None and url:
+                try:
+                    said = see(url) or ""
+                except Exception:
+                    said = ""
+                if said:
+                    _SEEN[key] = said
+            if said:
+                parts.append(f"[Image, described by the vision specialist because this model cannot see images: {said}]")
+            else:
+                missed += 1
+        text = "\n".join(x for x in parts if x)
+        if missed:
+            text += f"\n\n({missed} attached image{'s' if missed > 1 else ''} could not be shown: this model cannot see images)"
+        out.append({**m, "content": text})
+    return out
+
+
 def text_of(content) -> str:
     if isinstance(content, list):
         return "\n".join(p.get("text", "") for p in content if isinstance(p, dict) and p.get("type") == "text")

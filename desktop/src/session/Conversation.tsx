@@ -6,7 +6,8 @@ import { useSessions } from "@/store/sessions";
 import { useUi } from "@/store/ui";
 import { answerAsk } from "./answer";
 import { AttachmentList } from "./Attachments";
-import { Rich, TurnAsk, TurnDecision, TurnLearned, TurnShell, TurnTool } from "./Turns";
+import { ReadAloud } from "@/voice/VoiceButtons";
+import { LiveReply, Rich, Thinking, TurnAsk, TurnDecision, TurnLearned, TurnShell, TurnTool } from "./Turns";
 
 type Block = { kind: "user"; turn: Extract<Turn, { kind: "user" }> } | { kind: "alpha"; step: number; turns: Turn[] };
 
@@ -30,6 +31,8 @@ export function Conversation({ session, footer, onScrolled }: { session: Session
   const stuck = useRef(true);
   const id = session.summary.id;
   const record = new Map(session.record.map(r => [r.id, r]));
+  const live = useSessions(s => s.live[id]);
+  const liveOn = !!live && session.summary.status === "running";
 
   const fork = async (turnId: string) => {
     const r = await c.call("session.fork", { id, fromTurnId: turnId });
@@ -58,11 +61,11 @@ export function Conversation({ session, footer, onScrolled }: { session: Session
   useLayoutEffect(() => {
     const el = ref.current;
     if (el && stuck.current) el.scrollTop = el.scrollHeight;
-  }, [session.turns.length]);
+  }, [session.turns.length, live?.text.length, live?.thinking.length]);
 
   const render = (t: Turn): ReactNode => {
     switch (t.kind) {
-      case "alpha": return <div key={t.id}><Rich text={t.text} /></div>;
+      case "alpha": return <div key={t.id} className="alpha-say">{t.thinking && <Thinking text={t.thinking} />}{t.text && <Rich text={t.text} />}{t.text && <ReadAloud id={t.id} text={t.text} />}</div>;
       case "tool": return <TurnTool key={t.id} t={t} />;
       case "decision": return <TurnDecision key={t.id} sessionId={id} entry={record.get(t.entry.id) ?? t.entry} />;
       case "ask": return <TurnAsk key={t.id} sessionId={id} t={t} />;
@@ -74,7 +77,7 @@ export function Conversation({ session, footer, onScrolled }: { session: Session
   return (
     <section className="convo" aria-label="Conversation" ref={ref}
       onScroll={e => { const el = e.currentTarget; stuck.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40; onScrolled?.(el.scrollTop > 24); }}>
-      {blocks(session.turns).map((b, i) => b.kind === "user" ? (
+      {blocks(session.turns).map((b, i, all) => b.kind === "user" ? (
         <TurnShell key={b.turn.id} className="turn-user" onFork={() => void fork(b.turn.id)}>
           <div className="mu">
             {b.turn.attachments?.length ? <AttachmentList paths={b.turn.attachments} label="Attached" /> : null}
@@ -88,11 +91,23 @@ export function Conversation({ session, footer, onScrolled }: { session: Session
             <div className="mb">
               <div className="who"><b>Alpha</b>step {b.step}</div>
               {b.turns.map(render)}
-              {i === blocks(session.turns).length - 1 && footer}
+              {i === all.length - 1 && !liveOn && footer}
             </div>
           </div>
         </TurnShell>
       ))}
+      {liveOn && (
+        <div className="turn turn-alpha turn-live">
+          <div className="ma">
+            <span className="av"><HerzianMark size="70%" /></span>
+            <div className="mb">
+              <div className="who"><b>Alpha</b></div>
+              <LiveReply text={live.text} thinking={live.thinking} />
+              {footer}
+            </div>
+          </div>
+        </div>
+      )}
     </section>
   );
 }

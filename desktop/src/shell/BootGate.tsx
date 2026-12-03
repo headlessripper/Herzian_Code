@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { BootStatus } from "@/contract/types";
 import { HerzianMark } from "@/lib/mark";
 import { env } from "@/lib/env";
@@ -6,7 +6,7 @@ import { useBackend } from "@/rpc/BackendProvider";
 import { RpcError } from "@/rpc/client";
 
 const MB = 1e6;
-const mb = (n: number) => Math.round(n / MB).toLocaleString();
+const mb = (n: number) => (n / MB).toLocaleString(undefined, { maximumFractionDigits: 0 });
 
 /** Holds the app until the backend is ready. On the first launch the backend downloads Herzian's models, once:
  * this screen shows which one and how far along, then the app opens on its own. */
@@ -35,26 +35,67 @@ export function BootGate({ children }: { children: ReactNode }) {
   return <BootScreen status={status} />;
 }
 
-export function BootScreen({ status }: { status: BootStatus | null }) {
+/** Download speed from successive progress reports, smoothed; null until two reports are in. */
+function useRate(done: number | null): number | null {
+  const last = useRef<{ t: number; done: number } | null>(null);
+  const [rate, setRate] = useState<number | null>(null);
+  useEffect(() => {
+    if (done == null) { last.current = null; return; }
+    const now = performance.now();
+    const prev = last.current;
+    last.current = { t: now, done };
+    if (!prev || done < prev.done || now - prev.t < 200) return;
+    const r = ((done - prev.done) / (now - prev.t)) * 1000;
+    setRate(x => (x == null ? r : x * 0.7 + r * 0.3));
+  }, [done]);
+  return rate;
+}
+
+function eta(seconds: number): string {
+  if (!isFinite(seconds) || seconds <= 0) return "";
+  if (seconds < 60) return `about ${Math.max(1, Math.round(seconds))} s left`;
+  const m = Math.round(seconds / 60);
+  return m < 60 ? `about ${m} min left` : `about ${Math.floor(m / 60)} h ${m % 60} min left`;
+}
+
+const cap = (s: string) => (s ? s[0].toUpperCase() + s.slice(1) : s);
+
+/** The one boot screen: the backend starting, the mind loading, the first-run model download, or why it could not start. */
+export function BootScreen({ status, title = "Herzian Code", detail, failed = false }:
+  { status: BootStatus | null; title?: string; detail?: string; failed?: boolean }) {
   const p = status?.progress ?? null;
   const pct = p && p.total > 0 ? Math.min(100, Math.floor((p.done / p.total) * 100)) : null;
+  const rate = useRate(p && !p.error ? p.done : null);
+  const left = p && rate && rate > 0 ? eta((p.total - p.done) / rate) : "";
+  const stage = detail ?? (status ? cap(status.stage) : "Starting…");
+  const bad = failed || !!p?.error;
   return (
-    <div className="boot" role="status" aria-live="polite">
-      <div className="boot-card">
-        <div className="boot-mark"><HerzianMark size={44} /></div>
-        <h1 className="boot-title">Herzian Code</h1>
-        <p className="boot-stage">{status ? status.stage : "Starting…"}</p>
-        {pct !== null && p && (
-          <>
-            <div className="boot-bar" role="progressbar" aria-label="Model download" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct}>
-              <div className={`boot-fill${p.error ? " bad" : ""}`} style={{ width: `${pct}%` }} />
+    <div className={`hb${bad ? " hb-bad" : ""}`} role="status" aria-live="polite">
+      <div className="hb-glow" aria-hidden />
+      <div className="hb-card">
+        <div className="hb-logo">
+          <span className="hb-mark"><HerzianMark size={40} /></span>
+        </div>
+        <h1 className="hb-title">{title}</h1>
+        <p className="hb-stage">{stage}</p>
+        {pct !== null && p ? (
+          <div className="hb-dl">
+            <div className="hb-dl-head">
+              <span className="hb-file mono">{p.file}</span>
+              <b className="hb-pct">{pct}%</b>
             </div>
-            <p className="boot-detail">{pct}% · {mb(p.done)} of {mb(p.total)} MB</p>
+            <div className="hb-bar" role="progressbar" aria-label="Model download" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct}>
+              <div className={`hb-fill${p.error ? " bad" : ""}`} style={{ width: `${pct}%` }} />
+            </div>
+            <div className="hb-dl-foot">
+              <span>{mb(p.done)} of {mb(p.total)} MB</span>
+              <span>{p.error ? "" : [rate ? `${(rate / MB).toFixed(1)} MB/s` : "", left].filter(Boolean).join(" · ")}</span>
+            </div>
             {p.error
-              ? <p className="boot-error">{p.error}</p>
-              : <p className="boot-note">This happens once. The models stay in your models folder and are reused from then on.</p>}
-          </>
-        )}
+              ? <p className="hb-error">{p.error}</p>
+              : <p className="hb-note">This happens once. The models stay in your models folder and are reused from then on; if the download is interrupted it picks up where it stopped.</p>}
+          </div>
+        ) : !bad && <div className="hb-indet" aria-hidden><span /></div>}
       </div>
     </div>
   );

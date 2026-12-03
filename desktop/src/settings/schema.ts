@@ -36,6 +36,14 @@ export const SETTINGS: SettingDef[] = [
   // Code
   { key: "code.defaultCortex", tab: "code", section: "Cortex", label: "Default cortex", hint: "The model Alpha thinks with. Swap it any time; the mind and memory stay.", type: "select" },
   { key: "code.routeSpecialists", tab: "code", section: "Cortex", label: "Route specialists by track record", hint: "Each specialty goes to the cortex that has done it best", type: "switch" },
+  { key: "code.thinking", tab: "code", section: "Cortex", label: "Think before answering", hint: "The model reasons first (slower, often better on hard questions); each reply shows its thought process, folded", type: "switch" },
+  // Voice (OpenVox)
+  { key: "voice.default", tab: "voice", section: "Voice", label: "Alpha's voice", hint: "The OpenVox voice Alpha speaks with. Pick one to hear it.", type: "select" },
+  { key: "voice.speed", tab: "voice", section: "Voice", label: "Speaking speed", type: "seg", options: ["Slower", "Natural", "Faster", "Quick"], values: ["0.85", "1.0", "1.15", "1.3"] },
+  { key: "voice.autoRead", tab: "voice", section: "Voice", label: "Read replies aloud", hint: "Every reply is spoken as it is written, not only in voice mode. Each reply also has its own Read aloud button.", type: "switch" },
+  { key: "voice.language", tab: "voice", section: "Listening", label: "Language you speak", hint: "Detecting works for most languages; naming yours is a little quicker and surer", type: "select",
+    options: ["Detect automatically", "English", "Spanish", "French", "German", "Italian", "Portuguese", "Dutch", "Japanese", "Chinese", "Korean", "Hindi"],
+    values: ["", "en", "es", "fr", "de", "it", "pt", "nl", "ja", "zh", "ko", "hi"] },
   { key: "code.frontier", tab: "code", section: "Cortex", label: "Frontier cortex", hint: "Claude, Gemini and the other hosted frontier models, with your own API key", type: "switch" },
   { key: "code.permissionMode", tab: "code", section: "Sessions", label: "Default permission mode", hint: "Accept edits still asks for installs, pushes and anything outside the worktree. Auto lets Herzian decide: it goes ahead on routine work and asks only for risky or irreversible actions", type: "seg", options: ["Plan", "Ask first", "Accept edits", "Auto"], values: ["plan", "default", "accept-edits", "auto"], widens: true },
   { key: "code.fullAccessHome", tab: "code", section: "Sessions", label: "Full access in my user folder", hint: "Alpha reads, edits and runs anywhere in your user folder without asking. Plan mode and your always-ask commands still hold.", type: "switch", widens: true,

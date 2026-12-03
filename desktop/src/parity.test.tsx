@@ -83,7 +83,7 @@ const BOARDS: [string, Board, [string, string, string]][] = [
   ["Main", {}, ["Make the CSV importer accept quoted newlines without breaking the public API", "fix the tokenizer's quote state", "2 specialists out"]],
   ["MainPaper", { theme: "paper" }, ["Quoted fields with newlines in them split into two rows. Fix it, and don't change the public API.", "Ask first", "plan 4/7"]],
   ["Empty", { route: "new" }, ["What should I work on?", "Projects on this PC", "remembered for this project"]],
-  ["EmptyTide", { route: "new", theme: "tide" }, ["Done when: tests pass", "or clone from GitHub", "Themes"]],
+  ["EmptyTide", { route: "new", theme: "tide" }, ["Done when: tests pass", "from GitHub, into a folder here", "Themes"]],
   ["Agents", { route: "agents" }, ["The team", "Resting ground", "Holds the mission. Sent out two questions and reads what comes back."]],
   ["Memory", { route: "memory", then: async () => {
     await waitFor(() => expect(fg.nodes.length).toBeGreaterThan(0), { timeout: SLOW });
@@ -97,7 +97,7 @@ const BOARDS: [string, Board, [string, string, string]][] = [
   ["Tasks", { pane: "tasks" }, ["Sleep: consolidate today", "Proof run, 10 trials", "1 waiting on you"]],
   ["SideChat", { pane: "sidechat" }, ["Doesn't change the mission or touch files", "Add to mission as a constraint", "same mind, separate"]],
   ["Screenshot", { overlay: "screenshot" }, ["Send to Alpha", "Full screen", "Only the area you choose is sent, and it stays in this session."]],
-  ["Cortex", { overlay: "cortex" }, ["The mind, its memory and the mission stay. Only the model it thinks with changes, from the next step.", "best record on planning in this project", "Apply to"]],
+  ["Cortex", { overlay: "cortex" }, ["The mind, its memory and the mission stay. Only the model it thinks with changes, from the next step.", "best record on planning in this project", "This session only"]],
   ["Bubble", { panel: "pc" }, ["Legion · 2 projects", "prune 1 stale", "Open a folder"]],
   ["SettingsCode", { settings: "code" }, ["How Alpha works in your projects.", "Route specialists by track record", "Default permission mode"]],
   ["SettingsNotifications", { settings: "notifications" }, ["When and how Alpha gets your attention.", "Alpha needs me", "Morning summary"]],

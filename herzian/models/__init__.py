@@ -24,10 +24,11 @@ SPECIALIST_URL = setting("HERZIAN_SPECIALIST_URL", "http://127.0.0.1:8081",
                          "A llama-server with a small chat model for specialist roles ('' = none). tools/specialist_server.py starts one.")
 EMBED_URL = setting("HERZIAN_EMBED_URL", "http://127.0.0.1:8082",
                     "A llama-server in embedding mode for code search ('' = none). tools/specialist_server.py --role embed starts one.")
-REASONER_URL = setting("HERZIAN_REASONER_URL", "",
-                       "An OpenAI-compatible server with a reasoning model for second opinions on hard questions ('' = none).")
+REASONER_URL = setting("HERZIAN_REASONER_URL", "http://127.0.0.1:8084",
+                       "An OpenAI-compatible server with a reasoning model for second opinions on hard questions ('' = none). "
+                       "The bundled one is LFM2.5-1.2B-Thinking.")
 REASONER_KEY = setting("HERZIAN_REASONER_API_KEY", "", "API key for the reasoner server, if it needs one.")
-VISION_URL = setting("HERZIAN_VISION_URL", "",
+VISION_URL = setting("HERZIAN_VISION_URL", "http://127.0.0.1:8083",
                      "An OpenAI-compatible server with a vision model (llama-server with --mmproj) for describing images ('' = none).")
 SPECIALIST_KEY = setting("HERZIAN_SPECIALIST_API_KEY", "", "API key for the specialist and embedding servers, if they need one.")
 
@@ -37,7 +38,7 @@ def build_models(home: str | None, internal=None, needle=None, graph_embedder=No
     backends = {
         "specialist": ServerBackend("specialist", SPECIALIST_URL, ("complete",), SPECIALIST_KEY, "gpu"),
         "embedder": ServerBackend("embedder", EMBED_URL, ("embed",), SPECIALIST_KEY, "gpu"),
-        "reasoner": ServerBackend("reasoner", REASONER_URL, ("complete", "reason"), REASONER_KEY, "remote"),
+        "reasoner": ServerBackend("reasoner", REASONER_URL, ("complete", "reason"), REASONER_KEY or SPECIALIST_KEY, "gpu"),
         "vision": ServerBackend("vision", VISION_URL, ("see",), SPECIALIST_KEY, "gpu"),
         "extractive": ExtractiveSummarizer(),
     }

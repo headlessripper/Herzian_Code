@@ -48,7 +48,7 @@ export interface RecordEntry {
 
 export type Turn =
   | { kind: "user"; id: string; text: string; attachments?: string[] }
-  | { kind: "alpha"; id: string; step: number; text: string }
+  | { kind: "alpha"; id: string; step: number; text: string; thinking?: string }
   | { kind: "tool"; id: string; step: number; tool: string; target: string; ms: number; expected: string; got: string; surprise: boolean; replanned?: string }
   | { kind: "decision"; id: string; entry: RecordEntry }
   | { kind: "ask"; id: string; askId: string; step: number; title: string; reason: string; command: string; why: string; always: string; answered?: PermissionChoice }
@@ -284,3 +284,41 @@ export type RouterStatus = Record<string, RouterRoleStatus | Record<string, unkn
 /** A first-run model download, while the backend boots (herzian/models/bundled.py). */
 export interface BootProgress { message: string; file: string; done: number; total: number; error: string }
 export interface BootStatus { ready: boolean; stage: string; progress?: BootProgress | null }
+
+/** Voice, through OpenVox: one of its built-in voices. */
+export interface VoiceInfo { id: string; name: string; accent: string; gender: string }
+/** The voice models' first download, as it goes. */
+export interface VoiceProgress { file: string; role: string; done: number; total: number }
+/** A Windows privacy permission Herzian needs (server winperm.py). */
+export interface PermissionItem {
+  id: "microphone" | "camera" | "notifications";
+  label: string;
+  why: string;
+  state: "allowed" | "denied" | "off-for-desktop-apps" | "off-for-device" | "unknown";
+  detail: string;
+  settings: string;
+}
+export interface PermissionsStatus { platform: string; items: PermissionItem[] }
+
+/** One helper model the GPU broker places (server gpu.py). */
+export interface GpuHelper { name: string; device: "gpu" | "cpu"; needMb: number; perMin: number; cpuMs: number; gpuMs: number; moveMs: number; savesMs: number }
+/** Where the helper models run, and why they moved. */
+export interface GpuStatus {
+  gpu: { name?: string; total?: number; free?: number } | null;
+  on: boolean;
+  forceCpu: boolean;
+  budgetMb: number;
+  helpers: GpuHelper[];
+  moves: { at: number; helper: string; to: string; why: string }[];
+}
+
+export interface VoiceStatus {
+  /** OpenVox and its engines are in this build. */
+  available: boolean; why: string;
+  /** The speaking (Kokoro) and listening (faster-whisper) models are downloaded. */
+  speak: boolean; hear: boolean;
+  preparing: VoiceProgress | null; error: string;
+  voices: VoiceInfo[]; default: string; speed: number;
+  /** MB still to download before voice works. */
+  downloadMb: number;
+}

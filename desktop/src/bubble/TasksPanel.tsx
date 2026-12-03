@@ -1,6 +1,6 @@
 import { useBackend } from "@/rpc/BackendProvider";
 import { useSessions } from "@/store/sessions";
-import { useLiveTasks, useTasks } from "@/store/tasks";
+import { taskSummary, useLiveTasks, useTasks } from "@/store/tasks";
 import { Icon } from "@/lib/icons";
 import { useUi } from "@/store/ui";
 import { PanelFrame } from "./PanelFrame";
@@ -14,20 +14,17 @@ export function TasksPanel({ side, top, onClose }: { side: "left" | "right"; top
   const byId = useTasks(s => s.byId);
   useLiveTasks(c);
 
-  const running = list.filter(s => !s.archived && s.status === "running");
-  const waiting = list.filter(s => !s.archived && s.status === "waiting");
-  const scheduled = Object.values(byId).filter(t => t.status === "scheduled");
-  const background = Object.values(byId).filter(t => t.kind !== "session" && t.status !== "scheduled");
+  const { running, waiting, background, scheduled, runningCount } = taskSummary(list, byId);
   const title = (sid: string) => list.find(s => s.id === sid)?.title ?? "";
   const jump = (id: string) => { go({ view: "session", id }); onClose(); };
 
   return (
     <PanelFrame label="Tasks" icon="tasks" color="var(--acc)" side={side} top={top} onClose={onClose}
-      meta={`${running.length + background.filter(t => t.status === "running").length} running · ${waiting.length} waiting`}>
+      meta={`${runningCount} running · ${waiting.length} waiting`}>
       {running.map(s => (
         <button key={s.id} type="button" className="si" onClick={() => jump(s.id)}>
           <span className="dot run" /><span className="n">{s.title}</span>
-          <span className="m">{open[s.id] ? `step ${open[s.id].mission.step}` : s.elapsed}</span>
+          <span className="m">{open[s.id]?.mission ? `step ${open[s.id].mission.step}` : s.elapsed}</span>
         </button>
       ))}
       {waiting.map(s => (

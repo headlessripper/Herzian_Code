@@ -709,6 +709,23 @@ class Storage:
                 out.append((int(r["id"]), r["name"], emb))
         return out
 
+    def forget_entity(self, entity_id: int) -> int:
+        """Erase a concept for good: its links, and every memory that names it and nothing else (a memory that
+        also names other concepts stays, without its mention of this one). Returns the memories erased."""
+        c = self.conn
+        only = [int(r[0]) for r in c.execute(
+            "SELECT m.observation_id FROM mentions m WHERE m.entity_id=? AND NOT EXISTS ("
+            "SELECT 1 FROM mentions o WHERE o.observation_id = m.observation_id AND o.entity_id != ?)",
+            (entity_id, entity_id)).fetchall()]
+        for oid in only:
+            c.execute("DELETE FROM mentions WHERE observation_id=?", (oid,))
+            c.execute("DELETE FROM observations WHERE id=?", (oid,))
+        c.execute("DELETE FROM mentions WHERE entity_id=?", (entity_id,))
+        c.execute("DELETE FROM relations WHERE src=? OR dst=?", (entity_id, entity_id))
+        c.execute("DELETE FROM entities WHERE id=?", (entity_id,))
+        c.commit()
+        return len(only)
+
     def merge_entities(self, canonical_id: int, dup_id: int) -> None:
         """Fold dup_id into canonical_id: redirect its relations (summing colliding
         weights, keeping the later last_fired) and mentions, then delete dup_id.

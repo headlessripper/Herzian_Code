@@ -63,7 +63,8 @@ describe("chat or work", () => {
   it("offers Auto permissions in the composer", async () => {
     await openSession("csv");
     const set = spyOnCall("session.setMode");
-    fireEvent.click(screen.getByRole("button", { name: /Auto$/ }));
+    fireEvent.click(screen.getAllByRole("button", { name: /^Permission mode/ }).at(-1)!);
+    fireEvent.click(screen.getByRole("menuitemradio", { name: /^Auto/ }));
     expect(set).toHaveBeenCalledWith({ id: "csv", mode: "auto" });
   });
 });

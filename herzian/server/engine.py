@@ -208,6 +208,13 @@ class Engine:
             return [{"text": r[0], "source": src.get(r[2], "inferred"), "where": r[3] or "Alpha's memory",
                      "when": time.strftime("%Y-%m-%d", time.localtime(r[1]))} for r in rows]
 
+    def forget(self, entity_id: int) -> int:
+        """Erase a concept of the graph memory for good (the Memory canvas's Forget)."""
+        with self._lock:
+            if self.mind is None:
+                raise KeyError(entity_id)
+            return self.mind.forget_concept(int(entity_id))
+
     def graph(self, limit: int = GRAPH_CONCEPTS) -> tuple[list[dict], list[dict]]:
         """The strongest concepts of the graph memory and the links between them, for the memory canvas."""
         with self._lock:

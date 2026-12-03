@@ -3,7 +3,7 @@
 :root,.t-ember{
   --page:#050507;--bg:#09090B;--rail:#0C0C0F;--panel:#0E0E11;--card:#141418;--field:#121216;--raised:#18181D;--hover:#1A1A1F;--well:#0B0B0E;--deep:#08080A;--term:#08080A;
   --line:#18181D;--line-top:#141418;--line-2:#1E1E24;--line-3:#2A2A31;--frame:#1F1F25;--track:#1F1F25;--seg-on:#1E1E24;--soft:rgba(255,255,255,.03);--soft-2:rgba(255,255,255,.06);
-  --text:#F4F4F5;--text-2:#A1A1AA;--text-3:#71717A;--text-4:#52525B;--rail-ink:#8A8A93;
+  --text:#F4F4F5;--text-2:#B9B9C2;--text-3:#8E8E98;--text-4:#7A7A84;--rail-ink:#A0A0AA;
   --acc:#F5B544;--acc-2:#F7C66E;--acc-3:#FAD7A0;--acc-bg:#2A2012;--acc-line:#3A2C17;--acc-deep:#5A4019;
   --grad:linear-gradient(135deg,#F5B544,#F97362);--on-acc:#140B05;
   --mind:#2DD4BF;--mind-bg:#0E2A27;--told:#F7C66E;--read:#93C5FD;
@@ -16,7 +16,7 @@
 .t-tide{--acc:#2DD4BF;--acc-2:#5EEAD4;--acc-3:#99F6E4;--acc-bg:#0E2A27;--acc-line:#16302D;--acc-deep:#1C4A44;--grad:linear-gradient(135deg,#2DD4BF,#60A5FA);--on-acc:#04110F;--mind:#60A5FA;--mind-bg:#0F1D33;--told:#5EEAD4;--read:#F0ABFC;--rail-on:#11201E;--hero-tint:#0C2A2E;--hero-line:#14282A;--wait:#FCD34D;--wait-bg:#2A2410}
 .t-paper{--page:#E9E7E2;--bg:#F7F6F3;--rail:#EFEEEA;--panel:#FBFAF8;--card:#FFFFFF;--field:#F2F1ED;--raised:#EAE8E3;--hover:#E7E5DF;--well:#FFFFFF;--deep:#FBFAF8;--term:#151517;
   --line:#E6E4DE;--line-top:#E6E4DE;--line-2:#DEDBD4;--line-3:#CFCBC2;--frame:#D6D3CB;--track:#E2DFD8;--seg-on:#FFFFFF;--soft:rgba(0,0,0,.02);--soft-2:rgba(0,0,0,.05);
-  --text:#18181B;--text-2:#52525B;--text-3:#71717A;--text-4:#A1A1AA;--rail-ink:#71717A;
+  --text:#18181B;--text-2:#46464E;--text-3:#5F5F68;--text-4:#8A8A93;--rail-ink:#71717A;
   --acc:#D9861C;--acc-2:#C47A16;--acc-3:#8F5208;--acc-bg:#FBEBD3;--acc-line:#F1D3A6;--acc-deep:#E8B877;--grad:linear-gradient(135deg,#F2A93B,#F2705E);--on-acc:#1C0F04;
   --mind:#0F9E8E;--mind-bg:#D7F3EF;--told:#C47A16;--read:#2563EB;--rail-on:#F6E7D2;--hero-tint:#FCE3C4;--hero-line:#F1DEC5;
   --ok:#4D7C0F;--ok-bg:#ECF5D8;--ok-line:#D3E7AE;--bad:#E11D48;--bad-bg:#FDE7EA;--bad-line:#F8C6CF;--wait:#C47A16;--wait-bg:#FBEBD3;--lift:0 40px 100px rgba(40,30,10,.18)}

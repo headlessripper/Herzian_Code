@@ -50,7 +50,7 @@ export function BridgePanel({ side, top, onClose }: { side: "left" | "right"; to
   useEffect(() => {
     const load = () => {
       void c.call("cortex.list", {}).then(setCortexes).catch(() => {});
-      void c.call("settings.get", {}).then(s => setCurrent(String(s["code.defaultCortex"] ?? s.defaultCortex ?? ""))).catch(() => {});
+      void c.call("settings.get", {}).then(s => setCurrent(String(s["code.defaultCortex"] || s.defaultCortex || "llama-server"))).catch(() => {});
       void c.call("models.status", {}).then(setRun).catch(() => {});
       void c.call("dev.status", {}).then(setDev).catch(() => {});
       void c.call("connectors.list", {}).then(l => setMcp(l.filter(x => x.kind === "mcp"))).catch(() => {});
@@ -72,6 +72,7 @@ export function BridgePanel({ side, top, onClose }: { side: "left" | "right"; to
 
   const cortex = cortexes.find(x => x.id === current);
   const gpu = (hw as SystemInfo | null)?.gpus[0];
+  const external = run?.state !== "running" && cortex?.where === "local" && cortex.available !== false;   // a server started outside the app
   const mcpOn = mcp.filter(x => x.enabled);
   const mcpBad = mcpOn.filter(x => x.note && /fail|error|not/i.test(x.note));
   const openModels = () => { onClose(); go({ view: "models", sessionId: sid }); };
@@ -94,10 +95,11 @@ export function BridgePanel({ side, top, onClose }: { side: "left" | "right"; to
             <Link up={cortex ? cortex.available !== false : false} title={cortex?.label ?? "No cortex chosen"}
               sub={cortex ? [cortex.where === "local" ? "on this PC" : cortex.where === "frontier" ? "frontier API" : "hosted API", cortex.model, cortex.note].filter(Boolean).join(" · ") : "pick the model Alpha thinks with"}
               act={<button type="button" className="btn sm" onClick={() => setUi({ overlay: "cortex" })}>Switch</button>} />
-            <Link up={run ? (run.state === "running" ? true : run.state === "loading" ? null : false) : false}
-              title={run?.state === "running" ? `Model server: ${run.name ?? run.model ?? "running"}` : run?.state === "loading" ? "Model server loading" : "Model server off"}
+            <Link up={run?.state === "running" || external ? true : run?.state === "loading" ? null : false}
+              title={run?.state === "running" ? `Model server: ${run.name ?? run.model ?? "running"}` : run?.state === "loading" ? "Model server loading"
+                : external ? "Model server: already running" : "Model server off"}
               sub={run?.state === "running" ? [run.url, run.settings?.context ? `${Math.round(run.settings.context / 1024)}K context` : "", gpu ? `VRAM ${gb(gpu.usedMb)} / ${gb(gpu.vramMb)} GB` : ""].filter(Boolean).join(" · ")
-                : run?.error ? run.error : "start a model in Models to run Alpha on this PC"}
+                : external ? `answering at ${cortex?.url || cortex?.detail}` : run?.error ? run.error : "start a model in Models to run Alpha on this PC"}
               act={<button type="button" className="btn sm" onClick={openModels}>Models</button>} />
           </div>
 

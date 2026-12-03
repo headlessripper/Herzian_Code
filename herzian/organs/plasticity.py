@@ -132,6 +132,15 @@ class LessonStore:
         order = sorted((l for l in pool if l.id in scores), key=lambda l: -scores[l.id])
         return order[:k]
 
+    def purge(self, lid: str) -> int:
+        """Erase a lesson and all its versions for good (rollback keeps it, marked)."""
+        before = len(self.versions)
+        self.versions = [v for v in self.versions if v.id != lid]
+        if len(self.versions) == before:
+            raise KeyError(lid)
+        self._save()
+        return before - len(self.versions)
+
     def rollback(self, lid: str) -> Lesson:
         return self._bump(self.get(lid), status="rolled_back")
 

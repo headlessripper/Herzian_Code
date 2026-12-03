@@ -16,13 +16,14 @@ from ..core.internal import CortexInternal, NoInternal
 from ..core.process import Mind, ObjectiveProcess, Organs
 from ..core.router import Route
 from ..core.shortlist import shortlist
-from ..instruments.cortex import Cortex, CortexError, OpenAICortex
+from ..instruments.cortex import Cortex, CortexError, OpenAICortex, streaming
 from ..instruments.permissions import Folder, PermissionGate
 from ..instruments.profiles import SMALL_WINDOW, is_valid_call
 from ..instruments.tools import BY_NAME, ToolBox, ToolContext, Workspace
 from ..organs.self import PRINCIPLES
 from .policy import guard_web_copies, session_options
 
+LIVE_FLUSH_MS = setting("HERZIAN_LIVE_FLUSH_MS", 60, "How often (ms) a reply being written is pushed to the app while it streams.")
 SESSION_MAX_STEPS = setting("HERZIAN_SESSION_MAX_STEPS", 200, "Model calls one job may make before it pauses and says so.")
 SESSION_BUDGET_TOKENS = setting("HERZIAN_SESSION_BUDGET_TOKENS", 2000000, "Tokens one job may spend before it pauses and says so.")
 SESSION_MAX_MINUTES = setting("HERZIAN_SESSION_MAX_MINUTES", 240, "Minutes one job may run before it pauses and says so.")
@@ -274,6 +275,23 @@ class Session:
         self.save()
         self.b.emit({"type": "session.summary", "summary": self.summary()})
 
+    def _live(self, kind: str, piece: str) -> None:
+        """A piece of the reply the model is writing now, shown live; the turn replaces it when it lands.
+        Pieces are batched so the socket carries a few updates a second, not one per token."""
+        now = time.monotonic()
+        if kind == "reset":
+            self._live_buf, self._live_at = {"text": "", "thinking": ""}, now
+            self.b.emit({"type": "stream", "sessionId": self.id, "reset": True}, self.id)
+            return
+        buf = getattr(self, "_live_buf", None)
+        if buf is None:
+            buf = self._live_buf = {"text": "", "thinking": ""}
+            self._live_at = now
+        buf[kind] = buf.get(kind, "") + piece
+        if (now - getattr(self, "_live_at", 0.0)) * 1000 >= int(LIVE_FLUSH_MS) or len(buf["text"]) + len(buf["thinking"]) > 600:
+            self.b.emit({"type": "stream", "sessionId": self.id, "text": buf["text"], "thinking": buf["thinking"]}, self.id)
+            self._live_buf, self._live_at = {"text": "", "thinking": ""}, now
+
     def _turn(self, turn: dict) -> None:
         for i, t in enumerate(self.turns):
             if t["id"] == turn["id"]:
@@ -346,8 +364,9 @@ class Session:
                              "title": "Alpha is surprised", "body": f"{body['tool']} keeps failing; it is changing approach"})
             if body["tool"] in ("write_file", "edit_file", "append_file"):
                 self.b.emit({"type": "changes", "sessionId": self.id}, self.id)
-        elif ev.kind == "note" and body.get("text"):
-            self._turn({"kind": "alpha", "id": new_id("t"), "step": self.step, "text": body["text"]})
+        elif ev.kind == "note" and (body.get("text") or body.get("thinking")):
+            self._turn({"kind": "alpha", "id": new_id("t"), "step": self.step, "text": body.get("text") or "",
+                        **({"thinking": body["thinking"]} if body.get("thinking") else {})})
         elif ev.kind == "learned":
             c = body.get("content", {})
             e = self.add_record("procedure", c.get("rule", ""), "alpha", "unverified")
@@ -474,6 +493,7 @@ class Session:
                                          verify="auto", auto_continue=True, system_key="job",
                                          checkpoint=(lambda d: cps.save(self.id, d)) if cps is not None else None,
                                          resume=resume)
+            self.proc.on_live = self._live
             mid = cortex.model_id
             self.proc.on_tool_call = lambda name, ok, err: self.b.profiles.record(mid, ok, err)
             ws.touched.update(getattr(self, "touched", None) or {})     # Changes keeps every run's edits
@@ -657,15 +677,21 @@ class Session:
                 system += "\n\n" + extra
             msgs = [{"role": "system", "content": system}, *self._history_msgs(),
                     {"role": "user", "content": self._with_attachments(text, attachments)}]
-            reply_text, spent = "", 0
+            reply_text, spent, thoughts = "", 0, []
             for _ in range(int(CONVERSE_STEPS)):
                 if self.stop_ev.is_set():
                     break
-                r = cortex.chat(msgs, box.specs())
+                with streaming(self._live):
+                    r = cortex.chat(msgs, box.specs())
                 spent += r.usage.total
                 if not r.tool_calls:
                     reply_text = r.content or ""
+                    if r.thinking:
+                        thoughts.append(r.thinking)
                     break
+                if (r.content or "").strip() or r.thinking:   # what it said and thought before reaching for tools
+                    self._turn({"kind": "alpha", "id": new_id("t"), "step": self.step, "text": (r.content or "").strip(),
+                                **({"thinking": r.thinking} if r.thinking else {})})
                 msgs.append({"role": "assistant", "content": r.content, "tool_calls": [
                     {"id": c.id, "type": "function", "function": {"name": c.name, "arguments": json.dumps(c.arguments)}}
                     for c in r.tool_calls]})
@@ -689,8 +715,9 @@ class Session:
             if escalate:
                 note = (reply_text.strip() + "\n\n" if reply_text.strip() else "") + "Starting work: " + escalate[0]
                 self._turn({"kind": "alpha", "id": new_id("t"), "step": self.step, "text": note})
-            elif reply_text:
-                self._turn({"kind": "alpha", "id": new_id("t"), "step": self.step, "text": reply_text})
+            elif reply_text or thoughts:
+                self._turn({"kind": "alpha", "id": new_id("t"), "step": self.step, "text": reply_text,
+                            **({"thinking": "\n\n".join(thoughts)} if thoughts else {})})
             self.status, self.detail = "idle", ""
         except CortexError as e:
             self.status, self.detail = "failed", f"model: {e}"

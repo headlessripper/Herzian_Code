@@ -251,7 +251,7 @@ def _fmt_value(v) -> str:
 # ---- discovery + file generation ------------------------------------------------
 PACKAGES = ["Core", "Memory_Drive", "herzian"]
 TOOL_MODULES = ["tools.pc_eval", "tools.pc_capacity", "tools.pc_pretrain", "tools.pc_curricula",
-                "tools.quarantine_state", "tools.cortex_server", "tools.build_sidecar", "Main"]
+                "tools.quarantine_state", "tools.cortex_server", "tools.build_sidecar", "tools.specialist_server", "Main"]
 _SKIP = ("tests", "demo", "__main__", "conftest")
 
 

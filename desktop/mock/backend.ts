@@ -3,7 +3,8 @@
 import type { AppEvent } from "../src/contract/events";
 import type { ConnState, Transport } from "../src/rpc/client";
 import type {
-  BgTask, Download, Profile, LocalModel, MemGraph, ModelDownload, ModelFolder, RunStatus, PermissionChoice, PrState, RecordEntry, Session, SessionSummary, Settings, SideMessage, TermEntry, ToolNode, Turn, EnvItem, DevStatus, DevRequest,} from "../src/contract/types";
+  BgTask, Download, Profile, LocalModel, MemGraph, ModelDownload, ModelFolder, RunStatus, PermissionChoice, PrState, RecordEntry, Session, SessionSummary, Settings, SideMessage, TermEntry, ToolNode, Turn, EnvItem, DevStatus, DevRequest,  VoiceStatus,
+} from "../src/contract/types";
 import { buildMemoryGraph, WHY } from "./memory-graph";
 import * as S from "./scenario";
 
@@ -106,9 +107,28 @@ export function createMockBackend(opts: MockOptions = {}): MockBackend {
   const envItems: EnvItem[] = clone(S.ENV_ITEMS);
   let dev: DevStatus = clone(S.DEV_STATUS);
   const devLog: DevRequest[] = [];
+  let voice: VoiceStatus = { available: true, why: "", speak: false, hear: false, preparing: null, error: "", default: "af_heart", speed: 1,
+    downloadMb: 838, voices: [{ id: "af_heart", name: "Heart", accent: "American", gender: "female" }, { id: "am_michael", name: "Michael", accent: "American", gender: "male" },
+      { id: "bf_emma", name: "Emma", accent: "British", gender: "female" }, { id: "bm_george", name: "George", accent: "British", gender: "male" }] };
   const devEmit = () => emit({ type: "dev.status", status: dev });
   const handlers: Record<string, (p: any) => unknown> = {
     "app.status": () => ({ ready: true, stage: "ready" }),
+    "gpu.status": () => ({ gpu: { name: "NVIDIA GeForce RTX 4060 Laptop GPU", total: 8188, free: 2100 }, on: true, forceCpu: false, budgetMb: 2100,
+      helpers: [{ name: "embed", device: "gpu", needMb: 935, perMin: 2.4, cpuMs: 120, gpuMs: 20, moveMs: 3000, savesMs: 72000 },
+                { name: "chat", device: "cpu", needMb: 716, perMin: 0.4, cpuMs: 1500, gpuMs: 250, moveMs: 3000, savesMs: 150000 }],
+      moves: [{ at: Date.now() / 1000 - 60, helper: "embed", to: "gpu", why: "fits at boot" }] }),
+    "gpu.hint": () => ({ ok: true }),
+    "permissions.status": () => ({ platform: "win32", items: [
+      { id: "microphone", label: "Microphone", why: "Voice mode and dictation hear you through it.", state: "allowed", detail: "Windows allows it.", settings: "ms-settings:privacy-microphone" },
+      { id: "camera", label: "Camera", why: "Take a photo, in the composer's + menu, uses it.", state: "off-for-desktop-apps", detail: "On, but \"Let desktop apps access\" it is off, and Herzian is a desktop app.", settings: "ms-settings:privacy-webcam" },
+      { id: "notifications", label: "Notifications", why: "Herzian tells you when a long task finishes or needs you.", state: "allowed", detail: "Windows shows notifications.", settings: "ms-settings:notifications" },
+    ] }),
+    "permissions.open": p => ({ ok: true, opened: `ms-settings:${String(p.id)}` }),
+    "voice.status": () => voice,
+    "voice.prepare": () => { voice = { ...voice, speak: true, hear: true, downloadMb: 0 }; setTimeout(() => emit({ type: "voice.status", status: voice }), 50 / speed); return voice; },
+    "voice.speak": p => { const id = String(p.id || "v1"); setTimeout(() => emit({ type: "voice.audio", id, seq: 0, last: true }), 30 / speed); return { id, chars: String(p.text ?? "").length }; },
+    "voice.stop": () => ({ ok: true }),
+    "voice.transcribe": () => ({ text: "Show me what changed today", ms: 120 }),
     "session.list": () => ({ sessions: list.filter(s => !s.archived), proposals }),
     "session.get": p => ({ ...session(p.id), context: { used: 14200, window: 32768, compactions: 1, saved: 22100, spent: 61800 } }),
     "session.create": p => {
@@ -212,12 +232,16 @@ export function createMockBackend(opts: MockOptions = {}): MockBackend {
     "cortex.test": p => { const c = S.CORTEXES.find(x => x.id === p.cortexId); return c?.available ? { ok: true, reply: "ready" } : { ok: false, error: "not set up yet" }; },
     "project.constraints": p => clone(S.PROJECT_CONSTRAINTS[p.project] ?? []),
     "cortex.switch": p => {
-      const s = session(p.sessionId);
       const c = S.CORTEXES.find(x => x.id === p.cortexId) ?? fault(-32602, `no cortex ${p.cortexId}`);
       if (!c.available) fault(-32602, `${c.label} is not available yet`);
-      s.mission.cortex = c;
-      emit({ type: "mission", sessionId: p.sessionId, mission: s.mission });
-      return {};
+      const ids = p.everywhere ? list.filter(x => !x.archived).map(x => x.id) : [p.sessionId];
+      for (const id of ids) {
+        const s = session(id);
+        s.mission.cortex = c;
+        emit({ type: "mission", sessionId: id, mission: s.mission });
+      }
+      if (p.everywhere || p.newSessionsToo) settings["code.defaultCortex"] = p.cortexId;
+      return { cortexId: p.cortexId, sessions: ids.length };
     },
     "terminal.history": p => { session(p.sessionId); return term.get(p.sessionId) ?? []; },
     "changes.list": () => ({ files: changes, pr, repo: "nategreat/csvio", base: "main", git: true }),
@@ -367,7 +391,13 @@ export function createMockBackend(opts: MockOptions = {}): MockBackend {
       emit({ type: "models.status", status: run });
       return run;
     },
-    "models.logs": p => ({ lines: runLog.slice(p.since ?? 0), next: runLog.length }),
+    "models.logs": p => {
+      const log = !p.channel || p.channel === "llama" ? runLog
+        : p.channel === "network" ? ["10:02:11 POST   200    412 ms  http://127.0.0.1:8081/v1/chat/completions", "10:02:13 GET    200     38 ms  https://huggingface.co/api/models"]
+        : p.channel === "specialists" ? ["10:01:58 [chat] main: server is listening on http://127.0.0.1:8081", "10:01:59 [embed] main: model loaded"]
+        : ["10:01:55 INFO    herzian.gpu: GPU broker: embed -> gpu (fits at boot)", "10:01:56 [stdout] Herzian Code ready"];
+      return { lines: log.slice(p.since ?? 0), next: log.length };
+    },
     "router.status": () => ({
       summarize: { order: ["specialist", "internal", "extractive", "none"], serving: { name: "specialist", can: ["summarize", "review", "extract"], where: "local", model: "qwen3-1.7b" },
         ranked: ["specialist", "extractive", "internal"],

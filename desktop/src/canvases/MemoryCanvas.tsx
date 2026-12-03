@@ -1,3 +1,4 @@
+import { useSettings } from "@/store/settings";
 import { usePersisted } from "@/lib/persist";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { MemGraph, MemKind, MemNode, MemSource, WhyStep } from "@/contract/types";
@@ -10,6 +11,9 @@ import { CanvasFrame } from "./CanvasFrame";
 import { filtered } from "./memoryData";
 import { env } from "@/lib/env";
 import { MemoryGraph3D, type Highlight, type Layout } from "./MemoryGraph3D";
+
+/** A date for people: "Dec 2, 2026, 10:24 PM". */
+const fmtWhen = (iso: string) => { const d = new Date(iso); return iso && !isNaN(d.getTime()) ? d.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }) : iso; };
 
 const TABS = ["Graph", "Timeline", "Procedures"] as const;
 type Tab = (typeof TABS)[number];
@@ -137,7 +141,12 @@ export function MemoryCanvas({ sessionId }: { sessionId: string }) {
     if (!node) return;
     const id = node.id;
     setForgetting(false);
-    await c.call("memory.forget", { nodeId: id });
+    try {
+      await c.call("memory.forget", { nodeId: id });
+    } catch (e) {
+      useSettings.getState().toast(`Could not forget it: ${e instanceof Error ? e.message : String(e)}`);
+      return;
+    }
     setRemoved(r => new Set(r).add(id));
     setSel(null);
   };
@@ -225,8 +234,8 @@ export function MemoryCanvas({ sessionId }: { sessionId: string }) {
   ) : <div className="placeholder" style={{ textAlign: "center" }}>Pick a memory on the graph, or search for one.</div>;
 
   const searchBox = (
-    <div style={{ position: "relative" }}>
-      <label className="search" style={{ width: 220, height: 36 }}>
+    <div className="hsearch" style={{ position: "relative" }}>
+      <label className="search" style={{ width: "100%", height: 36 }}>
         <Icon name="search" size={15} />
         <input type="search" aria-label="Search memory" placeholder="Search memory" value={search} onChange={e => setSearch(e.target.value)} />
       </label>
@@ -272,6 +281,13 @@ export function MemoryCanvas({ sessionId }: { sessionId: string }) {
         <div className="mem3d-wrap">
           <MemoryGraph3D nodes={shown.nodes} edges={shown.edges} sel={sel} recalled={recalledSet} highlight={highlight}
             onSelect={id => setSel(id)} resizeKey={folded} fitSignal={fit} layout={layout} glowOn={glowOn} orbit={orbit} />
+          {mem && shown.nodes.length === 0 && (
+            <div className="canvas-empty">
+              <Icon name="brain" size={22} />
+              <b>{mem.nodes?.length ? "Nothing matches these filters" : "No memories yet"}</b>
+              <span>{mem.nodes?.length ? "Turn a kind back on or pick every project." : "Alpha remembers what it does, what you tell it and what it reads. Its memories show up here after its first job."}</span>
+            </div>
+          )}
           <div className="mem3d-tools">
             <nav className="seg sm" aria-label="Layout">
               {([["web", "Web"], ["clusters", "Clusters"], ["time", "Time"]] as [Layout, string][]).map(([l, t]) => (
@@ -302,7 +318,7 @@ export function MemoryCanvas({ sessionId }: { sessionId: string }) {
       <div className="row" style={{ flex: "none", height: 56, padding: "0 24px", borderTop: "1px solid var(--line)", gap: 16, background: "var(--rail)" }}>
         <span className="label">Time</span>
         <input type="range" aria-label="As of" min={0} max={Math.max(0, dates.length - 1)} value={at < 0 ? dates.length - 1 : at} onChange={e => setAt(Number(e.target.value))} style={{ flex: 1, accentColor: "var(--acc)" }} />
-        <span className="mono muted" style={{ fontSize: 12, minWidth: 110 }}>as of {at < 0 ? mem?.asOf ?? "" : dates[at]}</span>
+        <span className="mono muted" style={{ fontSize: 12, minWidth: 110 }}>as of {fmtWhen(at < 0 ? mem?.asOf ?? "" : dates[at])}</span>
         <nav className="seg" aria-label="Highlight">
           {([["recalled", "Recalled now"], ["sleep", "Changed by sleep"], ["contradicted", "Contradicted"]] as [Highlight, string][]).map(([h, l]) => (
             <button key={h} type="button" className={highlight === h ? "on" : ""} aria-pressed={highlight === h} onClick={() => setHighlight(h)}>{l}</button>

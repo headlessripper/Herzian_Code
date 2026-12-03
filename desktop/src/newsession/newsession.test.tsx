@@ -22,7 +22,7 @@ describe("new session", () => {
     const create = spyOnCall("session.create");
     fireEvent.click(await screen.findByRole("button", { name: /^Project csvio/ }));
     fireEvent.click(screen.getByRole("button", { name: /^Permission mode/ }));
-    fireEvent.click(screen.getByRole("menuitem", { name: "Plan" }));
+    fireEvent.click(screen.getByRole("menuitemradio", { name: /^Plan/ }));
     fireEvent.change(screen.getByLabelText("Objective"), { target: { value: "Make the importer stream" } });
     fireEvent.click(screen.getByRole("button", { name: "Start" }));
     await waitFor(() => expect(create).toHaveBeenCalledWith({ objective: "Make the importer stream", project: "csvio", cortexId: "qwen2.5-coder:7b", mode: "plan" }));

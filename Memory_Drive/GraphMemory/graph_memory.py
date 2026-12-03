@@ -289,6 +289,14 @@ class GraphMemory:
                 id=edge.id,
             )
 
+    def forget_concept(self, entity_id: int) -> int:
+        """Erase a concept and the memories only about it, from storage and the working graph."""
+        n = self.storage.forget_entity(int(entity_id))
+        if self.graph.has_node(int(entity_id)):
+            self.graph.remove_node(int(entity_id))
+        self._vec_cache = None
+        return n
+
     # ---- writing memory ---------------------------------------------------
     def add_concept(self, name: str, type: str = "concept") -> int:
         """Add or refresh a single concept node (embedded by its name)."""

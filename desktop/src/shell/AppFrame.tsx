@@ -1,3 +1,4 @@
+import { VoiceOverlay } from "@/voice/VoiceOverlay";
 import { Welcome } from "@/onboarding/Welcome";
 import { useProfile } from "@/store/profile";
 import { WindowBubble } from "@/bubble/WindowBubble";
@@ -5,11 +6,11 @@ import { AgentsCanvas } from "@/canvases/AgentsCanvas";
 import { ModelsCanvas } from "@/canvases/ModelsCanvas";
 import { ToolsCanvas } from "@/canvases/ToolsCanvas";
 import { lazy, Suspense, useEffect } from "react";
-import { Icon } from "@/lib/icons";
 import { NewSession } from "@/newsession/NewSession";
 import { useNotifications } from "@/native/notify";
 import { Confirm } from "@/overlays/Confirm";
 import { CortexModal } from "@/overlays/CortexModal";
+import { Guard } from "./Guard";
 import { CameraOverlay } from "@/overlays/CameraOverlay";
 import { ScreenshotOverlay } from "@/overlays/ScreenshotOverlay";
 import { ToolLibrary } from "@/overlays/ToolLibrary";
@@ -19,7 +20,7 @@ import { routeSessionId, useUi } from "@/store/ui";
 import { Banner } from "./Banner";
 import { useBoot } from "./boot";
 import { Rail } from "./Rail";
-import { Sidebar } from "./Sidebar";
+import { ExpandSessions, Sidebar } from "./Sidebar";
 import { Toasts } from "./Toasts";
 import { useLive } from "./useLive";
 import { useAutoRefresh } from "@/lib/refresh";
@@ -71,12 +72,9 @@ export function AppFrame() {
   const body = route.view === "session" || route.view === "new" ? (
     <div className={collapsed.sidebar ? "app g-session sb-off" : "app g-session"}>
       <Rail />
-      {collapsed.sidebar ? (
-        <div className="side-strip">
-          <button type="button" className="ib sm" aria-label="Expand sessions" title="Expand sessions (Ctrl B)" onClick={() => toggle("sidebar", false)}><Icon name="panelLeftOpen" /></button>
-        </div>
-      ) : <Sidebar />}
-      <div className="col" style={{ height: "100%" }}>
+      {!collapsed.sidebar && <Sidebar />}
+      <div className="col" style={{ height: "100%", position: "relative", minWidth: 0 }}>
+        {route.view === "new" && <ExpandSessions floating />}
         {route.view === "session" ? <SessionView key={route.id} id={route.id} /> : <NewSession />}
       </div>
     </div>
@@ -93,16 +91,17 @@ export function AppFrame() {
   if (!booted) return <Banner />;
   return (
     <>
-      {body}
+      <Guard name="Herzian Code">{body}</Guard>
       <Banner />
       <WindowBubble />
-      {settingsTab && <SettingsModal tab={settingsTab} />}
+      {settingsTab && <Guard name="Settings" onClose={() => setUi({ settingsTab: null })}><SettingsModal tab={settingsTab} /></Guard>}
       <Toasts />
       {profile && !profile.onboarded && <Welcome />}
       {overlay === "screenshot" && <ScreenshotOverlay />}
       {overlay === "camera" && <CameraOverlay />}
       {overlay === "tools" && <ToolLibrary />}
-      {overlay === "cortex" && <CortexModal sessionId={routeSessionId(route) ?? ""} />}
+      {overlay === "voice" && routeSessionId(route) && <Guard name="Voice" onClose={() => setUi({ overlay: null })}><VoiceOverlay sessionId={routeSessionId(route)!} /></Guard>}
+      {overlay === "cortex" && <Guard name="Switch cortex" onClose={() => setUi({ overlay: null })}><CortexModal sessionId={routeSessionId(route) ?? ""} /></Guard>}
       {overlay === "help" && (
         <Confirm title="Keyboard" confirmLabel="Done" onConfirm={() => setUi({ overlay: null })} onCancel={() => setUi({ overlay: null })}
           body={<div className="col" style={{ gap: 6 }}>{SHORTCUTS.map(([k, v]) => <div key={k} className="row"><span className="kbd" style={{ marginLeft: 0 }}>{k}</span>{v}</div>)}</div>} />

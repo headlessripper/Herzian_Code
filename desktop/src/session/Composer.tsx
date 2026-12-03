@@ -1,5 +1,5 @@
 import { usePersisted } from "@/lib/persist";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { PermissionMode } from "@/contract/types";
 import { Icon, type IconName } from "@/lib/icons";
 import { isTauri, onFileDrop, pickFiles } from "@/native/tauri";
@@ -9,6 +9,10 @@ import { useUi } from "@/store/ui";
 import { AttachmentList, readFile, rememberAttachment } from "./Attachments";
 import { ContextMeter } from "./ContextMeter";
 
+import { ModeMenu } from "./ModeMenu";
+import { ThinkChip } from "./ThinkChip";
+import { AddMenu } from "./AddMenu";
+import { MicButton, VoiceModeButton } from "@/voice/VoiceButtons";
 export const MODES: [PermissionMode, string, IconName][] = [["plan", "Plan", "eye"], ["default", "Ask first", "shield"], ["accept-edits", "Accept edits", "check"], ["auto", "Auto", "sparkles"]];
 
 /** The composer. On a session it sends to that session; `variant="new"` is the new-session hero's: its own chips, Start, and `onSubmit` takes the text. */
@@ -32,6 +36,19 @@ export function Composer({ sessionId, mode, placeholder = "Answer Alpha, or tell
   const [uploading, setUploading] = useState(0);
   const [over, setOver] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
+  // The box grows with what is typed or pasted, up to a limit, then scrolls.
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    const max = Math.max(120, Math.min(isNew ? 420 : 360, Math.round(window.innerHeight * (isNew ? 0.45 : 0.4))));
+    el.style.height = "auto";
+    const h = Math.min(el.scrollHeight, max);
+    el.style.height = `${Math.max(24, h)}px`;
+    el.style.overflowY = el.scrollHeight > max ? "auto" : "hidden";
+  }, [text, isNew]);
+  // An image is attached: the vision helper is about to be needed, so the GPU broker may bring it up now.
+  const hasImage = attachments.some(p => /\.(png|jpe?g|gif|webp|bmp)$/i.test(p));
+  useEffect(() => { if (hasImage) void c.call("gpu.hint", { helper: "vision" }).catch(() => {}); }, [c, hasImage]);
   const add = (paths: string[]) => {
     const cur = useUi.getState().attachments;
     const next = [...cur, ...paths.filter(p => !cur.includes(p))];
@@ -112,15 +129,16 @@ export function Composer({ sessionId, mode, placeholder = "Answer Alpha, or tell
         onPaste={e => { const f = Array.from(e.clipboardData.files); if (f.length) { e.preventDefault(); void upload(f); } }}
         onKeyDown={e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } }} />
       <div className={isNew ? "row wrap" : "row"}>
-        <button className="ib" type="button" aria-label="Attach" title="Attach files, images or documents (or paste and drop them)" onClick={() => void attach()}><Icon name="clip" /></button>
-        {!isNew && <button className="ib" type="button" aria-label="Screenshot" title="Screenshot a screen, window or region" onClick={() => setUi({ overlay: "screenshot" })}><Icon name="scan" /></button>}
-        <button className="ib" type="button" aria-label="Take a photo" title="Take a photo with the camera" onClick={() => setUi({ overlay: "camera", shotAsk: null })}><Icon name="webcam" /></button>
-        {!isNew && <button className="ib" type="button" aria-label="Pick a folder from This PC" onClick={() => setUi({ panel: "pc" })}><Icon name="folder" /></button>}
-        {isNew ? chips : MODES.map(([m, label, icon]) => (
-          <button key={m} type="button" className={mode === m ? "chip on" : "chip"} aria-pressed={mode === m} onClick={() => setMode(m)}>
-            <Icon name={icon} size={14} /> {label}
-          </button>
-        ))}
+        <AddMenu count={attachments.length} items={[
+          { label: "Attach", icon: "clip", hint: "Files, images or documents", run: () => void attach() },
+          ...(!isNew ? [{ label: "Screenshot", icon: "scan" as const, hint: "A screen, a window or a region", run: () => setUi({ overlay: "screenshot" }) }] : []),
+          { label: "Take a photo", icon: "webcam", hint: "With the camera", run: () => setUi({ overlay: "camera", shotAsk: null }) },
+          ...(!isNew ? [{ label: "Pick a folder from This PC", icon: "folder" as const, hint: "Point Alpha at a folder", run: () => setUi({ panel: "pc" }) }] : []),
+        ]} />
+        {isNew ? chips : <ModeMenu mode={mode} onPick={setMode} />}
+        <ThinkChip />
+        <MicButton onText={t => setText(cur => (cur.trim() ? cur.replace(/\s*$/, " ") : "") + t)} />
+        {!isNew && sessionId && <VoiceModeButton />}
         {isNew
           ? <button className="btn pri" type="button" style={{ marginLeft: "auto", height: 38 }} onClick={send} disabled={!text.trim() || !!blocked || uploading > 0} title={blocked ?? undefined}>Start <Icon name="upright" /></button>
           : <><span style={{ marginLeft: "auto" }} />{sessionId && <ContextMeter sessionId={sessionId} />}<button className="btn pri" type="button" onClick={send} disabled={(!text.trim() && !attachments.length) || uploading > 0}>Send <Icon name="up" /></button></>}
