@@ -36,7 +36,8 @@ def _one_system_first(messages):
     rest = [m for m in messages if m.get("role") != "system"]
     return ([{"role": "system", "content": "\n\n".join(s for s in system if s)}] if system else []) + rest
 
-MAX_TOKENS = setting("HERZIAN_MAX_TOKENS", 4096, "Reply token budget per cortex call in Herzian Code (a whole file written in one tool call must fit).")
+MAX_TOKENS = setting("HERZIAN_MAX_TOKENS", 0, "Reply token budget per cortex call in Herzian Code; 0 = all the room the context window has free, up to HERZIAN_REPLY_CAP.")
+REPLY_CAP = setting("HERZIAN_REPLY_CAP", 16384, "Most tokens one cortex reply may use when HERZIAN_MAX_TOKENS is 0 (a whole file in one tool call must fit).")
 TEMPERATURE = setting("HERZIAN_TEMPERATURE", 0.2, "Sampling temperature for Herzian Code's cortex calls.")
 TOOL_MODE = setting("HERZIAN_TOOL_MODE", "auto",
                     "How the OpenAI-compatible cortex gets tools: auto (chosen per model from its chat template), native (in the API) or prompted (in the text).")
@@ -133,6 +134,7 @@ class CortexReply:
     tool_calls: list[ToolCall] = field(default_factory=list)
     usage: Usage = field(default_factory=Usage)
     thinking: str = ""                  # the model's reasoning before its reply, when it thought out loud
+    cut: bool = False                   # the reply hit its token limit (a tool call in it may be unfinished)
 
 
 class CortexError(RuntimeError):
@@ -357,6 +359,8 @@ class Cortex:
     def chat(self, messages: list[dict], tools: list[dict] | None = None,
              max_tokens: int = MAX_TOKENS, temperature: float = TEMPERATURE) -> CortexReply:
         from .attachments import describe_images, has_images
+        if not max_tokens or int(max_tokens) <= 0:           # no fixed cap: as much as the reply may use
+            max_tokens = int(REPLY_CAP)
         sink = live_sink()
         if sink is not None:
             sink("reset", "")
@@ -642,14 +646,14 @@ class OpenAICortex(Cortex):
             content, calls = text_tool_calls(content)
         content = clean_reply(content)
         if not content and not calls and msg.get("reasoning_content") and finish == "length":
-            content = "(the model spent its whole reply budget thinking; raise HERZIAN_MAX_TOKENS or lower its reasoning)"
-            if not calls and finish == "length" and "<tool_call>" in content:
-                calls = [ToolCall("c" + uuid.uuid4().hex[:8], _cut_name(content), {}, "arguments are not valid JSON: cut off")]
+            content = "(the model spent its whole reply budget thinking; raise HERZIAN_REPLY_CAP or lower its reasoning)"
+        if not calls and finish == "length" and "<tool_call>" in (msg.get("content") or ""):
+            calls = [ToolCall("c" + uuid.uuid4().hex[:8], _cut_name(msg.get("content") or ""), {}, "arguments are not valid JSON: cut off")]
         if finish == "length":
             cut_off(calls, p["max_tokens"])
         self._adapter.observe(self, offered, calls)
         return CortexReply(content, calls, Usage(int(u.get("prompt_tokens") or 0),
-                                                 int(u.get("completion_tokens") or 0), 1), thinking)
+                                                 int(u.get("completion_tokens") or 0), 1), thinking, cut=finish == "length")
 
 
 def _sse(lines):

@@ -31,7 +31,7 @@ from Core.config import setting
 from Core.system_msg import msg, render
 
 from ..contract import Criterion, Event, Objective, new_id, now
-from ..instruments.cortex import MAX_TOKENS as CORTEX_MAX_TOKENS, Cortex, CortexError, ToolCall, Usage
+from ..instruments.cortex import MAX_TOKENS as CORTEX_MAX_TOKENS, REPLY_CAP as CORTEX_REPLY_CAP, Cortex, CortexError, ToolCall, Usage
 from ..instruments.permissions import Folder, PermissionGate
 from ..instruments.tools import TOOL_SPECS, TestRun, ToolBox, ToolContext, Workspace
 from ..journal import Journal
@@ -51,6 +51,7 @@ from ..ontology import Ontology
 
 BUDGET_TOKENS = setting("HERZIAN_BUDGET_TOKENS", 12000, "Tokens (prompt + completion) one objective may spend.")
 MAX_STEPS = setting("HERZIAN_MAX_STEPS", 8, "Cortex calls one objective may make.")
+CUT_RETRIES = setting("HERZIAN_CUT_RETRIES", 2, "Times in a row a reply cut off mid tool call is retried with more room before the model is told.")
 DELEGATE_WAIT_S = setting("HERZIAN_DELEGATE_WAIT_S", 120.0, "Seconds delegate/spawn_subagent wait for a helper before handing back its run id so the lead keeps working.")
 REPEAT_FAIL_WARN = setting("HERZIAN_REPEAT_FAIL_WARN", 2, "Times one error may come back before Alpha is told to change approach.")
 REPEAT_FAIL_LIMIT = setting("HERZIAN_REPEAT_FAIL_LIMIT", 4, "Times one error may come back before the run stops and says it is stuck.")
@@ -189,6 +190,7 @@ class ObjectiveProcess:
         self.verifier: Verifier | None = None
         self.last_verification: Verification | None = None
         self.halt = ""                      # why a job stopped short of done (budget, a question, no progress)
+        self._cut_retries, self._grow = 0, 1  # a reply cut off mid tool call is retried with more room
         self.checkpoint = checkpoint        # saves the job's conversation (long sessions: core/checkpoint.py)
         self.resume = resume                # {"cp": saved checkpoint, "why": ..., "unconfirmed": [...]} to continue from
         self.rollovers = 0
@@ -511,10 +513,13 @@ class ObjectiveProcess:
             self.keeper.fit(msgs, self._progress)
             self._maybe_rollover(msgs)
             from ..instruments.cortex import streaming
+            want = int(CORTEX_MAX_TOKENS) if int(CORTEX_MAX_TOKENS) > 0 else int(CORTEX_REPLY_CAP)
             with streaming(getattr(self, "on_live", None)):          # the reply shows as it is written
-                reply = self.cortex.chat(msgs, self.box.specs(), max_tokens=self.keeper.reply_budget(msgs, CORTEX_MAX_TOKENS))
+                reply = self.cortex.chat(msgs, self.box.specs(), max_tokens=self.keeper.reply_budget(msgs, want * self._grow))
             self.usage.add(reply.usage)
             self.keeper.calibrate(msgs, reply.usage.prompt_tokens)
+            if self._cut_short(reply, msgs):         # out of room mid tool call: room made, asked again
+                continue
             self._event("context", **self.keeper.state(msgs), prompt=reply.usage.prompt_tokens,
                         spent=self.usage.total)
             self.steps += 1
@@ -541,6 +546,31 @@ class ObjectiveProcess:
             if self.stuck:
                 self._event("note", text=render("alpha_code/stuck", why=self.stuck))
                 return
+
+    def _team(self) -> str:
+        """The roster and when to deploy, for a job that has deploy_agent."""
+        if self.box is None or "deploy_agent" not in getattr(self.box, "loaded", []):
+            return ""
+        from ..instruments.agents import PRESET_AGENTS
+        team = [a for a in (getattr(self, "agent_profiles", None) or PRESET_AGENTS) if not a.empty]
+        if not team:
+            return ""
+        return render("alpha_code/team", agents="\n".join(f"- {a.id}: {a.description}" for a in team))
+
+    def _cut_short(self, reply, msgs: list[dict]) -> bool:
+        """A reply that ran out of tokens in the middle of a tool call did nothing. Instead of handing the model an
+        error (it only tries again smaller, or gives up), make room in the window, give the reply more, and ask
+        again, up to CUT_RETRIES times in a row."""
+        cut = getattr(reply, "cut", False) and any(c.error and ("cut off" in c.error or "not valid JSON" in c.error)
+                                                   for c in reply.tool_calls)
+        if not cut or self._cut_retries >= int(CUT_RETRIES):
+            self._cut_retries, self._grow = 0, 1
+            return False
+        self._cut_retries += 1
+        self._grow = min(8, self._grow * 2)
+        self.keeper.compact(msgs, self._progress())
+        self._event("context", **self.keeper.state(msgs), retried=self._cut_retries)
+        return True
 
     def _save_checkpoint(self, msgs: list[dict]) -> None:
         if self.checkpoint is None:
@@ -866,7 +896,7 @@ class ObjectiveProcess:
         system = msg("alpha_code/job") if self.system_key == "job" else msg("alpha_code/coder")
         if self.history:
             extra = (extra + "\n\n" if extra else "") + "This session so far (earlier messages, compact):\n" + self.history
-        for part in (block, extra, self.guidance):
+        for part in (block, extra, self._team(), self.guidance):
             if part:
                 system += "\n\n" + part
         first = [{"type": "text", "text": self.objective.statement}, *self.images] if self.images else self.objective.statement

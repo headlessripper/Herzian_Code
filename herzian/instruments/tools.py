@@ -740,9 +740,9 @@ def _catalog() -> list[Tool]:
         T("deploy_agent", "Send one of your agents (see list_agents) to do a job in the background and keep working; returns its run id. "
           "An agent that edits works in its own git worktree and its change is merged back when it finishes. "
           "`after`: run ids it must wait for (build a task graph).",
-          _p(agent="agent id or role", objective="the job", after="comma-separated run ids to wait for (optional)"), ["agent", "objective"], "read", _hook("deploy_agent"), "alpha"),
+          _p(agent="agent id or role", objective="the job", after="comma-separated run ids to wait for (optional)"), ["agent", "objective"], "read", _hook("deploy_agent"), "alpha", core=True),
         T("agent_status", "How your deployed agents are doing: state, step and latest output (all, or one run id).", _p(id="run id (blank: all)"), [], "read", _hook("agent_status"), "alpha"),
-        T("wait_agent", "Wait for a deployed agent (or all running ones) to finish, up to some seconds, and read its report.", _p(id="run id (blank: all running)", seconds="most seconds to wait"), [], "read", _hook("wait_agent"), "alpha"),
+        T("wait_agent", "Wait for a deployed agent (or all running ones) to finish, up to some seconds, and read its report.", _p(id="run id (blank: all running)", seconds="most seconds to wait"), [], "read", _hook("wait_agent"), "alpha", core=True),
         T("stop_agent", "Stop a deployed agent by its run id.", _p(id="run id"), ["id"], "read", _hook("stop_agent"), "alpha"),
         T("list_agents", "Alpha's preset and custom agents with their track records; give the objective to rank them for that kind of job.", _p(objective="the job you want done (optional)"), [], "read", _hook("list_agents"), "alpha"),
         T("task_graph", "Every agent job this run: who, what it waits for, its state, and whether its change was checked and merged.", {}, [], "read", _hook("task_graph"), "alpha"),

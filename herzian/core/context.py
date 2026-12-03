@@ -24,7 +24,8 @@ STUB_CHARS = setting("HERZIAN_STUB_CHARS", 400, "Characters of an old tool resul
 ARG_CHARS = setting("HERZIAN_OLD_ARG_CHARS", 400, "Past this, a big argument of an old write shrinks to a note.")
 COMPACT_AT = setting("HERZIAN_COMPACT_AT", 0.7, "Share of the context window at which the conversation compacts.")
 COMPACT_TAIL = setting("HERZIAN_COMPACT_TAIL", 8, "Newest messages kept as they are when the conversation compacts.")
-REPLY_RESERVE = setting("HERZIAN_REPLY_RESERVE", 1024, "Tokens kept free in the window for the model's reply.")
+REPLY_RESERVE = setting("HERZIAN_REPLY_RESERVE", 8192, "Tokens kept free in the window for the model's reply (at most a third of the window), so a big tool call is never cut off.")
+REPLY_FLOOR = setting("HERZIAN_REPLY_FLOOR", 1024, "Fewest tokens a reply is ever given, however full the window.")
 CHARS_PER_TOKEN = setting("HERZIAN_CHARS_PER_TOKEN", 3.5, "Starting estimate of characters per token (calibrated as replies come in).")
 
 _STUB = re.compile(r"^\[saved as (o\d+)")
@@ -91,9 +92,17 @@ class ContextKeeper:
             self.cpt = max(1.5, min(6.0, 0.5 * self.cpt + 0.5 * chars / prompt_tokens))
             self.last_prompt = prompt_tokens
 
+    def reserve(self) -> int:
+        """Room kept for the reply: REPLY_RESERVE, but never more than a third of a small window."""
+        return max(256, min(int(REPLY_RESERVE), self.window // 3))
+
     def reply_budget(self, msgs: list[dict], want: int) -> int:
+        """All the room the window has free, up to `want` (0: up to REPLY_CAP)."""
+        if not want or int(want) <= 0:
+            from ..instruments.cortex import REPLY_CAP
+            want = int(REPLY_CAP)
         free = self.window - self.estimate(msgs) - 64
-        return max(256, min(want, free))
+        return max(min(int(REPLY_FLOOR), int(want)), min(int(want), free))
 
     def state(self, msgs: list[dict]) -> dict:
         used = self.estimate(msgs)
@@ -136,7 +145,7 @@ class ContextKeeper:
         self.saved_tokens += max(0, int((before - sum(_chars(m) for m in msgs)) / self.cpt))
 
     def needs_compact(self, msgs: list[dict]) -> bool:
-        return self.estimate(msgs) + int(REPLY_RESERVE) > float(COMPACT_AT) * self.window
+        return self.estimate(msgs) + self.reserve() > float(COMPACT_AT) * self.window
 
     def compact(self, msgs: list[dict], progress: str) -> bool:
         """Replace the middle of the conversation with a progress note. msgs[0] (system) and msgs[1] (the
@@ -178,11 +187,11 @@ class ContextKeeper:
         self.shrink(msgs)
         if self.needs_compact(msgs):
             self.compact(msgs, progress())
-        if self.estimate(msgs) + int(REPLY_RESERVE) > self.window:     # one huge newest result: cut it hard
+        if self.estimate(msgs) + self.reserve() > self.window:     # one huge newest result: cut it hard
             for m in reversed(msgs):
                 c = m.get("content")
                 if m.get("role") == "tool" and isinstance(c, str) and len(c) > 2000:
                     oid = self.by_call.get(m.get("tool_call_id", "")) or self.stash(m.get("tool_call_id", ""), "tool result", c)
                     m["content"] = f"[saved as {oid}; too big for the window — read it in parts]\n{c[:1500]}…"
-                    if self.estimate(msgs) + int(REPLY_RESERVE) <= self.window:
+                    if self.estimate(msgs) + self.reserve() <= self.window:
                         break
