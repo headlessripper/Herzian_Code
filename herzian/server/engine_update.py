@@ -27,6 +27,7 @@ import threading
 import zipfile
 
 from Core.config import setting
+from . import github
 
 LLAMA_RELEASE = setting("HERZIAN_LLAMA_RELEASE", "latest",
                         "llama.cpp release the engine update installs: latest, or a pinned tag such as b6500.")
@@ -249,7 +250,7 @@ class EngineUpdater:
 
     # ---- releases ---------------------------------------------------------------------------------------
     def _releases(self) -> list[dict]:
-        head = {"Accept": "application/vnd.github+json"}
+        head = github.headers()
         r = self.http_get().get(f"https://api.github.com/repos/{LLAMA_REPO}/releases?per_page=20", headers=head)
         r.raise_for_status()
         builds = [x for x in r.json() if re.match(r"^b\d+$", str(x.get("tag_name") or "")) and not x.get("draft")]
@@ -261,7 +262,7 @@ class EngineUpdater:
         computer. llama.cpp publishes its builds as prereleases and keeps an empty "latest" release (only a
         nightly-tag.txt), so releases/latest alone finds nothing to install."""
         tag = (tag or str(LLAMA_RELEASE) or "latest").strip()
-        head = {"Accept": "application/vnd.github+json"}
+        head = github.headers()
         base = f"https://api.github.com/repos/{LLAMA_REPO}/releases"
         if tag != "latest":
             r = self.http_get().get(f"{base}/tags/{tag}", headers=head)
@@ -288,7 +289,7 @@ class EngineUpdater:
                     self.latest[k] = {"tag": t, "build": build_of(t), "checked": time.time()}
             self.checked, self.check_error = time.time(), ""
         except Exception as e:
-            self.check_error = f"{type(e).__name__}: {e}"
+            self.check_error = github.explain(e)
             self.checked = time.time()
         return self.latest
 
@@ -348,7 +349,8 @@ class EngineUpdater:
             for a in assets:
                 zpath = os.path.join(stage, a["name"])
                 self._set(state="downloading", file=a["name"], doneMb=0, totalMb=int(a.get("size", 0)) // 2**20)
-                with http.stream("GET", a["browser_download_url"], timeout=float(LLAMA_HTTP_TIMEOUT_S)) as r:
+                url, head = github.asset(a)
+                with http.stream("GET", url, headers=head, timeout=float(LLAMA_HTTP_TIMEOUT_S)) as r:
                     r.raise_for_status()
                     n = 0
                     with open(zpath + ".part", "wb") as f:

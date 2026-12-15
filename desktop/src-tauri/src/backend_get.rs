@@ -33,6 +33,54 @@ pub enum SetupEvent {
   Done { version: String },
 }
 
+/// The GitHub token for reading releases: HERZIAN_GITHUB_TOKEN at run time, else the one the app was built with
+/// (set HERZIAN_GITHUB_TOKEN when running `tauri build`; it is never in the source). Without one GitHub allows 60 calls
+/// an hour per network and a private repository's releases cannot be read.
+pub fn token() -> Option<String> {
+  std::env::var("HERZIAN_GITHUB_TOKEN").ok().filter(|t| !t.trim().is_empty())
+    .or_else(|| option_env!("HERZIAN_GITHUB_TOKEN").map(str::to_string).filter(|t| !t.trim().is_empty()))
+    .map(|t| t.trim().to_string())
+}
+
+/// Where to download an asset: through the API with a token (the only way for a private repository), else its
+/// public link.
+fn link(a: &serde_json::Value) -> String {
+  match (token(), a["url"].as_str()) {
+    (Some(_), Some(u)) if !u.is_empty() => u.to_string(),
+    _ => a["browser_download_url"].as_str().unwrap_or("").to_string(),
+  }
+}
+
+/// A GET to GitHub with the token, if there is one. reqwest drops the Authorization header when an asset download
+/// is redirected to storage on another host.
+fn gh(c: &reqwest::Client, url: &str, accept: &str) -> reqwest::RequestBuilder {
+  let mut r = c.get(url).header("Accept", accept).header("X-GitHub-Api-Version", "2022-11-28");
+  if let Some(t) = token() {
+    if url.starts_with("https://api.github.com/") {
+      r = r.bearer_auth(t);
+    }
+  }
+  r
+}
+
+/// A refusal from GitHub in words a person can act on.
+fn refused(r: &reqwest::Response) -> String {
+  let code = r.status().as_u16();
+  let h = |k: &str| r.headers().get(k).and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
+  if (code == 403 || code == 429) && h("x-ratelimit-remaining") == "0" {
+    let mins = h("x-ratelimit-reset").parse::<u64>().ok()
+      .and_then(|t| t.checked_sub(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok()?.as_secs()))
+      .map(|s| s / 60 + 1).unwrap_or(60);
+    return format!("GitHub's hourly limit for this network is used up; try again in about {mins} min");
+  }
+  match code {
+    401 => "GitHub refused this app's token: it is wrong or has expired".into(),
+    404 if token().is_none() => "the releases could not be read: a private repository needs a GitHub token".into(),
+    404 => "the releases could not be found".into(),
+    _ => format!("GitHub refused the request ({code})"),
+  }
+}
+
 /// "0.3.4" -> [0, 3, 4]: versions compare by their numbers.
 pub fn vnum(v: &str) -> Vec<u64> {
   v.split(|c: char| !c.is_ascii_digit()).filter(|s| !s.is_empty()).take(4).filter_map(|s| s.parse().ok()).collect()
@@ -54,9 +102,9 @@ pub fn pick(releases: &serde_json::Value) -> Option<(String, String, String, u64
     let name = zip["name"].as_str().unwrap_or("").to_string();
     let version = name.trim_start_matches(ASSET_PREFIX).trim_end_matches(ASSET_SUFFIX).to_string();
     let sha = assets.iter().find(|a| a["name"].as_str() == Some(&format!("{name}.sha256")))
-      .and_then(|a| a["browser_download_url"].as_str()).map(str::to_string);
+      .map(link).filter(|u| !u.is_empty());
     let key = vnum(&version);
-    let item = (version, zip["browser_download_url"].as_str().unwrap_or("").to_string(), name,
+    let item = (version, link(zip), name,
                 zip["size"].as_u64().unwrap_or(0), sha);
     if best.as_ref().map(|(k, _)| key > *k).unwrap_or(true) {
       best = Some((key, item));
@@ -79,14 +127,13 @@ async fn fetch(url: &str, part: &Path, total: u64, on: &Channel<SetupEvent>) -> 
     if total > 0 && have >= total {
       break;
     }
-    let mut req = c.get(url);
+    let mut req = gh(&c, url, "application/octet-stream");
     if have > 0 {
       req = req.header(reqwest::header::RANGE, format!("bytes={have}-"));
     }
     let res = match req.send().await {
       Ok(r) if r.status().is_success() => r,
-      Ok(r) if !(r.status().is_server_error() || r.status().as_u16() == 429) =>
-        return Err(format!("GitHub refused the download ({})", r.status().as_u16())),
+      Ok(r) if !(r.status().is_server_error() || r.status().as_u16() == 429) => return Err(refused(&r)),
       _ => {
         attempt += 1;
         if attempt > RETRIES { return Err("the download kept failing; check your connection".into()); }
@@ -189,10 +236,12 @@ pub async fn backend_install(app: AppHandle, on_event: Channel<SetupEvent>) -> R
   let data = app.path().app_data_dir().map_err(|_| "the app's data folder could not be found".to_string())?;
   let _ = on_event.send(SetupEvent::Looking);
   let url = format!("https://api.github.com/repos/{REPO}/releases?per_page=20");
-  let rels: serde_json::Value = client().get(&url).header("Accept", "application/vnd.github+json").send().await
-    .map_err(|_| "GitHub could not be reached; check your connection".to_string())?
-    .error_for_status().map_err(|e| format!("GitHub refused the request ({})", e.status().map(|s| s.as_u16()).unwrap_or(0)))?
-    .text().await.map_err(|e| format!("GitHub's answer could not be read: {e}"))
+  let res = gh(&client(), &url, "application/vnd.github+json").send().await
+    .map_err(|_| "GitHub could not be reached; check your connection".to_string())?;
+  if !res.status().is_success() {
+    return Err(refused(&res));
+  }
+  let rels: serde_json::Value = res.text().await.map_err(|e| format!("GitHub's answer could not be read: {e}"))
     .and_then(|t| serde_json::from_str(&t).map_err(|e| format!("GitHub's answer could not be read: {e}")))?;
   let (version, zip_url, name, size, sha_url) = pick(&rels).ok_or("no release carries a backend for Windows yet")?;
   if let Some((v, exe)) = installed(&data).into_iter().find(|(v, _)| *v == version) {
@@ -208,7 +257,7 @@ pub async fn backend_install(app: AppHandle, on_event: Channel<SetupEvent>) -> R
   let got = fetch(&zip_url, &part, size, &on_event).await?;
   let _ = on_event.send(SetupEvent::Verifying);
   if let Some(sha_url) = sha_url {
-    let want = client().get(&sha_url).send().await.map_err(|e| e.to_string())?.text().await.map_err(|e| e.to_string())?;
+    let want = gh(&client(), &sha_url, "application/octet-stream").send().await.map_err(|e| e.to_string())?.text().await.map_err(|e| e.to_string())?;
     let want = want.split_whitespace().next().unwrap_or("").to_lowercase();
     if !want.is_empty() && want != got {
       let _ = std::fs::remove_file(&part);
@@ -266,5 +315,17 @@ mod tests {
   fn versions_compare_by_number() {
     assert!(vnum("0.10.0") > vnum("0.9.9"));
     assert!(vnum("v0.3.4") == vnum("0.3.4"));
+  }
+
+  #[test]
+  fn with_a_token_assets_come_through_the_api_so_a_private_repo_works() {
+    let a = serde_json::json!({"url": "https://api.github.com/repos/o/r/releases/assets/7", "browser_download_url": "https://github.com/o/r/x.zip"});
+    std::env::set_var("HERZIAN_GITHUB_TOKEN", "t0ken");
+    assert_eq!(link(&a), "https://api.github.com/repos/o/r/releases/assets/7");
+    std::env::set_var("HERZIAN_GITHUB_TOKEN", " ");
+    if option_env!("HERZIAN_GITHUB_TOKEN").unwrap_or("").trim().is_empty() {
+      assert_eq!(link(&a), "https://github.com/o/r/x.zip");
+    }
+    std::env::remove_var("HERZIAN_GITHUB_TOKEN");
   }
 }

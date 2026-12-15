@@ -107,6 +107,10 @@ pub fn launch(resources: Option<&Path>, data: &Path, port: u16, env: &dyn Fn(&st
     }
     // where its updates go (herzian/server/selfupdate.py): the folder this app runs backends from
     envs.push(("HERZIAN_BACKEND_DIR".into(), data.join("backend").to_string_lossy().into_owned()));
+    // the token this app was built with, so the backend's update checks and runtime downloads can read releases too
+    if let Some(t) = crate::backend_get::token() {
+      envs.push(("HERZIAN_GITHUB_TOKEN".into(), t));
+    }
     let cwd = exe.parent().map(Path::to_path_buf).unwrap_or_else(|| data.to_path_buf());
     return Launch { program: exe, args, cwd, envs };
   }

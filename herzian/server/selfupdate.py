@@ -35,6 +35,7 @@ import zipfile
 from Core.config import setting
 
 from .. import __version__
+from . import github
 
 UPDATE_REPO = setting("HERZIAN_UPDATE_REPO", "headlessripper/Herzian_Code", "GitHub repo (owner/name) whose releases carry Herzian Code backend updates; '' = no update source.")
 UPDATE_ASSET = setting("HERZIAN_UPDATE_ASSET", r"herzian-backend-.*win.*x64\.zip$", "Regex for the backend zip in a release.")
@@ -142,7 +143,7 @@ class BackendUpdater:
             return self.status()
         try:
             r = self.http_get().get(f"https://api.github.com/repos/{UPDATE_REPO}/releases?per_page=15",
-                                    headers={"Accept": "application/vnd.github+json"})
+                                    headers=github.headers())
             r.raise_for_status()
             rels = [x for x in r.json() if not x.get("draft") and (UPDATE_PRERELEASE or not x.get("prerelease"))]
             rels.sort(key=lambda x: vtuple(x.get("tag_name", "")), reverse=True)
@@ -164,7 +165,7 @@ class BackendUpdater:
                 break
             self.error = ""
         except Exception as e:
-            self.error = f"{type(e).__name__}: {e}"
+            self.error = github.explain(e)
         return self.status()
 
     # ---- watching for releases -----------------------------------------------------------------------------
@@ -231,7 +232,8 @@ class BackendUpdater:
             zpath = os.path.join(stage, a["name"])
             self._set(state="downloading", file=a["name"], doneMb=0, totalMb=int(a.get("size", 0)) // 2**20)
             h = hashlib.sha256()
-            with self.http_get().stream("GET", a["browser_download_url"], timeout=float(UPDATE_TIMEOUT_S)) as r:
+            url, head = github.asset(a)
+            with self.http_get().stream("GET", url, headers=head, timeout=float(UPDATE_TIMEOUT_S)) as r:
                 r.raise_for_status()
                 n = 0
                 with open(zpath, "wb") as f:
@@ -241,7 +243,8 @@ class BackendUpdater:
                         n += len(chunk)
                         self._set(doneMb=n // 2**20)
             if self.latest.get("sha"):
-                want = self.http_get().get(self.latest["sha"]["browser_download_url"]).text.split()[0].lower()
+                url, head = github.asset(self.latest["sha"])
+                want = self.http_get().get(url, headers=head).text.split()[0].lower()
                 if want != h.hexdigest():
                     raise RuntimeError("the download does not match its published checksum")
             self._set(state="installing")
@@ -330,7 +333,8 @@ class BackendUpdater:
             if not (os.path.isfile(path) and total and os.path.getsize(path) == total):
                 self.app_progress = {"state": "downloading", "doneMb": 0, "totalMb": total // 2**20}
                 h, part = hashlib.sha256(), path + ".part"
-                with self.http_get().stream("GET", a["browser_download_url"], timeout=float(UPDATE_TIMEOUT_S)) as r:
+                url, head = github.asset(a)
+                with self.http_get().stream("GET", url, headers=head, timeout=float(UPDATE_TIMEOUT_S)) as r:
                     r.raise_for_status()
                     n, last = 0, 0.0
                     with open(part, "wb") as f:
@@ -343,7 +347,8 @@ class BackendUpdater:
                                 self.app_progress["doneMb"] = n // 2**20
                                 self.emit({"type": "app.update", "update": self.status()})
                 if la.get("sha"):
-                    want = self.http_get().get(la["sha"]["browser_download_url"]).text.split()[0].lower()
+                    url, head = github.asset(la["sha"])
+                    want = self.http_get().get(url, headers=head).text.split()[0].lower()
                     if want != h.hexdigest():
                         os.remove(part)
                         raise RuntimeError("the installer does not match its published checksum")
