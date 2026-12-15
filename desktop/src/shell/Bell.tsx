@@ -40,7 +40,7 @@ export function Bell() {
           <div className="bell-head"><b>Notifications</b>{items.length > 0 && <button type="button" className="linkish" onClick={clear}>Clear</button>}</div>
           {items.length === 0 && <div className="muted bell-empty">Nothing yet. Alpha tells you here when it needs you or finishes.</div>}
           {items.map(i => (
-            <button key={i.id} type="button" role="menuitem" className="bell-item" onClick={() => { setOpen(false); go({ view: "session", id: i.sessionId }); }}>
+            <button key={i.id} type="button" role="menuitem" className="bell-item" onClick={() => { setOpen(false); if (i.kind === "update") useUi.getState().set({ settingsTab: "updates" }); else go({ view: "session", id: i.sessionId }); }}>
               <span className="bell-title">{i.askId && <Icon name="shield" size={13} style={{ color: "var(--acc)" }} />} {i.title}</span>
               <span className="bell-body">{i.body}</span>
               <span className="bell-when">{ago(i.at)}</span>

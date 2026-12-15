@@ -37,6 +37,9 @@ export const SETTINGS: SettingDef[] = [
   { key: "code.defaultCortex", tab: "code", section: "Cortex", label: "Default cortex", hint: "The model Alpha thinks with. Swap it any time; the mind and memory stay.", type: "select" },
   { key: "code.routeSpecialists", tab: "code", section: "Cortex", label: "Route specialists by track record", hint: "Each specialty goes to the cortex that has done it best", type: "switch" },
   { key: "code.thinking", tab: "code", section: "Cortex", label: "Think before answering", hint: "The model reasons first (slower, often better on hard questions); each reply shows its thought process, folded", type: "switch" },
+  // Updates
+  { key: "updates.auto", tab: "updates", section: "Automatic updates", label: "Update automatically",
+    hint: "Install new backend versions as they come out and switch to them once nothing is running. Off: you are told, and install when you choose.", type: "switch" },
   // Voice (OpenVox)
   { key: "voice.default", tab: "voice", section: "Voice", label: "Alpha's voice", hint: "The OpenVox voice Alpha speaks with. Pick one to hear it.", type: "select" },
   { key: "voice.speed", tab: "voice", section: "Voice", label: "Speaking speed", type: "seg", options: ["Slower", "Natural", "Faster", "Quick"], values: ["0.85", "1.0", "1.15", "1.3"] },

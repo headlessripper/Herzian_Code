@@ -262,13 +262,13 @@ def digest(paths: list[str], vision: bool = True, store=None, budget_chars: int 
                 for root, dirs, files in os.walk(p):
                     dirs[:] = [x for x in dirs if not x.startswith(".") and x not in ("node_modules", "__pycache__", ".git")]
                     for f in files:
-                        entries.append(os.path.relpath(os.path.join(root, f), p))
+                        entries.append(os.path.join(root, f))
                         if len(entries) >= LIST_MAX:
                             break
                     if len(entries) >= LIST_MAX:
                         break
                 body = "\n".join(entries) + ("\n…" if len(entries) >= LIST_MAX else "")
-                blocks.append(f"{head}\nFiles in this folder (open them with your tools):\n{body}")
+                blocks.append(f"{head}\nFiles in this folder (open them with your tools by these full paths):\n{body}")
                 continue
             if k == "image":
                 if vision and len(d.images) < IMAGES_MAX:

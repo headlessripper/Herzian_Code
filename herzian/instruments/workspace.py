@@ -63,6 +63,7 @@ class Workspace:
         self.root.mkdir(parents=True, exist_ok=True)
         self.roots = [self.root] + [Path(r).resolve() for r in (roots or []) if r and Path(r).resolve() != self.root]
         self.touched: dict[str, str | None] = {}     # path -> its text before Alpha first changed it (None: new)
+        self.aliases: dict[str, Path] = {}           # file name -> where an attached file really is (outside the root)
 
     def remember(self, rel: str) -> None:
         """Keep a file's text from before Alpha's first change to it: the Changes pane diffs against it, in
@@ -106,9 +107,22 @@ class Workspace:
     def _inside(self, p: Path) -> bool:
         return any(p == r or r in p.parents for r in self.roots)
 
+    def attach(self, paths) -> None:
+        """Files the person attached: a bare name the model uses for one ("report.pdf") finds it where it is."""
+        for a in paths or []:
+            try:
+                q = Path(os.path.expanduser(str(a))).resolve()
+            except (OSError, ValueError):
+                continue
+            if q.name:
+                self.aliases[q.name.lower()] = q
+
     def path(self, rel: str) -> Path:
         if not isinstance(rel, str) or not rel.strip():
             raise OutsideWorkspace("a path is required")
+        rel = rel.strip()
+        if rel.startswith("~"):                                      # the person's home folder
+            rel = os.path.expanduser(rel)
         named = re.match(r"^([\w .-]+):(?![\\/])(.*)$", rel)        # "<root name>:sub/path" (not a drive letter)
         if named and len(named.group(1)) > 1:
             base = next((r for r in self.roots if r.name.lower() == named.group(1).strip().lower()), None)
@@ -128,7 +142,32 @@ class Workspace:
         p = (self.root / rel).resolve()
         if p != self.root and self.root not in p.parents:
             raise OutsideWorkspace(f"{rel} is outside the repo")
+        if not p.exists():                       # not in the project: an attached file the model named by its name
+            a = self.aliases.get(Path(rel).name.lower())
+            tail = rel.replace("\\", "/").lower().lstrip("./")
+            if a is not None and a.exists() and str(a).replace("\\", "/").lower().endswith("/" + tail):
+                return a
         return p
+
+    def list_dir(self, folder: str, limit: int = 2000) -> list[str]:
+        """Files under any folder (absolute, ~ or a named root), as absolute paths."""
+        base = self.path(folder)
+        out = []
+        for dp, dns, fns in os.walk(base):
+            dns[:] = [d for d in dns if d not in SKIP_DIRS]
+            for fn in fns:
+                out.append(str(Path(dp) / fn))
+                if len(out) >= limit:
+                    return sorted(out)
+        return sorted(out)
+
+    def outside(self, folder: str) -> bool:
+        """Whether `folder` names a place outside the project root (absolute, ~ or another root)."""
+        try:
+            p = self.path(folder)
+        except OutsideWorkspace:
+            return False
+        return p != self.root and self.root not in p.parents
 
     def rel(self, p: Path) -> str:
         p = p.resolve()

@@ -47,6 +47,29 @@ def _chars(m: dict) -> int:
     return n + 12
 
 
+def _shrink_args(m: dict) -> bool:
+    """Big string arguments of a message's tool calls (a whole file written) become a short note. True if any shrank."""
+    shrank = False
+    for tc in m.get("tool_calls") or []:
+        fn = tc.get("function") or {}
+        raw = fn.get("arguments") or ""
+        if len(raw) <= int(ARG_CHARS):
+            continue
+        try:
+            a = json.loads(raw)
+        except ValueError:
+            continue
+        if not isinstance(a, dict):
+            continue
+        for k in ("content", "new", "old", "text", "code", "patch"):
+            v = a.get(k)
+            if isinstance(v, str) and len(v) > int(ARG_CHARS):
+                a[k] = f"[{len(v)} chars{' to ' + str(a['path']) if a.get('path') else ''}; the file holds them now]"
+                shrank = True
+        fn["arguments"] = json.dumps(a)
+    return shrank
+
+
 class ContextKeeper:
     def __init__(self, window: int, store_dir: str | None = None, emit: Callable[[dict], None] | None = None):
         self.window = max(2048, int(window))
@@ -141,22 +164,7 @@ class ContextKeeper:
                             f"all again]\n{c[:int(STUB_CHARS)]}…")
         assistants = [i for i, m in enumerate(msgs) if m.get("role") == "assistant" and m.get("tool_calls")]
         for i in assistants[:-2] if len(assistants) > 2 else []:
-            for tc in msgs[i]["tool_calls"]:
-                fn = tc.get("function") or {}
-                raw = fn.get("arguments") or ""
-                if len(raw) <= int(ARG_CHARS):
-                    continue
-                try:
-                    a = json.loads(raw)
-                except ValueError:
-                    continue
-                if not isinstance(a, dict):
-                    continue
-                for k in ("content", "new", "old", "text", "code", "patch"):
-                    v = a.get(k)
-                    if isinstance(v, str) and len(v) > int(ARG_CHARS):
-                        a[k] = f"[{len(v)} chars{' to ' + str(a['path']) if a.get('path') else ''}; the file holds them now]"
-                fn["arguments"] = json.dumps(a)
+            _shrink_args(msgs[i])
         self.saved_tokens += max(0, int((before - sum(_chars(m) for m in msgs)) / self.cpt))
 
     def needs_compact(self, msgs: list[dict]) -> bool:
@@ -234,6 +242,9 @@ class ContextKeeper:
             for i in order[:3]:
                 m = msgs[i]
                 keep = 1500 if m.get("role") == "tool" else 3000
+                if m.get("tool_calls") and _shrink_args(m):      # a whole file passed to a tool: the file holds it
+                    done = True
+                    break
                 if _chars(m) > keep + 400 and self._cut(m, keep, f"{m.get('role')} message"):
                     done = True
                     break

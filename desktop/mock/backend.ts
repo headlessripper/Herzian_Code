@@ -113,6 +113,19 @@ export function createMockBackend(opts: MockOptions = {}): MockBackend {
   const devEmit = () => emit({ type: "dev.status", status: dev });
   const handlers: Record<string, (p: any) => unknown> = {
     "app.status": () => ({ ready: true, stage: "ready" }),
+    "capabilities.list": () => ({
+      counts: { exposed: 0, available: 3, heldBack: 0, registered: 3, specialists: 1, agents: 1, skills: 1, plugins: 1, providers: 2, unavailable: 1 },
+      items: [
+        { id: "read_file", name: "read_file", description: "Read a file", provider: "builtin", category: "files", kind: "tool", tool: "read_file", state: "available", reason: "", permission: "allow" },
+        { id: "git_log", name: "git_log", description: "Git history", provider: "builtin", category: "git", kind: "tool", tool: "git_log", state: "available", reason: "", permission: "allow" },
+        { id: "web_fetch", name: "web_fetch", description: "Fetch a page", provider: "builtin", category: "web", kind: "tool", tool: "web_fetch", state: "available", reason: "", permission: "ask" },
+        { id: "specialist:vision", name: "vision specialist", description: "sees images for a model that cannot", provider: "specialist", category: "vision", kind: "specialist", tool: "describe_image", state: "available", reason: "", permission: "" },
+        { id: "agent:reviewer", name: "Reviewer", description: "reviews a change", provider: "agent", category: "agents", kind: "agent", tool: "deploy_agent", state: "available", reason: "", permission: "" },
+        { id: "skill:pr-review", name: "pr-review", description: "review a pull request", provider: "plugin:github", category: "skills", kind: "skill", tool: "use_skill", state: "available", reason: "", permission: "" },
+        { id: "plugin:github", name: "plugin GitHub", description: "Brings 1 skills, 1 servers.", provider: "plugin:github", category: "plugins", kind: "provider", tool: "", state: "disabled", reason: "installed but turned off in Settings > Customize > Plugins", permission: "" },
+        { id: "mcp:slack", name: "MCP server slack", description: "0 tools", provider: "mcp:slack", category: "MCP", kind: "provider", tool: "", state: "disconnected", reason: "failed to start", permission: "" },
+      ],
+    }),
     "gpu.status": () => ({ gpu: { name: "NVIDIA GeForce RTX 4060 Laptop GPU", total: 8188, free: 2100 }, on: true, forceCpu: false, budgetMb: 2100,
       helpers: [{ name: "embed", device: "gpu", needMb: 935, perMin: 2.4, cpuMs: 120, gpuMs: 20, moveMs: 3000, savesMs: 72000 },
                 { name: "chat", device: "cpu", needMb: 716, perMin: 0.4, cpuMs: 1500, gpuMs: 250, moveMs: 3000, savesMs: 150000 }],

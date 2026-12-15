@@ -724,6 +724,8 @@ class ObjectiveProcess:
             t = box.tools.get(c.name)
             if c.error or t is None or t.perm != "read" or t.group == "alpha" or c.name == "tool_search" or not box._ok(c.name):
                 return {}
+            if self.progress.before(c.name, c.arguments, peek=True) is not None:
+                return {}                               # a repeat: _act serves it from the progress engine
         from concurrent.futures import ThreadPoolExecutor
         with ThreadPoolExecutor(max_workers=min(n, len(calls)), thread_name_prefix="read") as ex:
             futs = {c.id: ex.submit(box.dispatch, c) for c in calls}

@@ -45,8 +45,21 @@ def test_agents_are_always_offered_and_the_job_knows_its_team(tmp_path):
     ws = write(tmp_path / "r", REPO)
     box = ToolBox(ToolContext(ws, PermissionGate.open_for(str(ws.root))))
     keep = shortlist(box, "fix the add function in calc.py", max_tools=16)
-    assert "deploy_agent" in keep and "wait_agent" in keep and "tool_search" in keep
+    assert "deploy_agent" in keep and "wait_agent" in keep and "capability_search" in keep
     p, f, _ = _proc(tmp_path / "j", [reply("done")])
     p.run()
     system = f.seen[0][0]["content"]
     assert "Your team" in system and "- reviewer:" in system and "deploy_agent" in system
+
+
+def test_ensure_fit_shrinks_a_whole_file_passed_to_a_tool():
+    import json
+    k = ContextKeeper(4096)
+    big = json.dumps({"path": "big.py", "content": "x = 1\n" * 4000})
+    msgs = [{"role": "system", "content": "s"}, {"role": "user", "content": "write it"},
+            {"role": "assistant", "content": "", "tool_calls": [{"id": "c1", "type": "function",
+                                                                "function": {"name": "write_file", "arguments": big}}]},
+            {"role": "tool", "tool_call_id": "c1", "content": "wrote big.py"}]
+    k.ensure_fit(msgs)
+    assert k.window - k.estimate(msgs) - 64 >= 1024
+    assert "the file holds them now" in msgs[2]["tool_calls"][0]["function"]["arguments"]

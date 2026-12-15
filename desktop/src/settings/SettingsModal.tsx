@@ -12,6 +12,7 @@ import { CustomizeTab } from "./tabs/Customize";
 import { DeveloperTab } from "./tabs/Developer";
 import { EnvironmentTab } from "./tabs/Environment";
 import { NotificationsTab } from "./tabs/Notifications";
+import { UpdatesTab } from "./tabs/Updates";
 import { ProfileTab, YourAlphaTab } from "./tabs/YourAlpha";
 import { useProfile } from "@/store/profile";
 
@@ -25,6 +26,7 @@ const TABS: [SettingsTab, string, IconName, string][] = [
   ["customize", "Customize", "blocks", "Connectors, skills and plugins. Alpha can also forge its own."],
   ["developer", "Developer", "globe", "Serve Alpha and its model to other apps and devices: an OpenAI-compatible API and a web chat."],
   ["environment", "Environment", "settings", "Every tunable Alpha reads at start: thresholds, budgets, model and server settings."],
+  ["updates", "Updates", "download", "Herzian Code and its backend ship apart and update on their own; versions come from GitHub releases."],
   ["appearance", "Appearance", "palette", "Herzian Code shares Aretlyx's layout and wears its own colours."],
 ];
 
@@ -65,7 +67,7 @@ export function SettingsModal({ tab }: { tab: SettingsTab }) {
           <div className="mscroll">
             {tab === "profile" ? <ProfileTab /> : tab === "code" ? <CodeTab /> : tab === "voice" ? <VoiceTab /> : tab === "notifications" ? <NotificationsTab /> : tab === "capabilities" ? <CapabilitiesTab />
               : tab === "alpha" ? <YourAlphaTab /> : tab === "customize" ? <CustomizeTab /> : tab === "developer" ? <DeveloperTab />
-              : tab === "environment" ? <EnvironmentTab /> : <AppearanceTab />}
+              : tab === "environment" ? <EnvironmentTab /> : tab === "updates" ? <UpdatesTab /> : <AppearanceTab />}
           </div>
         </div>
       </div>

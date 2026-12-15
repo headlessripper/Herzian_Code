@@ -1,18 +1,27 @@
-"""Freeze the backend (Alpha's mind, organs, harness and sidecar server) into one folder the desktop installer ships.
+"""Freeze the backend (Alpha's mind, organs, harness and sidecar server) into the zip each release carries.
 
-    .venv/Scripts/python -m tools.build_sidecar
+    .venv/Scripts/python -m tools.build_sidecar            # build, then pack the release zip
+    .venv/Scripts/python -m tools.build_sidecar --zip-only # pack the last build again
 
 Output: desktop/src-tauri/sidecar/AlphaVectis/ (AlphaVectis.exe + _internal/), branded like Herzian Code (its icon, and
-Windows version info naming it AlphaVectis, the mind and harness of Herzian Code). Torch is left out: the MiniLM
-embedder runs in numpy (Memory_Drive.GraphMemory.embeddings.NumpyBertEmbedder), so the folder stays small.
-The shared .env and System_MSG/ go in; .env.local (this machine's values and API key) never does.
+Windows version info naming it AlphaVectis, the mind and harness of Herzian Code), and
+dist/herzian-backend-<version>-win-x64.zip (+ .sha256) holding AlphaVectis/ and models/ (Needle 3 for the router).
+The app installer no longer carries the backend: the app downloads this zip on its first run and the backend updates
+itself from later releases (herzian/server/selfupdate.py), so the two ship apart. llama-server is not packed either:
+the backend installs the llama.cpp runtime this computer needs on its first run (herzian/server/engine_update.py);
+--with-llama stages it into desktop/src-tauri/llama/ for an offline build.
+
+Torch is left out: the MiniLM embedder runs in numpy (Memory_Drive.GraphMemory.embeddings.NumpyBertEmbedder), so the
+folder stays small. The shared .env and System_MSG/ go in; .env.local (this machine's values and API key) never does.
 """
 from __future__ import annotations
 
+import hashlib
 import os
 import shutil
 import subprocess
 import sys
+import zipfile
 
 from Core.config import ROOT, setting
 
@@ -129,9 +138,42 @@ def bundled_stage() -> int:
     return size
 
 
+def release_zip() -> str:
+    """dist/herzian-backend-<version>-win-x64.zip: AlphaVectis/ and models/, as backend_get.rs and selfupdate.py unpack
+    it into <data>/backend/<version>/; plus its .sha256 (both are checked before it runs)."""
+    from herzian import __version__
+    src = os.path.join(OUT, NAME)
+    if not os.path.isfile(os.path.join(src, NAME + ".exe" if os.name == "nt" else NAME)):
+        raise SystemExit(f"no build in {src}: run without --zip-only first")
+    dist = os.path.join(ROOT, "dist")
+    os.makedirs(dist, exist_ok=True)
+    out = os.path.join(dist, f"herzian-backend-{__version__}-win-x64.zip")
+    with zipfile.ZipFile(out + ".part", "w", zipfile.ZIP_DEFLATED, compresslevel=6) as z:
+        for top, arc in ((src, NAME), (MODELS_OUT, "models")):
+            for d, _, fs in os.walk(top):
+                for f in fs:
+                    full = os.path.join(d, f)
+                    z.write(full, os.path.join(arc, os.path.relpath(full, top)).replace(os.sep, "/"))
+    os.replace(out + ".part", out)
+    h = hashlib.sha256()
+    with open(out, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    with open(out + ".sha256", "w", encoding="utf-8", newline="\n") as f:
+        f.write(f"{h.hexdigest()}  {os.path.basename(out)}\n")
+    print(f"packed {out} ({os.path.getsize(out) / 1e6:.0f} MB)")
+    return out
+
+
 def main() -> int:
+    if "--zip-only" in sys.argv:
+        release_zip()
+        return 0
     os.makedirs(WORK, exist_ok=True)
-    llama_stage()
+    if "--with-llama" in sys.argv or "--llama-only" in sys.argv:
+        llama_stage()
+    else:
+        shutil.rmtree(LLAMA_OUT, ignore_errors=True)    # the backend installs the runtime itself on its first run
     bundled_stage()
     if "--llama-only" in sys.argv:
         return 0
@@ -172,6 +214,7 @@ def main() -> int:
     exe = os.path.join(OUT, NAME, NAME + ".exe" if os.name == "nt" else NAME)
     size = sum(os.path.getsize(os.path.join(d, f)) for d, _, fs in os.walk(os.path.dirname(exe)) for f in fs)
     print(f"built {exe} ({size / 1e6:.0f} MB)")
+    release_zip()
     return 0
 
 

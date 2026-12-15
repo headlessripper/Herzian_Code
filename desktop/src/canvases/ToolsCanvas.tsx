@@ -6,10 +6,11 @@ import { Icon, type IconName } from "@/lib/icons";
 import { Confirm } from "@/overlays/Confirm";
 import { useBackend } from "@/rpc/BackendProvider";
 import { useUi } from "@/store/ui";
+import { Capabilities } from "./Capabilities";
 import { CanvasFrame } from "./CanvasFrame";
 import { gridAt } from "./layout";
 
-const TABS = ["Toolbox", "States", "Forge", "Usage"] as const;
+const TABS = ["Toolbox", "States", "Capabilities", "Forge", "Usage"] as const;
 /** The Tool Board: how far each tool is from running, left to right. */
 const STATES: [ToolBoardState, string, string][] = [
   ["installed", "Installed", "known to Herzian, its server not up"], ["connected", "Connected", "its server is up, but it is off"],
@@ -202,6 +203,7 @@ export function ToolsCanvas({ sessionId }: { sessionId: string }) {
             </div>
           </div>
         )}
+        {tab === "Capabilities" && <Capabilities />}
         {tab === "Forge" && (
           <div className="col" style={{ padding: 32, gap: 18, maxWidth: 960 }}>
             <div className="row"><span className="label">The forge{trial ? ` · ${trial.name}` : ""}</span>

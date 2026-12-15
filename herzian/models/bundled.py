@@ -80,8 +80,12 @@ NEEDLE = "needle3.cact"
 def bundled_dir() -> str:
     if BUNDLED_DIR:
         return str(BUNDLED_DIR)
-    if getattr(sys, "frozen", False):     # resources/sidecar/AlphaVectis/AlphaVectis.exe -> resources/models
-        return os.path.normpath(os.path.join(os.path.dirname(sys.executable), "..", "..", "models"))
+    if getattr(sys, "frozen", False):
+        here = os.path.dirname(sys.executable)
+        mine = os.path.normpath(os.path.join(here, "..", "models"))      # <data>/backend/<ver>/AlphaVectis/ -> <ver>/models
+        if os.path.isdir(mine):
+            return mine
+        return os.path.normpath(os.path.join(here, "..", "..", "models"))  # an older install: resources/sidecar/AlphaVectis/
     return MODELS_DIR
 
 

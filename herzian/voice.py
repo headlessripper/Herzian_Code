@@ -360,6 +360,19 @@ class Voice:
                 self._stt = b
             return self._stt
 
+    def transcribe_file(self, path: str) -> str:
+        """The words spoken in an audio file (mp3, wav, m4a ...): the transcribe_audio tool."""
+        if not self.have("hear"):
+            raise ValueError("speech recognition is not downloaded yet (Settings > Voice)")
+        if not os.path.isfile(path):
+            raise ValueError(f"no audio file at {path}")
+        t0 = time.time()
+        lang = str(self.settings.get("voice.language") or STT_LANGUAGE) or None
+        segments, info = self._listener()._model.transcribe(path, language=lang, beam_size=1)
+        text = " ".join(s.text.strip() for s in segments).strip()
+        self._used("hear", (time.time() - t0) * 1000)
+        return text or "(no speech found in the file)"
+
     def transcribe(self, audio_b64: str, rate: int = 16000) -> dict:
         """Words from the person's speech: 16-bit mono PCM (base64) at `rate` Hz."""
         import numpy as np

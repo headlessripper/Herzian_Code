@@ -254,6 +254,7 @@ export function settingsDefaults(): Settings {
     "voice.default": "af_heart",
     "voice.speed": "1.0",
     "voice.autoRead": false,
+    "updates.auto": false,
     "voice.language": "",
     "code.permissionMode": "default",
     "code.worktree": true,

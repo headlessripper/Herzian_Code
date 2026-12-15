@@ -225,7 +225,7 @@ def s_limited_tool_capacity(c: _Ctx) -> tuple[bool, str]:
     box = ToolBox(ToolContext(ws, gate=PermissionGate.open_for(str(ws.root))))
     keep = shortlist(box, "profile why the build is slow and benchmark it", 4)
     found = [t.name for t in box.search("take a screenshot of the window")][:5] + [t.name for t in box.search("git history of a file")][:5]
-    return ("tool_search" in keep and "call_tool" in keep and len(keep) <= 4 and bool(found),
+    return ("capability_search" in keep and "call_tool" in keep and len(keep) <= 4 and bool(found),
             f"loaded {keep}; discovery finds {found[:6]}")
 
 

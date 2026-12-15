@@ -42,4 +42,4 @@ export type AppEvent =
   | { type: "settings.changed"; key: string; value: SettingValue }
   | { type: "notify"; sessionId: string; title: string; body: string; askId?: string; screenshot?: boolean; camera?: boolean; pictureId?: string;
       /** Which "Tell me when" row it belongs to. */
-      kind?: "needsMe" | "jobDone" | "testFails" | "toolReview" | "surprise" | "morning" };
+      kind?: "needsMe" | "jobDone" | "testFails" | "toolReview" | "surprise" | "morning" | "update" };

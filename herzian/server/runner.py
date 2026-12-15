@@ -194,6 +194,7 @@ class _Job:
 class Runner:
     def __init__(self, home: str, emit=None, on_running=None, http=None, exe: list[str] | None = None, token=None):
         self.home = home
+        self.installing_engines = False      # the first-run llama.cpp download is under way
         self.models_dir = os.path.join(home, "models")
         os.makedirs(self.models_dir, exist_ok=True)
         self._emit = emit or (lambda ev: None)
@@ -403,7 +404,11 @@ class Runner:
             missing = [k for k in default_kinds(hw) if k not in self.engines()]
             if missing and LLAMA_AUTO_INSTALL:
                 self._add_log(f"[runner] installing the llama.cpp engines this computer needs: {', '.join(missing)}")
-                self.update_engine(kind=None)
+                self.installing_engines = True          # specialists wait for it instead of failing (Backend._specialist_loading)
+                try:
+                    self.update_engine(kind=None)
+                finally:
+                    self.installing_engines = False
             while True:
                 try:
                     self.check_engines(force=True)

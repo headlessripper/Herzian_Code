@@ -73,7 +73,7 @@ def test_a_forked_gate_never_widens_the_lead(tmp_path):
     f = g.fork([Folder(str(wt), "run"), Folder(str(proj), "read")], [str(wt)])
     assert f.check("write_file", "edit", str(wt / "a.py")).verdict == "allow"
     assert f.check("write_file", "edit", str(proj / "a.py")).verdict == "deny"     # the lead's files: read only
-    assert g.check("write_file", "edit", str(wt / "a.py")).verdict == "deny"       # the lead never got the worktree
+    assert g.check("write_file", "edit", str(wt / "a.py")).verdict != "allow"      # the lead never got the worktree (it asks)
     assert all(Folder(str(wt.resolve()), "run") != x for x in g.folders)
 
 
