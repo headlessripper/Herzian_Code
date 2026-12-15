@@ -113,3 +113,22 @@ def test_old_versions_are_pruned_but_never_the_running_one(tmp_path, monkeypatch
 @pytest.mark.parametrize("name,tag,want", [("Herzian.Code_0.3.5_x64-setup.exe", "v9", "0.3.5"), ("setup.exe", "v1.2.3", "1.2.3")])
 def test_an_installer_version_comes_from_its_name(name, tag, want):
     assert su._version_of(name, tag) == want
+
+
+def test_a_github_token_is_sent_and_assets_come_through_the_api(monkeypatch):
+    import httpx
+    from herzian.server import github
+    a = {"url": "https://api.github.com/repos/o/r/releases/assets/7", "browser_download_url": "https://github.com/o/r/x.zip"}
+    monkeypatch.delenv("HERZIAN_GITHUB_TOKEN", raising=False)
+    monkeypatch.setattr(github, "GITHUB_TOKEN", "")
+    assert "Authorization" not in github.headers() and github.asset(a) == (a["browser_download_url"], {})
+    monkeypatch.setenv("HERZIAN_GITHUB_TOKEN", "t0ken")
+    url, head = github.asset(a)
+    assert url == a["url"] and head["Authorization"] == "Bearer t0ken" and head["Accept"] == "application/octet-stream"
+    req = httpx.Request("GET", "https://api.github.com/x")
+    limited = httpx.HTTPStatusError("403", request=req, response=httpx.Response(
+        403, request=req, headers={"x-ratelimit-remaining": "0", "x-ratelimit-reset": "1797367438"}))
+    assert "hourly limit" in github.explain(limited)
+    monkeypatch.delenv("HERZIAN_GITHUB_TOKEN")
+    gone = httpx.HTTPStatusError("404", request=req, response=httpx.Response(404, request=req))
+    assert "private repository needs a GitHub token" in github.explain(gone)
