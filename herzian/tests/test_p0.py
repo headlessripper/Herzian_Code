@@ -131,7 +131,7 @@ def test_shortlist_keeps_essentials_and_drops_the_web_for_local_work(tmp_path):
     ws = write(tmp_path / "r", REPO)
     box = ToolBox(ToolContext(ws, PermissionGate.open_for(str(ws.root))))
     keep = shortlist(box, "fix the add function in calc.py", max_tools=14)
-    assert len(keep) <= 14 and "read_file" in keep and "tool_search" in keep and "browser_click" not in keep
+    assert len(keep) <= 14 and "read_file" in keep and "capability_search" in keep and "browser_click" not in keep
     assert "web_search" in shortlist(ToolBox(box.ctx), "search the web for the latest numpy version", max_tools=40)
 
 

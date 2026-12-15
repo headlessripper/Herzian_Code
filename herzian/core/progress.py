@@ -77,14 +77,17 @@ class ProgressEngine:
             return f"q:{' '.join(sorted(set(re.findall(r'[a-z0-9_]+', q))))}"
         return f"{name}:{_norm(args)}"
 
-    def before(self, name: str, args: dict) -> str | None:
-        """An identical read with nothing changed since: its earlier result, to hand back instead of running it."""
+    def before(self, name: str, args: dict, peek: bool = False) -> str | None:
+        """An identical read with nothing changed since: its earlier result, to hand back instead of running it.
+        `peek`: only ask (nothing is counted)."""
         if not PROGRESS_SUPPRESS_REPEATS or name not in READ_TOOLS or name in _LIVE:
             return None
         key = name + _norm(args)
         hit = self.cache.get(key)
         if hit is None or hit[0] != self.version:
             return None
+        if peek:
+            return "repeat"
         self.repeats += 1
         return (f"(You already ran this exact {name} at step {hit[2] + 1} and nothing has changed since, so here is that "
                 f"result again. Use it; do not repeat the call.)\n{hit[1]}")

@@ -114,3 +114,20 @@ def test_frontier_cortexes_wait_for_the_frontier_switch(tmp_path):
 def test_the_budgets_row_stores_steps_and_minutes_by_position():
     assert parse_budgets(["12", "30", "5"]) == {"steps": 12, "minutes": 30}
     assert parse_budgets(["", "", ""]) == {}
+
+
+def test_a_job_is_told_its_capabilities_and_web_tools_turned_off_say_why(tmp_path):
+    b, f = _b(tmp_path, FakeCortex([reply("", [("capability_search", {"need": "search the web for the docs"})]) for _ in range(3)]))
+    b.m_settings_set("capabilities.webLearning", False)
+    b.m_settings_set("code.budgets", ["2 steps"])
+    t, proj = _proj(tmp_path)
+    sid = b.m_session_create(t.statement, proj, "llama-server", "bypass")["id"]
+    b.sessions[sid].thread.join(120)
+    system = f.seen[0][0]["content"]
+    assert "the tools in your list are only the ones loaded for this task" in system and "tools are exposed to you now" in system
+    spec = next(s for s in f.seen_tools[0] if s["function"]["name"] == "capability_search") if hasattr(f, "seen_tools") else None
+    box = b.sessions[sid].proc.box
+    web = next(r for r in box.hci.index() if r.id == "web_fetch")
+    assert web.state == "disabled" and "Settings > Capabilities" in web.reason
+    assert spec is None or "shortlist" in spec["function"]["description"]
+    assert b.m_capabilities_list()["counts"]["registered"] > 80

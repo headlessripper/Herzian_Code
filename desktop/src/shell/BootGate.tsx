@@ -2,15 +2,71 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { BootStatus } from "@/contract/types";
 import { HerzianMark } from "@/lib/mark";
 import { env } from "@/lib/env";
+import { backendInstall, sidecarAvailable, sidecarRestart, sidecarStatus } from "@/native/sidecar";
 import { useBackend } from "@/rpc/BackendProvider";
 import { RpcError } from "@/rpc/client";
 
 const MB = 1e6;
 const mb = (n: number) => (n / MB).toLocaleString(undefined, { maximumFractionDigits: 0 });
 
-/** Holds the app until the backend is ready. On the first launch the backend downloads Herzian's models, once:
- * this screen shows which one and how far along, then the app opens on its own. */
+type Setup = { state: "checking" | "installing" | "ok" | "error"; status: BootStatus | null; error: string; retry: () => void };
+
+/** The first run of the installed app: there is no backend yet (it ships apart, so it can update on its own).
+ *  Fetch the newest one from GitHub, check it, then start it; everything else waits for this. */
+function useBackendSetup(): Setup {
+  const [state, setState] = useState<Setup["state"]>(sidecarAvailable() ? "checking" : "ok");
+  const [status, setStatus] = useState<BootStatus | null>(null);
+  const [error, setError] = useState("");
+  const [round, setRound] = useState(0);
+  useEffect(() => {
+    if (!sidecarAvailable()) return;
+    let alive = true;
+    void (async () => {
+      try {
+        const s = await sidecarStatus();
+        if (!s.missing) { if (alive) setState("ok"); return; }
+      } catch { if (alive) setState("ok"); return; }
+      if (!alive) return;
+      setState("installing"); setError("");
+      let file = "", total = 0, version = "";
+      const show = (stage: string, done = 0) => setStatus({
+        ready: false, stage, progress: total > 0 ? { message: "", file, done, total, error: "" } : null });
+      try {
+        await backendInstall(e => {
+          if (!alive) return;
+          if (e.event === "looking") show("Looking for the newest Herzian backend");
+          else if (e.event === "started") { file = e.file; total = e.total; version = e.version; show(`Downloading Herzian's backend ${version}`); }
+          else if (e.event === "progress") show(`Downloading Herzian's backend ${version}`, e.received);
+          else if (e.event === "retrying") show(`The connection dropped; picking up again (try ${e.attempt})`, e.received);
+          else if (e.event === "verifying") { total = 0; show("Checking the download"); }
+          else if (e.event === "installing") show("Installing the backend");
+          else show("Starting the backend");
+        });
+        await sidecarRestart();
+        if (alive) setState("ok");
+      } catch (e) {
+        if (alive) { setState("error"); setError(e instanceof Error ? e.message : String(e)); }
+      }
+    })();
+    return () => { alive = false; };
+  }, [round]);
+  return { state, status, error, retry: () => setRound(r => r + 1) };
+}
+
+/** Holds the app until the backend is ready. On the first launch the app fetches its backend, then the backend
+ * downloads Herzian's models, once: this screen shows which one and how far along, then the app opens on its own. */
 export function BootGate({ children }: { children: ReactNode }) {
+  const setup = useBackendSetup();
+  if (setup.state === "ok") return <Booting>{children}</Booting>;
+  if (setup.state === "error") {
+    return <BootScreen status={null} failed title="Herzian couldn't set up its backend" detail={setup.error}
+      action={{ label: "Try again", run: setup.retry }} />;
+  }
+  return <BootScreen status={setup.status} detail={setup.status ? undefined : "Getting ready…"}
+    note="This happens once. Herzian's backend updates itself from now on; if the download is interrupted it picks up where it stopped." />;
+}
+
+function Booting({ children }: { children: ReactNode }) {
   const client = useBackend();
   const [status, setStatus] = useState<BootStatus | null>(null);
 
@@ -61,8 +117,8 @@ function eta(seconds: number): string {
 const cap = (s: string) => (s ? s[0].toUpperCase() + s.slice(1) : s);
 
 /** The one boot screen: the backend starting, the mind loading, the first-run model download, or why it could not start. */
-export function BootScreen({ status, title = "Herzian Code", detail, failed = false }:
-  { status: BootStatus | null; title?: string; detail?: string; failed?: boolean }) {
+export function BootScreen({ status, title = "Herzian Code", detail, failed = false, note, action }:
+  { status: BootStatus | null; title?: string; detail?: string; failed?: boolean; note?: string; action?: { label: string; run: () => void } }) {
   const p = status?.progress ?? null;
   const pct = p && p.total > 0 ? Math.min(100, Math.floor((p.done / p.total) * 100)) : null;
   const rate = useRate(p && !p.error ? p.done : null);
@@ -93,9 +149,10 @@ export function BootScreen({ status, title = "Herzian Code", detail, failed = fa
             </div>
             {p.error
               ? <p className="hb-error">{p.error}</p>
-              : <p className="hb-note">This happens once. The models stay in your models folder and are reused from then on; if the download is interrupted it picks up where it stopped.</p>}
+              : <p className="hb-note">{note ?? "This happens once. The models stay in your models folder and are reused from then on; if the download is interrupted it picks up where it stopped."}</p>}
           </div>
         ) : !bad && <div className="hb-indet" aria-hidden><span /></div>}
+        {action && <button type="button" className="btn pri" style={{ marginTop: 14 }} onClick={action.run}>{action.label}</button>}
       </div>
     </div>
   );

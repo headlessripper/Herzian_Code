@@ -10,7 +10,7 @@ import { Confirm } from "@/overlays/Confirm";
 import { useBackend } from "@/rpc/BackendProvider";
 import { CanvasFrame } from "./CanvasFrame";
 
-const TABS = ["My models", "Runtime", "Discover", "Routing", "Server log"] as const;
+const TABS = ["My models", "Discover", "Runtime", "Routing", "Server log"] as const;
 type Tab = (typeof TABS)[number];
 const CACHE = ["f16", "bf16", "q8_0", "q5_1", "q5_0", "q4_1", "q4_0", "iq4_nl", "f32"];
 const CTX = [2048, 4096, 8192, 16384, 32768, 65536, 131072, 262144];

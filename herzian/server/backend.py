@@ -25,12 +25,12 @@ from ..instruments.agents import (AGENT_MAX_STEPS, PRESET_AGENTS, READ, SUBAGENT
 from ..instruments.cortex import PRESETS, CortexError, OpenAICortex, make_cortex
 from ..instruments.mcp import MCPClient, MCPServerConfig
 from ..instruments.permissions import MODES, Folder
-from ..instruments.tools import CATALOG
+from ..instruments.tools import BY_NAME, CATALOG
 from ..organs.self import PRINCIPLES
 from ..organs.store import load_json, save_json
 from .engine import Engine
 from .forge import Forge
-from .policy import best_cortex
+from .policy import best_cortex, session_options
 from . import providers as PROV
 from .plugins import PluginStore, marketplace, skill_index, MARKETPLACES
 from .remote import Remote
@@ -74,7 +74,7 @@ DEFAULT_SETTINGS = {"defaultCortex": "llama-server", "defaultMode": "auto", "sub
                     "learning": True, "quarantineLessons": False, "notifications": True,
                     "code.fullAccessHome": True, "code.anywhere": True,
                     "voice.default": str(VOICE_DEFAULT), "voice.speed": str(float(VOICE_SPEED)), "voice.autoRead": False,
-                    "voice.language": ""}
+                    "voice.language": "", "updates.auto": False}
 
 
 def _size_mb(root: str) -> int:
@@ -588,6 +588,143 @@ class Backend:
             self.refresh_self()
         return out
 
+    # ---- Capability Intelligence: what Herzian has beyond a task's tool box -----------------------------------
+    _SPECIALIST_USE = {"vision": ("describe_image", "sees images for a model that cannot"),
+                       "chat": ("delegate", "summarizes, reviews and extracts"),
+                       "reasoner": ("delegate", "reasons step by step on a hard question"),
+                       "embed": ("code_search", "finds code by meaning")}
+
+    def capability_sources(self, opts: dict | None = None) -> list:
+        """Capabilities a task's tool box does not hold, each with its live state: specialist models, agents, MCP
+        servers (connected, failed or off), installed applications, and what the person's settings turned off."""
+        from ..instruments.capabilities import Capability
+        from .policy import INSTALL_TOOLS, SPECIALIST_TOOLS, WEB_TOOLS
+        opts = opts if opts is not None else session_options(self.settings)
+        out: list = []
+        sp = getattr(self, "specialist_servers", None)
+        for role, (tool, what) in self._SPECIALIST_USE.items():
+            st = str((getattr(sp, "status", {}) or {}).get(role, "")) if sp is not None else ""
+            if st.startswith(("started", "already up")):
+                state, why = "available", ""
+            elif st.startswith(("downloading", "downloaded")) or (st.startswith("no llama-server")
+                                                                  and getattr(self.runner, "installing_engines", False)):
+                state, why = "loading", "it is being set up (its model or the llama.cpp runtime is downloading)"
+            elif not st:
+                state, why = "not installed", "this computer has no model for it yet (Models > Discover)"
+            else:
+                state, why = "failed", st[:160]
+            out.append(Capability(f"specialist:{role}", f"{role} specialist", what, "specialist", "vision" if role == "vision" else "specialists",
+                                  "specialist", tool, state, why))
+        hear = self.voice.have("hear") if getattr(self, "voice", None) is not None else False
+        out.append(Capability("transcribe_audio", "speech recognition", "turns speech in audio files into text", "specialist", "audio",
+                              "tool" if hear else "specialist", "transcribe_audio", "available" if hear else "not installed",
+                              "" if hear else "the speech model is not downloaded (Settings > Voice)"))
+        try:
+            for a in self.agent_profiles():
+                out.append(Capability(f"agent:{a.id}", a.role, a.description, "agent", "agents", "agent", "deploy_agent"))
+        except Exception:
+            pass
+        try:                                            # plugins: what each brings, on, off or ready to install
+            for pv in self.plugins.listing():
+                brings = [f"{len(pv[k])} {k}" for k in ("skills", "commands", "agents", "servers") if pv.get(k)]
+                what = (pv.get("description") or "")[:140] + (" Brings " + ", ".join(brings) + "." if brings else "")
+                if not pv.get("installed"):
+                    state, why = "not installed", "ready to install in Settings > Customize > Plugins"
+                elif not pv.get("enabled"):
+                    state, why = "disabled", "installed but turned off in Settings > Customize > Plugins"
+                else:
+                    state, why = "available", ""
+                out.append(Capability(f"plugin:{pv['id']}", f"plugin {pv.get('name') or pv['id']}", what, f"plugin:{pv['id']}",
+                                      "plugins", "provider", "", state, why))
+            for name, s in self.plugins.skills().items():
+                if ":" in name:
+                    continue
+                out.append(Capability(f"skill:{name}", name, s.description or s.kind, f"plugin:{s.plugin}" if s.plugin else "skill",
+                                      "skills", "skill", "use_skill"))
+        except Exception:
+            pass
+        for c in self.connectors:
+            if c.get("kind") == "skill" and c.get("enabled"):
+                out.append(Capability(f"skill:{c['name']}", c["name"], (c.get("instructions") or c.get("perm") or "")[:160],
+                                      "skill", "skills", "skill", "use_skill"))
+        for c in self.connectors:
+            if c.get("kind") != "mcp":
+                continue
+            name, tools = c.get("name", c.get("id", "?")), c.get("tools") or []
+            if not c.get("enabled"):
+                state, why = "disabled", "turned off in Settings > Customize > Connectors"
+            elif c.get("note"):
+                state, why = "disconnected", f"{c['note']}; capability(action='request') tries to reconnect it"
+            elif c.get("id") in self._mcp:
+                state, why = "available", ""
+            else:
+                state, why = "disconnected", "not started yet; capability(action='request') starts it"
+            src = f" (from plugin {c['plugin']})" if c.get("plugin") else ""
+            out.append(Capability(f"mcp:{name}", f"MCP server {name}", f"{len(tools)} tools{src}" + (": " + ", ".join(tools[:12]) if tools else ""),
+                                  f"mcp:{name}", "MCP", "provider", "", state, why))
+        try:
+            for row in self.instruments.describe():
+                if row["kind"] == "environment":
+                    out.append(Capability(row["name"], row["name"].split(":", 1)[-1], row.get("description", ""), "environment:" + row["name"].split(":", 1)[-1],
+                                          "3d" if any(k in row["name"].lower() for k in ("blender", "cad", "fusion", "freecad")) else "applications",
+                                          "provider", "", "available" if row["available"] else "not installed",
+                                          "" if row["available"] else "the application is not installed on this computer"))
+        except Exception:
+            pass
+        if not opts.get("computer"):
+            out.append(Capability("computer", "computer control", "screenshots, clicking and typing in desktop applications",
+                                  "computer", "computer", "provider", "", "disabled", "Computer use is off (Settings > Capabilities)"))
+        if not opts.get("forge"):
+            out.append(Capability("forge", "the Forge", "makes new tools, tested and reviewed", "forge", "made by Herzian",
+                                  "provider", "", "disabled", "the Forge is off (Settings > Capabilities)"))
+        why_off = {**{n: "web tools are off (Settings > Capabilities)" for n in WEB_TOOLS},
+                   **{n: "downloads are off (Settings > Capabilities)" for n in INSTALL_TOOLS},
+                   **{n: "agents and specialists are off (Settings > Capabilities)" for n in SPECIALIST_TOOLS}}
+        for n in opts.get("denied") or []:
+            if n in BY_NAME:
+                t = BY_NAME[n]
+                out.append(Capability(n, n, t.description, "builtin", t.group, "tool", n, "disabled", why_off.get(n, "turned off in Settings")))
+        return out
+
+    def capability_request(self, cap, why: str = "", session_id: str = "") -> str:
+        """Make a capability usable when Herzian can (start or restart an MCP server), else tell the person exactly what
+        is needed; never grants a permission or changes a setting by itself."""
+        if cap.provider.startswith("mcp:") and cap.state in ("disconnected", "failed"):
+            name = cap.provider.split(":", 1)[1]
+            c = next((c for c in self.connectors if c.get("kind") == "mcp" and c.get("name") == name), None)
+            if c is not None:
+                old = self._mcp.pop(c.get("id"), None)
+                try:
+                    if old is not None:
+                        old.stop()
+                except Exception:
+                    pass
+                c.pop("note", None)
+                self.mcp_tools()
+                if c.get("id") in self._mcp and not c.get("note"):
+                    return f"{cap.id} is connected again ({len(c.get('tools') or [])} tools); capability_search finds them"
+                return f"{cap.id} could not connect: {c.get('note', 'no answer')}"
+        self.emit({"type": "notify", "kind": "needsMe", "sessionId": session_id, "title": f"Herzian needs {cap.name}",
+                   "body": (f"{why}. " if why else "") + f"It is {cap.state}" + (f": {cap.reason}" if cap.reason else "") + "."})
+        return f"{cap.id} is {cap.state}" + (f" ({cap.reason})" if cap.reason else "") + "; the person has been told what it needs"
+
+    def m_capabilities_list(self):
+        """Settings/Tools: every capability Herzian knows of and its state, as a fresh task would see it."""
+        from ..instruments.capabilities import CapabilityIntelligence
+        from ..instruments.permissions import PermissionGate
+        from ..instruments.tools import ToolBox, ToolContext
+        from ..instruments.workspace import Workspace
+        opts = session_options(self.settings)
+        box = ToolBox(ToolContext(Workspace(self.home), PermissionGate(mode="default")),
+                      extra=[*self.mcp_tools(), *self.instruments.tools(("environment",)),
+                             *([*self.forge.tools(), *self.forge.approved()] if opts["forge"] else [])])
+        for n in opts["denied"]:
+            box.tools.pop(n, None)
+        hci = CapabilityIntelligence(box, lambda: self.capability_sources(opts))
+        rows = hci.index()
+        from dataclasses import asdict
+        return {"counts": hci.counts(rows), "items": [asdict(r) for r in rows]}
+
     # ---- the methods ------------------------------------------------------------------------
     def call(self, method: str, params: dict):
         fn = getattr(self, "m_" + method.replace(".", "_"), None)
@@ -617,6 +754,7 @@ class Backend:
         self._clock.start()
         self.runner.boot()
         self.runner.ensure_engines()
+        self.self_update.watch()                       # newer releases: installed by itself (updates.auto) or announced
         self.dev.boot()
         self.refresh_self()
 
@@ -677,6 +815,8 @@ class Backend:
         """The bundled server for `role` is starting or its model is downloading: worth waiting for."""
         sp = getattr(self, "specialist_servers", None)
         st = str((getattr(sp, "status", {}) or {}).get(self._ROLE_SERVER.get(role, role), "")) if sp is not None else ""
+        if st.startswith("no llama-server") and getattr(self.runner, "installing_engines", False):
+            return True                     # the llama.cpp runtime is downloading on the first run; it starts after
         return st.startswith(("started", "downloading", "downloaded", "already up"))
 
     def _check_bundled_vision(self) -> None:
@@ -769,7 +909,8 @@ class Backend:
     def self_update(self):
         if getattr(self, "_self_update", None) is None:
             from .selfupdate import BackendUpdater
-            self._self_update = BackendUpdater(self.home, self.runner._http_get, self.emit)
+            self._self_update = BackendUpdater(self.home, self.runner._http_get, self.emit, settings=lambda: self.settings,
+                                               busy=lambda: any(s.status == "running" for s in self.sessions.values()))
         return self._self_update
 
     def m_app_updateStatus(self):
@@ -785,6 +926,23 @@ class Backend:
 
     def m_app_updateRollback(self):
         return self.self_update.rollback()
+
+    def m_app_downloadUpdate(self):
+        """Settings > Updates: download the newest app installer in the background (app.update events carry its
+        progress and, once done, its path); the app then runs it and quits."""
+        su = self.self_update
+        if not su.latest_app.get("asset"):
+            su.check(True)
+        if not su.latest_app.get("asset"):
+            raise RpcError(-32000, "no app installer is published yet")
+
+        def go():
+            try:
+                su.download_app()
+            except Exception as e:                      # kept in app_progress for the page
+                logging.getLogger(__name__).warning("app update download failed: %s", e)
+        threading.Thread(target=go, daemon=True, name="app-update").start()
+        return {"ok": True, "started": True}
 
     def m_app_status(self):
         return {"ready": True, "stage": "ready"}

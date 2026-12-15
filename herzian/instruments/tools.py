@@ -200,6 +200,8 @@ def t_append(ctx, path, content):
 
 
 def t_list(ctx, folder=""):
+    if folder and ctx.ws.outside(folder):              # a folder elsewhere on the computer
+        return "\n".join(ctx.ws.list_dir(folder)) or "(no files)"
     files = ctx.ws.list_files()
     if folder:
         f = folder.strip("/").rstrip("/") + "/"
@@ -211,13 +213,25 @@ def t_glob(ctx, pattern):
     return "\n".join(r for r in ctx.ws.list_files() if fnmatch.fnmatch(r, pattern)) or "(no match)"
 
 
-def t_grep(ctx, pattern, glob="*", ignore_case=False):
+def t_grep(ctx, pattern, glob="*", ignore_case=False, folder=""):
     try:
         rx = re.compile(pattern, re.I if ignore_case else 0)
     except re.error as e:
         return f"error: bad pattern: {e}"
     hits = []
-    for rel, text in _walk_text(ctx, glob):
+    if folder and ctx.ws.outside(folder):
+        def _elsewhere():
+            for f in ctx.ws.list_dir(folder):
+                if fnmatch.fnmatch(os.path.basename(f), glob or "*"):
+                    try:
+                        with open(f, encoding="utf-8", errors="strict") as fh:
+                            yield f, fh.read()
+                    except (UnicodeDecodeError, OSError):
+                        continue
+        files = _elsewhere()
+    else:
+        files = _walk_text(ctx, glob)
+    for rel, text in files:
         for i, line in enumerate(text.splitlines(), 1):
             if rx.search(line):
                 hits.append(f"{rel}:{i}: {line.strip()[:200]}")
@@ -702,13 +716,13 @@ def _catalog() -> list[Tool]:
     T = Tool
     tools = [
         # files
-        T("read_file", "Read a file in the repo (optionally lines start..end).", _p(path="path in the repo", start=I, end=I), ["path"], "read", t_read, core=True, target="path"),
-        T("write_file", "Create or overwrite a file in the repo.", _p(path="path in the repo", content="the whole new file"), ["path", "content"], "edit", t_write, core=True, target="path"),
+        T("read_file", "Read a file (optionally lines start..end): a path in the project, or an absolute path anywhere on this computer.", _p(path="path in the project, or an absolute path (C:/..., ~/...)", start=I, end=I), ["path"], "read", t_read, core=True, target="path"),
+        T("write_file", "Create or overwrite a file: in the project, or anywhere by absolute path.", _p(path="path in the project, or an absolute path", content="the whole new file"), ["path", "content"], "edit", t_write, core=True, target="path"),
         T("edit_file", "Replace exact text in a file (old -> new).", _p(path="path", old="exact text to replace", new="replacement", all=B), ["path", "old", "new"], "edit", t_edit, core=True, target="path"),
         T("append_file", "Append text to the end of a file.", _p(path="path", content="text"), ["path", "content"], "edit", t_append, target="path"),
-        T("list_files", "List the repo's files (optionally under a folder).", _p(folder="folder"), [], "read", t_list, core=True),
+        T("list_files", "List the project's files, or any folder's (give an absolute path for one outside the project).", _p(folder="folder in the project, or an absolute path"), [], "read", t_list, core=True, target="folder"),
         T("glob", "List files matching a glob pattern, e.g. src/**/*.py.", _p(pattern="glob"), ["pattern"], "read", t_glob, core=True),
-        T("grep", "Search file contents with a regular expression.", _p(pattern="regex", glob="file glob", ignore_case=B), ["pattern"], "read", t_grep, core=True),
+        T("grep", "Search file contents with a regular expression, in the project or in any folder.", _p(pattern="regex", glob="file glob", ignore_case=B, folder="an absolute folder to search instead of the project (optional)"), ["pattern"], "read", t_grep, core=True, target="folder"),
         T("file_info", "Size and modified time of a path.", _p(path="path"), ["path"], "read", t_info, target="path"),
         T("make_dir", "Create a folder.", _p(path="path"), ["path"], "edit", t_mkdir, target="path"),
         T("move_path", "Move or rename a file or folder.", _p(src="from", dst="to"), ["src", "dst"], "edit", t_move, target="src"),
@@ -866,8 +880,22 @@ def _catalog() -> list[Tool]:
           "(MCP servers, environments, forged tools) that are not in your list.",
           _p(name="the tool's exact name", arguments="JSON object of its arguments"), ["name"], "read", lambda ctx, **a: "", "alpha", core=True),
     ]
-    tools.append(T("tool_search", "Find more tools by what they do and load them for this task.", _p(query="what you need"),
-                   ["query"], "read", lambda ctx, query: "", "alpha", core=True))
+    tools.append(T("capability_search", "Find capabilities by the outcome you need and load them. Your tool list is a "
+                   "shortlist of what Herzian has; query 'all' lists everything by group with its state.",
+                   _p(need="the outcome you need, or 'all'"), ["need"], "read", lambda ctx, need: "", "alpha", core=True))
+    tools.append(T("capability", "Inspect a capability (its arguments, needs and limits), check its status, load it, request "
+                   "it when it is not usable now (a disconnected server, a missing app, a permission), or create one nothing "
+                   "provides (combines existing tools, else the Forge: tested in a sandbox, reviewed by the person).",
+                   {"action": {"type": "string", "enum": ["inspect", "status", "load", "request", "create"]},
+                    "name": {"type": "string", "description": "tool name, specialist:<role>, agent:<id> or mcp:<server>; "
+                                                              "for create, what the new capability should do"},
+                    "why": {"type": "string", "description": "what it is for (request and create)"}},
+                   ["action"], "read", lambda ctx, **a: "", "alpha", core=True))
+    # the earlier name of capability_search: a model that learned it still finds what it needs
+    tools.append(T("tool_search", "Find more tools by what they do and load them (same as capability_search).",
+                   _p(query="what you need, or 'all'"), ["query"], "read", lambda ctx, query: "", "alpha"))
+    tools.append(T("transcribe_audio", "Turn speech in an audio file (mp3, wav, m4a, ...) into text with the speech "
+                   "recognition model.", _p(path="audio file"), ["path"], "read", _hook("transcribe"), "alpha", target="path"))
     return tools
 
 
@@ -966,6 +994,7 @@ def _expand(words: set[str]) -> set[str]:
 CATALOG: list[Tool] = _catalog()
 BY_NAME: dict[str, Tool] = {t.name: t for t in CATALOG}
 CORE = [t.name for t in CATALOG if t.core]
+_META = ("capability_search", "capability", "tool_search", "call_tool")   # the way to everything else: always reachable
 TOOL_SPECS = [BY_NAME[n].spec() for n in ("read_file", "write_file", "list_files", "run_tests")]
 
 
@@ -988,16 +1017,33 @@ class ToolBox:
         self.errors = 0
         self.last: ToolResult | None = None
         self.embed = None                                 # text -> vector: tool discovery by meaning (the session sets it)
+        self.hci = None                                   # capabilities.CapabilityIntelligence (the session sets it)
         import threading
         self._count = threading.Lock()                    # reads of one reply may run at once
 
     def _ok(self, name: str) -> bool:
-        return name in self.tools and (self.allowed is None or name in self.allowed or name == "tool_search")
+        return name in self.tools and (self.allowed is None or name in self.allowed or name in _META)
 
     def specs(self) -> list[dict]:
-        return [self.tools[n].spec() for n in self.loaded]
+        out = []
+        for n in self.loaded:
+            s = self.tools[n].spec()
+            if n in ("capability_search", "tool_search"):   # the live count: the list is a shortlist, never all of Herzian
+                try:
+                    s["function"]["description"] = self.capabilities().note()
+                except Exception:
+                    pass
+            out.append(s)
+        return out
 
-    def search(self, query: str) -> list[Tool]:
+    def capabilities(self):
+        """The capability layer of this task (the session's, with every provider; else one over this box alone)."""
+        if self.hci is None:
+            from .capabilities import CapabilityIntelligence
+            self.hci = CapabilityIntelligence(self)
+        return self.hci
+
+    def search(self, query: str, include_held: bool = False) -> list[Tool]:
         """Tools for what the query needs: words reduced to their stems and widened with what they usually mean
         (slow -> profile, benchmark; memory -> profile ...), a hit in a tool's name weighing more than one in its
         description, and words that appear in many tools weighing less than rare ones."""
@@ -1006,7 +1052,7 @@ class ToolBox:
             return []
         docs = {}
         for t in self.tools.values():
-            if not self._ok(t.name) or t.name == "tool_search":
+            if (not include_held and not self._ok(t.name)) or t.name in _META:
                 continue
             name = {_stem(w) for w in re.findall(r"[a-z]+", t.name.replace("_", " ").lower())}
             body = {_stem(w) for w in re.findall(r"[a-z]+", (t.description + " " + t.group).lower())}
@@ -1124,7 +1170,11 @@ class ToolBox:
             return f"error: {call.error}"
         tool = self.tools.get(call.name)
         if tool is None or not self._ok(call.name):
-            return f"error: unknown tool {call.name}"
+            if tool is not None:                      # it exists: say why it cannot run here, not that it is unknown
+                return f"error: {call.name} is held back in this mode; it opens when the work runs as a job (start_job)"
+            near = ", ".join(t.name for t in self.search(call.name.replace("_", " "))[:4])
+            return f"error: unknown tool {call.name}" + (f"; closest: {near}" if near else "") + \
+                "; capability_search finds what Herzian has for the outcome you need"
         if call.name == "call_tool":                  # the tool adapter: any tool by name, for models with a short list
             inner = str(call.arguments.get("name", "")).strip()
             raw = call.arguments.get("arguments") or {}
@@ -1137,14 +1187,13 @@ class ToolBox:
                 return "error: give a tool name and its arguments as a JSON object"
             if inner not in self.tools or not self._ok(inner):
                 near = ", ".join(t.name for t in self.search(inner.replace("_", " "))[:5])
-                return f"error: no tool {inner}" + (f"; did you mean: {near}" if near else "; use tool_search to find one")
+                return f"error: no tool {inner}" + (f"; did you mean: {near}" if near else "; use capability_search to find one")
             return self._dispatch(ToolCall(call.id, inner, raw))
-        if call.name == "tool_search":
-            found = self.search(str(call.arguments.get("query", "")))
-            for t in found:
-                if t.name not in self.loaded:
-                    self.loaded.append(t.name)
-            return ("loaded: " + ", ".join(f"{t.name} ({t.description})" for t in found)) if found else "no matching tools"
+        if call.name in ("capability_search", "tool_search"):
+            return self.capabilities().search(str(call.arguments.get("need", call.arguments.get("query", ""))))
+        if call.name == "capability":
+            a = call.arguments
+            return self.capabilities().act(str(a.get("action", "")), str(a.get("name", "")), str(a.get("why", "")))
         missing = [r for r in tool.required if r not in call.arguments]
         if missing:
             return f"error: missing {', '.join(missing)}"
@@ -1177,4 +1226,5 @@ class ToolBox:
             return f"error: {e}"
         except Exception as e:                       # an instrument's bug is a failed call, never a crashed job
             log.exception("tool %s raised", call.name)
-            return f"error: {call.name} failed unexpectedly ({type(e).__name__})"
+            why = str(e).strip().splitlines()[0][:300] if str(e).strip() else ""
+            return f"error: {call.name} failed unexpectedly ({type(e).__name__}" + (f": {why})" if why else ")")

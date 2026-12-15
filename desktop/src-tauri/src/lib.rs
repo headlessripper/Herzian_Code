@@ -2,6 +2,7 @@
 // the commands are registered in `run`.
 
 pub mod awake;
+pub mod backend_get;
 pub mod browser;
 pub mod downloads;
 pub mod folders;
@@ -88,6 +89,7 @@ pub fn run() {
       downloads::download_start, downloads::download_cancel, downloads::download_reveal, downloads::download_open,
       shot::shot_targets, shot::shot_capture, shot::shot_save, shot::shot_bytes, notify::notify_send,
       sidecar::sidecar_status, sidecar::sidecar_restart,
+      backend_get::backend_install, backend_get::app_run_installer,
     ])
     .build(tauri::generate_context!())
     .expect("error while building Herzian Code")

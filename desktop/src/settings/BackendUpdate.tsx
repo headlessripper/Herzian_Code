@@ -10,7 +10,7 @@ const MODE: Record<BackendUpdateStatus["mode"], string> = {
 };
 
 /** Herzian Code updates its own backend: the version running, a newer one when it is out, download, restart,
- *  and going back to the installed one. The update button shows only when there is something newer. */
+ *  and going back to the version before. The update button shows only when there is something newer. */
 export function BackendUpdate() {
   const c = useBackend();
   const [s, setS] = useState<BackendUpdateStatus | null>(null);
@@ -26,7 +26,7 @@ export function BackendUpdate() {
   const p = s.progress;
   const working = ["checking", "downloading", "installing"].includes(p.state);
   return (
-    <Sec title="Herzian Code backend">
+    <Sec title="Backend (AlphaVectis)">
       <div className="col" style={{ gap: 8, fontSize: 13 }}>
         <span className="row wrap" style={{ gap: 8 }}>
           <b>Version {s.version}</b><span className="cx">{MODE[s.mode]}</span>
@@ -41,6 +41,7 @@ export function BackendUpdate() {
           <span className="row wrap" style={{ gap: 8 }}>
             <span className="tag g">Version {p.version} is ready</span>
             {sidecarAvailable() && <button type="button" className="btn sm pri" onClick={() => void act(sidecarRestart)}><Icon name="refresh" size={13} /> Restart to use it</button>}
+            {s.auto && s.busy && <span className="muted">It switches by itself once nothing is running.</span>}
           </span>
         )}
         {p.state === "error" && <span className="tag r" style={{ whiteSpace: "normal" }}>The update did not install: {p.error}</span>}
@@ -50,7 +51,11 @@ export function BackendUpdate() {
             <button type="button" className="btn sm pri" disabled={busy} onClick={() => void act(() => c.call("app.update", {}))}><Icon name="download" size={13} /> Update to {s.latest}</button>
           )}
           <button type="button" className="linkish" disabled={busy || working} onClick={() => void act(() => c.call("app.updateCheck", {}).then(setS))}>check for updates</button>
-          {s.staged && <button type="button" className="linkish" onClick={() => void act(() => c.call("app.updateRollback", {}).then(setS))}>go back to the installed version</button>}
+          {(s.previous || (s.staged && s.mode !== "packaged")) && (
+            <button type="button" className="linkish" onClick={() => void act(() => c.call("app.updateRollback", {}).then(setS))}>
+              {s.previous ? `go back to ${s.previous}` : "go back to the installed version"}</button>
+          )}
+          {s.installed && s.installed.length > 0 && <span className="muted">On this computer: {s.installed.join(", ")}</span>}
           {s.error && <span className="muted" title={s.error}>{/no update source/.test(s.error) ? "No update source is set (HERZIAN_UPDATE_REPO below)." : "Could not reach the update server."}</span>}
         </span>
         {err && <span className="tag r">{err}</span>}

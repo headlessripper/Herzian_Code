@@ -1,4 +1,4 @@
-import type { GpuStatus, PermissionsStatus, AgentGraph, BootStatus, AgentProfileDef, AttachmentInfo, BgTask, Connector, CortexRef, DevConfig, DevKey, DevRequest, DevStatus, Download, EnvItem, FileChange, HfCard, HfFile, HfRepo, HfSort, Identity, Profile, ProfilePatch, MemGraph, MemNode, MindState, ModelDownload, ModelFolder, ModelTemplateInfo, RouteRequest, RouteResult, RouterStatus, MarketPlugin, ModelsOverview, PermissionChoice, PermissionMode, PluginView, PrState, ProviderModel, ProjectInfo, Proposal, RecordEntry, RunEstimate, RunSettings, RunStatus, Session, SessionStyle, SessionSummary, SettingValue, Settings, SideMessage, SkillInfo, SleepReport, SystemInfo, TermEntry, ToolNode, ToolBoardRow, SpecialistMonitor, VoiceStatus, WhyStep, EngineKind, BackendUpdateStatus } from "./types";
+import type { GpuStatus, PermissionsStatus, AgentGraph, BootStatus, AgentProfileDef, AttachmentInfo, BgTask, Connector, CortexRef, DevConfig, DevKey, DevRequest, DevStatus, Download, EnvItem, FileChange, HfCard, HfFile, HfRepo, HfSort, Identity, Profile, ProfilePatch, MemGraph, MemNode, MindState, ModelDownload, ModelFolder, ModelTemplateInfo, RouteRequest, RouteResult, RouterStatus, MarketPlugin, ModelsOverview, PermissionChoice, PermissionMode, PluginView, PrState, ProviderModel, ProjectInfo, Proposal, RecordEntry, RunEstimate, RunSettings, RunStatus, Session, SessionStyle, SessionSummary, SettingValue, Settings, SideMessage, SkillInfo, SleepReport, SystemInfo, TermEntry, ToolNode, ToolBoardRow, SpecialistMonitor, VoiceStatus, WhyStep, EngineKind, BackendUpdateStatus, CapabilityList } from "./types";
 
 export type Empty = Record<string, never>;
 
@@ -10,6 +10,7 @@ export interface Methods {
   "app.updateCheck": [Empty, BackendUpdateStatus];
   "app.update": [Empty, { ok: boolean; started?: boolean; note?: string }];
   "app.updateRollback": [Empty, BackendUpdateStatus];
+  "app.downloadUpdate": [Empty, { ok: boolean; started?: boolean }];
   /** Voice (OpenVox): what is ready, its voices; prepare downloads the models once; speak streams voice.audio events. */
   /** The GPU broker: which helper models run on the GPU and why; hint says one will be used soon. */
   "gpu.status": [Empty, GpuStatus];
@@ -79,6 +80,7 @@ export interface Methods {
   "tools.review": [{ toolId: string; verdict: "approve" | "reject" }, Empty];
   /** Every tool's state: installed, connected, authorized, available, exposed (in a running job), executing. */
   "tools.board": [Empty, ToolBoardRow[]];
+  "capabilities.list": [Empty, CapabilityList];
   "memory.graph": [{ scope: "me" | "session" | "all"; sessionId?: string; at?: string }, MemGraph];
   "memory.why": [{ nodeId: string }, WhyStep[]];
   "memory.correct": [{ nodeId: string; text: string }, MemNode];

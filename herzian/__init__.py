@@ -12,4 +12,4 @@ Spec: docs/superpowers/specs/2026-11-10-alpha-code-backend-design.md
   server/       the sidecar that serves the desktop app's contract
 """
 
-__version__ = "0.3.3"   # the backend's version; self-update compares it with the newest release
+__version__ = "0.3.4"   # the backend's version; self-update compares it with the newest release

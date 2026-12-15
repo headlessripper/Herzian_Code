@@ -3,6 +3,7 @@ desktop contract's shapes (SessionSummary, Mission, Turn, RecordEntry)."""
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 import threading
@@ -23,6 +24,8 @@ from ..instruments.profiles import SMALL_WINDOW, is_valid_call
 from ..instruments.tools import BY_NAME, ToolBox, ToolContext, Workspace
 from ..organs.self import PRINCIPLES
 from .policy import guard_web_copies, session_options
+
+log = logging.getLogger(__name__)
 
 LIVE_FLUSH_MS = setting("HERZIAN_LIVE_FLUSH_MS", 60, "How often (ms) a reply being written is pushed to the app while it streams.")
 SESSION_MAX_STEPS = setting("HERZIAN_SESSION_MAX_STEPS", 200, "Model calls one job may make before it pauses and says so.")
@@ -342,6 +345,8 @@ class Session:
             "describe_image": "Looking at the image", "recall": "Searching memory", "knowledge": "Looking up what it knows",
             "spawn_agent": "Starting a helper agent", "start_job": "Getting ready to work", "use_skill": f"Following the {q('name')} skill",
             "tool_search": f"Looking for a tool to {q('query')}", "call_tool": f"Using {q('name') or q('tool')}",
+            "capability_search": f"Looking for a way to {q('need')}", "capability": f"Checking {q('name') or 'capabilities'}",
+            "transcribe_audio": f"Listening to {q('path')}",
             "forge_tool": f"Building a new tool: {q('name')}", "ask_person": "Writing you a question",
         }
         return table.get(tool) or f"Using {tool.replace('_', ' ')}"
@@ -512,8 +517,11 @@ class Session:
     def start(self, text: str | None = None, attachments: list[str] | None = None) -> None:
         """Start a job on `text` (the router already said it is work)."""
         self.worked = True
+        self._grant_attached(attachments)
         if self.thread is not None and self.thread.is_alive():
             if text and self.running == "job" and self.proc is not None:
+                if attachments and getattr(self.proc, "ws", None) is not None:
+                    self.proc.ws.attach(attachments)
                 self.proc.inbox.append(self._with_attachments(text, attachments))
             elif text:
                 self.queue.append({"text": text, "attachments": list(attachments or [])})
@@ -538,7 +546,7 @@ class Session:
             self._arm_auto(cortex)
             internal = self.b.internal()
             mind: Mind = self.b.mind
-            ws = Workspace(self.workdir, [f.path for f in getattr(self.gate, 'folders', [])])
+            ws = self._workspace()
             try:
                 window = int(cortex.context_window())
             except Exception:
@@ -626,9 +634,15 @@ class Session:
                 pass
             shortlist(self.proc.box, statement, self.b.profiles.max_tools(mid, window))
             pb = self.proc.box                            # always reachable, whatever the model's tool budget
-            want = ["call_tool", "tool_search"] + (["read_attachment", "search_attachment"] if self.proc.artifacts.items else []) \
+            want = ["call_tool", "capability_search", "capability"] + (["read_attachment", "search_attachment"] if self.proc.artifacts.items else []) \
                 + (["describe_image"] if getattr(cortex, "blind", False) else [])
             pb.loaded += [n for n in want if pb._ok(n) and n not in pb.loaded]
+            self._capabilities(pb, cortex, opts, statement, self.attachments)
+            ready = pb.hci.resolve(statement, self._attached())
+            self.proc.guidance = "\n\n".join(x for x in (self.proc.guidance, pb.hci.contract(), ready) if x)
+            c = pb.hci.counts()
+            self.proc._event("capabilities", **c, loaded=list(pb.loaded))
+            log.info("capabilities for %s: %s", self.id, c)
             clock = threading.Timer(opts["max_minutes"] * 60, self._time_up)
             clock.daemon = True
             clock.start()
@@ -715,6 +729,47 @@ class Session:
     _BACK = re.compile(r"(?i)\b(try again|retry|again|it|this|that|the (file|pdf|document|image|attachment|doc)|attached|"
                        r"summar|read|continue|go on|do it)\b")
 
+    def _attached(self) -> list[str]:
+        """Every file and folder the person attached in this session (they stay reachable by name)."""
+        out = list(self.attachments or [])
+        for t in self.turns:
+            out += [str(f) for f in (t.get("attachments") or [])]
+        return [f for f in dict.fromkeys(out) if f]
+
+    def _workspace(self) -> Workspace:
+        """The project folder (where relative paths start), the folders the person allowed, and their attachments.
+        A workspace, not a fence: absolute paths reach anywhere, and the permission gate decides."""
+        ws = Workspace(self.workdir, [f.path for f in getattr(self.gate, 'folders', [])])
+        ws.attach(self._attached())
+        return ws
+
+    def _capabilities(self, box, cortex, opts: dict, text: str, attachments) -> None:
+        """Capability Intelligence for this task's box: every provider's capabilities and their state, requests that
+        go to the backend, and the transcribe hook for audio (instruments/capabilities.py)."""
+        from ..instruments.capabilities import CapabilityIntelligence
+        box.hci = CapabilityIntelligence(box, lambda: self.b.capability_sources(opts),
+                                         lambda cap, why: self.b.capability_request(cap, why, self.id),
+                                         blind=bool(getattr(cortex, "blind", False)))
+        voice = getattr(self.b, "voice", None)
+        if voice is not None:
+            box.ctx.hooks["transcribe"] = lambda path: voice.transcribe_file(str(box.ctx.ws.path(str(path))))
+        try:
+            box.embed = box.embed or self.b.mind.lessons.embedder.embed
+        except Exception:
+            pass
+
+    def _grant_attached(self, attachments) -> None:
+        """Attaching a file is the person's consent to read it: it is readable wherever it is, without asking."""
+        have = {os.path.normcase(f.path) for f in getattr(self.gate, "folders", [])}
+        for a in attachments or []:
+            try:
+                p = os.path.abspath(os.path.expanduser(str(a)))
+            except (TypeError, ValueError):
+                continue
+            if os.path.exists(p) and os.path.normcase(p) not in have:
+                self.gate.folders.append(Folder(p, "read", attached=True))
+                have.add(os.path.normcase(p))
+
     def _recent_attachments(self, text: str) -> list[str]:
         """The files attached a message or two ago, when this message (no files of its own) refers back to them
         ("try again", "summarize it"): they go with it, so a retry or follow-up never loses the file."""
@@ -772,7 +827,7 @@ class Session:
         escalate: list[str] = []
         try:
             cortex = self.b.cortex(self.cortex_id)
-            ctx = ToolContext(Workspace(self.workdir, [f.path for f in getattr(self.gate, 'folders', [])]), self.gate, self._ask, cancel=self.stop_ev)
+            ctx = ToolContext(self._workspace(), self.gate, self._ask, cancel=self.stop_ev)
             proj, person = os.path.basename(self.project), self.b.memory_person(self)
             ctx.hooks["start_job"] = (lambda objective: (escalate.append(str(objective)), "the job is starting")[1]) if self.style != "chat"                 else (lambda objective: "this session is set to Chat: describe the work and let the person switch to Work")
             from ..core.memory_runtime import MemoryRuntime
@@ -803,13 +858,16 @@ class Session:
                 from ..ontology.search import search
                 ctx.hooks["code_search"] = lambda query: search(onto, proj, str(query), lambda t: embed(self.b.models, t))
             box.loaded = [n for n in ("read_file", "list_files", "grep", "glob", "outline", "find_symbol", "read_readme",
-                                      "knowledge", "code_search", "recall", "start_job", "tool_search", "call_tool")
+                                      "knowledge", "code_search", "recall", "start_job", "capability_search", "capability",
+                                      "call_tool")
                           if box._ok(n)]
             if store.items:
                 box.loaded += [n for n in ("read_attachment", "search_attachment") if box._ok(n)]
             if getattr(cortex, "blind", False):
                 box.loaded += [n for n in ("describe_image",) if box._ok(n)]
+            self._capabilities(box, cortex, session_options(self.b.settings), text, attachments or [])
             system = render("alpha_code/converse", mode=CONVERSE_MODES.get(route.mode, "a conversation"))
+            system += "\n\n" + "\n\n".join(x for x in (box.hci.contract(), box.hci.resolve(text, attachments or [])) if x)
             self._activity("Searching memory")
             recalled = mem.guide(text) if self.b.settings.get("alpha.remember") is not False else ""
             if attachments:
@@ -967,9 +1025,12 @@ class Session:
         turn = {"kind": "user", "id": new_id("t"), "text": text}
         if attachments:
             turn["attachments"] = list(attachments)
+            self._grant_attached(attachments)
         self._turn(turn)
         if self.thread is not None and self.thread.is_alive():
             if self.running == "job" and self.proc is not None:
+                if attachments and getattr(self.proc, "ws", None) is not None:
+                    self.proc.ws.attach(attachments)
                 self.proc.inbox.append(self._with_attachments(text, attachments))
             else:
                 self.queue.append({"text": text, "attachments": list(attachments or [])})

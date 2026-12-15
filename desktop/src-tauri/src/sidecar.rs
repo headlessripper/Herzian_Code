@@ -3,10 +3,12 @@
 // stops the one it started on exit. One already running (a developer's, or one left by
 // a crash) is used as it is and never stopped.
 //
-// What runs: the packaged backend (sidecar/AlphaVectis/AlphaVectis.exe in the app's resources, built by
-// `python -m tools.build_sidecar`), keeping Alpha's state in the app's data folder. A developer can point the app
-// at a repo instead with HERZIAN_ROOT (and HERZIAN_PYTHON); a build without the packaged backend falls
-// back to the repo it was built from and its .venv. HERZIAN_SIDECAR_PORT sets the port.
+// What runs: the backend named in <data>/backend/current.json, which ships apart from the app so it can be updated
+// on its own (backend_get.rs fetches it on the first run; herzian/server/selfupdate.py installs updates), keeping
+// Alpha's state in the app's data folder. An older install's packaged backend (sidecar/AlphaVectis/AlphaVectis.exe in
+// the app's resources) still runs when there is no downloaded one. A developer can point the app at a repo with
+// HERZIAN_ROOT (and HERZIAN_PYTHON); a debug build with no backend falls back to the repo it was built from.
+// With none of these, the status says `missing` and the window offers to download one. HERZIAN_SIDECAR_PORT sets the port.
 
 use std::net::{SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
@@ -35,10 +37,20 @@ pub fn updated_exe(data: &Path) -> Option<PathBuf> {
   exe.exists().then_some(exe)
 }
 
-/// The update did not come up: set it aside so the installed backend runs again.
-fn set_aside_update(data: &Path) {
+/// The backend named in current.json did not come up: set that one aside and name the newest other installed backend
+/// instead (the one it replaced, usually). False when there is no other one to fall back to.
+fn fall_back(data: &Path, failed: &Path) -> bool {
   let dir = data.join("backend");
   let _ = std::fs::rename(dir.join("current.json"), dir.join("current.failed.json"));
+  // Put the failed version aside (a dot folder is never chosen again) so two bad versions cannot take turns.
+  if let Some((v, _)) = crate::backend_get::installed(data).into_iter().find(|(_, exe)| exe == failed) {
+    let _ = std::fs::remove_dir_all(dir.join(format!(".failed-{v}")));
+    let _ = std::fs::rename(dir.join(&v), dir.join(format!(".failed-{v}")));
+  }
+  match crate::backend_get::installed(data).into_iter().find(|(_, exe)| exe != failed) {
+    Some((v, exe)) => crate::backend_get::set_current(data, &v, &exe).is_ok(),
+    None => false,
+  }
 }
 
 pub fn port() -> u16 {
@@ -83,7 +95,8 @@ pub fn launch(resources: Option<&Path>, data: &Path, port: u16, env: &dyn Fn(&st
   let args = vec!["serve".to_string(), "--port".to_string(), port.to_string()];
   let dev = env("HERZIAN_ROOT").filter(|v| !v.is_empty()).is_some() || env("HERZIAN_PYTHON").filter(|v| !v.is_empty()).is_some();
   let bundled = resources.map(|r| r.join(BUNDLED)).filter(|p| p.exists());
-  let exe = bundled.and_then(|b| Some(updated_exe(data).unwrap_or(b)));
+  // the one current.json names; else the newest downloaded one (current.json lost); else an older install's packaged one
+  let exe = updated_exe(data).or_else(|| crate::backend_get::installed(data).into_iter().next().map(|(_, e)| e)).or(bundled);
   if let (false, Some(exe)) = (dev, exe) {
     let mut envs = Vec::new();
     if env("HERZIAN_HOME").filter(|v| !v.is_empty()).is_none() {
@@ -92,8 +105,14 @@ pub fn launch(resources: Option<&Path>, data: &Path, port: u16, env: &dyn Fn(&st
     if env("ALPHA_STATE_DIR").filter(|v| !v.is_empty()).is_none() {
       envs.push(("ALPHA_STATE_DIR".into(), data.join("state").to_string_lossy().into_owned()));
     }
+    // where its updates go (herzian/server/selfupdate.py): the folder this app runs backends from
+    envs.push(("HERZIAN_BACKEND_DIR".into(), data.join("backend").to_string_lossy().into_owned()));
     let cwd = exe.parent().map(Path::to_path_buf).unwrap_or_else(|| data.to_path_buf());
     return Launch { program: exe, args, cwd, envs };
+  }
+  if !dev && !cfg!(debug_assertions) {
+    // An installed app with no backend yet: nothing to run until one is downloaded (backend_get.rs).
+    return Launch { program: PathBuf::new(), args, cwd: data.to_path_buf(), envs: Vec::new() };
   }
   let root = root(env("HERZIAN_ROOT"));
   let py = python(&root, env("HERZIAN_PYTHON"));
@@ -121,8 +140,13 @@ pub fn start(state: &Sidecar, log_dir: PathBuf, resources: Option<PathBuf>, data
   }
   *state.last.lock().unwrap() = Some((log_dir.clone(), resources.clone(), data.clone()));
   let l = launch(resources.as_deref(), &data, port, &|k| std::env::var(k).ok());
-  let updated = updated_exe(&data).map(|u| u == l.program).unwrap_or(false);
+  let updated = l.program.starts_with(data.join("backend"));
   let py = l.program.clone();
+  if py.as_os_str().is_empty() {
+    log::info!("AlphaVectis: no backend installed yet; the window offers to download it");
+    set(state, serde_json::json!({"managed": true, "running": false, "port": port, "missing": true}));
+    return;
+  }
   if !py.exists() {
     log::error!("AlphaVectis: nothing to run at {}", py.display());
     set(state, serde_json::json!({"managed": false, "running": false, "port": port,
@@ -183,12 +207,16 @@ pub fn wait_ready(state: &Sidecar) {
       let updated = state.status.lock().unwrap()["updated"].as_bool().unwrap_or(false);
       let last = state.last.lock().unwrap().clone();
       if let (true, Some((logs, resources, data))) = (updated, last) {
-        // The backend update does not start: put it aside and run the backend the app was installed with.
-        log::error!("AlphaVectis: the updated backend exited ({code}); falling back to the installed one");
+        // This backend does not start: set it aside and run the one before it (or the packaged one).
+        let failed = updated_exe(&data).unwrap_or_default();
+        log::error!("AlphaVectis: the backend at {} exited ({code}); falling back", failed.display());
         *state.child.lock().unwrap() = None;
-        set_aside_update(&data);
-        start(state, logs, resources, data);
-        return wait_ready(state);
+        let other = fall_back(&data, &failed);
+        let packaged = resources.as_ref().map(|r| r.join(BUNDLED).exists()).unwrap_or(false);
+        if other || packaged {
+          start(state, logs, resources, data);
+          return wait_ready(state);
+        }
       }
       let mut st = state.status.lock().unwrap();
       st["error"] = serde_json::Value::String(format!("the backend exited ({code}); see its log"));
@@ -213,7 +241,8 @@ pub fn stop(state: &Sidecar) {
 pub async fn sidecar_restart(app: tauri::AppHandle) -> Result<(), String> {
   use tauri::Manager;
   let state = app.state::<Sidecar>();
-  if state.child.lock().unwrap().is_none() {
+  let managed = state.status.lock().unwrap()["managed"].as_bool().unwrap_or(false);
+  if state.child.lock().unwrap().is_none() && !managed {
     return Err("this backend was started outside the app; restart it where it runs".into());
   }
   stop(&state);
@@ -283,9 +312,38 @@ mod tests {
     let d = launch(Some(&dir), &data, 7841, &dev);
     assert!(d.program.starts_with("C:/repo"));
     assert_eq!(&d.args[..2], &["-m", "herzian"]);
-    // no package: the repo it was built from
-    assert!(launch(None, &data, 7841, &none).args.starts_with(&["-m".to_string()]));
+    // no package: the repo it was built from in a debug build; in a release build nothing yet (it is downloaded)
+    let bare = launch(None, &data, 7841, &none);
+    if cfg!(debug_assertions) {
+      assert!(bare.args.starts_with(&["-m".to_string()]));
+    } else {
+      assert!(bare.program.as_os_str().is_empty());
+    }
     let _ = std::fs::remove_dir_all(&dir);
+  }
+
+  #[test]
+  fn a_downloaded_backend_runs_and_a_broken_one_falls_back_to_the_one_before() {
+    let data = std::env::temp_dir().join(format!("alpha-dl-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&data);
+    let exe = |v: &str| data.join("backend").join(v).join("AlphaVectis").join("AlphaVectis.exe");
+    for v in ["0.3.4", "0.3.5"] {
+      std::fs::create_dir_all(exe(v).parent().unwrap()).unwrap();
+      std::fs::write(exe(v), b"").unwrap();
+    }
+    let none = |_: &str| None;
+    // no current.json, no packaged backend: the newest downloaded one
+    assert_eq!(launch(None, &data, 7841, &none).program, exe("0.3.5"));
+    crate::backend_get::set_current(&data, "0.3.4", &exe("0.3.4")).unwrap();
+    let l = launch(None, &data, 7841, &none);
+    assert_eq!(l.program, exe("0.3.4"));
+    assert!(l.envs.iter().any(|(k, _)| k == "HERZIAN_BACKEND_DIR"));
+    // 0.3.4 does not start: it is put aside and 0.3.5 named; it is never picked again
+    assert!(fall_back(&data, &exe("0.3.4")));
+    assert_eq!(launch(None, &data, 7841, &none).program, exe("0.3.5"));
+    assert!(data.join("backend").join(".failed-0.3.4").exists());
+    assert!(!fall_back(&data, &exe("0.3.5")));
+    let _ = std::fs::remove_dir_all(&data);
   }
 
   #[test]

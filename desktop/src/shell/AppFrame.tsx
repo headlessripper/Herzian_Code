@@ -8,6 +8,7 @@ import { ToolsCanvas } from "@/canvases/ToolsCanvas";
 import { lazy, Suspense, useEffect } from "react";
 import { NewSession } from "@/newsession/NewSession";
 import { useNotifications } from "@/native/notify";
+import { useAutoUpdate } from "@/settings/useAutoUpdate";
 import { Confirm } from "@/overlays/Confirm";
 import { CortexModal } from "@/overlays/CortexModal";
 import { Guard } from "./Guard";
@@ -37,6 +38,7 @@ export function AppFrame() {
   useLive();
   useAutoRefresh(useBackend());
   useNotifications();
+  useAutoUpdate();
   const route = useUi(s => s.route);
   const overlay = useUi(s => s.overlay);
   const settingsTab = useUi(s => s.settingsTab);

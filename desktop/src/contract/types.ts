@@ -274,6 +274,22 @@ export interface BackendUpdateStatus {
   version: string; mode: "packaged" | "git" | "source"; repo: string; latest: string; notes: string; available: boolean;
   checked: number; error: string; staged: string; restartNeeded: boolean;
   progress: { state: "idle" | "checking" | "downloading" | "installing" | "ready" | "error"; file?: string; doneMb?: number; totalMb?: number; error?: string; version?: string; note?: string };
+  /** updates.auto; a session is running (an automatic switch waits for it); backend versions on disk; the one to go back to. */
+  auto?: boolean; busy?: boolean; installed?: string[]; previous?: string;
+  /** The newest app installer published, and its download into <data>/updates/. */
+  app?: { latest: string; file: string; sizeMb: number;
+    progress: { state: "idle" | "downloading" | "ready" | "error"; doneMb?: number; totalMb?: number; path?: string; version?: string; error?: string } };
+}
+/** Capability Intelligence (herzian/instruments/capabilities.py): one capability and its live state. */
+export interface CapabilityRow {
+  id: string; name: string; description: string; provider: string; category: string;
+  kind: "tool" | "specialist" | "agent" | "skill" | "provider"; tool: string;
+  state: "exposed" | "available" | "held back" | "disabled" | "disconnected" | "not installed" | "loading" | "failed";
+  reason: string; permission: string;
+}
+export interface CapabilityList {
+  counts: { exposed: number; available: number; heldBack: number; registered: number; specialists: number; agents: number; skills: number; plugins: number; providers: number; unavailable: number };
+  items: CapabilityRow[];
 }
 export type EngineKind = "cuda" | "cpu" | "vulkan" | "rocm";
 /** One llama.cpp engine: installed or offered for this computer, and whether a newer build is out. */

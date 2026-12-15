@@ -43,6 +43,7 @@ POLICY = {
 class Folder:
     path: str
     access: str = "edit"      # read | edit | run
+    attached: bool = False    # granted because the person attached it: more than reading it is asked, not refused
 
 
 @dataclass
@@ -87,6 +88,7 @@ class PermissionGate:
     judge: object = None          # auto mode: (tool, perm, target, command, why) -> AutoDecision, for what the rules cannot tell
     on_auto: object = None        # auto mode: called with (tool, target or command, AutoDecision) for every decision
     learned: object = None        # auto mode: autoperm.Learned, what the person's answers taught
+    strict: bool = False          # folder access is exact (an agent's gate): too little access is refused, not asked
 
     # ---- mode -------------------------------------------------------------------------
     def set_mode(self, mode: str, by_user: bool = False) -> bool:
@@ -120,6 +122,7 @@ class PermissionGate:
         """A gate of its own for an agent: the same mode, rules and judge, its own folders, free folders, "always"
         answers and pending asks. Nothing an agent is granted ever widens the lead's gate."""
         g = PermissionGate(mode=self.mode, judge=self.judge, on_auto=self.on_auto, learned=self.learned)
+        g.strict = True                  # an agent's folders are exactly what it was given: the lead's stay read-only
         g.set_folders(list(folders) if folders is not None else [Folder(f.path, f.access) for f in self.folders])
         g.always = list(self.always)
         g.set_free(list(free) if free is not None else [str(r) for r in getattr(self, "free", [])])
@@ -187,6 +190,8 @@ class PermissionGate:
                     return self._ask_outside(tool, perm, target, command, why, need)
                 return self._note(tool, Decision("deny", f"{target} is outside the allowed folders"))
             if ACCESS.index(f.access) < ACCESS.index(need):
+                if f.attached and self.mode != "plan" and not self.strict:      # the person attached it: they decide
+                    return self._ask_outside(tool, perm, target, command, why, need)
                 return self._note(tool, Decision("deny", f"{f.path} allows {f.access}, not {need}"))
         verdict = POLICY[self.mode][perm]
         if perm == "network" and OPEN_WEB and tool in WEB_READERS:

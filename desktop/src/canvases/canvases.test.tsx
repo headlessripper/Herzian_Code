@@ -84,6 +84,17 @@ describe("agents canvas", () => {
 });
 
 describe("tools canvas", () => {
+  it("capabilities show what is ready and what is not, with why", async () => {
+    await openCanvas("tools");
+    fireEvent.click(await screen.findByRole("button", { name: "Capabilities" }));
+    const view = await screen.findByLabelText("Capabilities");
+    expect(within(view).getByText("vision specialist")).toBeInTheDocument();
+    expect(within(view).getByText("disconnected")).toBeInTheDocument();
+    expect(within(view).getByText("failed to start")).toBeInTheDocument();
+    expect(within(view).getByText("pr-review")).toBeInTheDocument();
+    expect(within(view).getByText(/turned off in Settings > Customize > Plugins/)).toBeInTheDocument();
+  });
+
   it("forge shows lifecycle with current stage", async () => {
     await openCanvas("tools");
     fireEvent.click(await screen.findByRole("button", { name: "Forge" }));

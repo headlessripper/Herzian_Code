@@ -190,6 +190,8 @@ def test_the_specialist_servers_start_on_the_cpu_from_the_bundle(tmp_path, monke
     exe.write_bytes(b"x")
     monkeypatch.setattr(Bm, "BUNDLED_DIR", str(tmp_path))
     monkeypatch.setattr(Bm, "_answers", lambda h, p: False)
+    monkeypatch.setattr(Bm, "user_models_dir", lambda: str(tmp_path / "mine"))   # not the live models folder
+    monkeypatch.setattr(Bm, "MODELS_DIR", str(tmp_path / "repo"))
     plan = dict(Bm.SpecialistServers([str(exe)]).plan())
     assert set(plan) == {"chat", "embed"}
     assert plan["chat"][plan["chat"].index("-ngl") + 1] == "0" and "--embedding" in plan["embed"]
