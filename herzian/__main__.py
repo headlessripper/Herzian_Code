@@ -8,6 +8,10 @@ import sys
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="python -m herzian")
+    if argv is None and sys.argv[1:] == ["--version"] or argv == ["--version"]:
+        from . import __version__
+        print(f"herzian {__version__}")             # the self-update checks a staged backend runs with this
+        return 0
     sub = ap.add_subparsers(dest="cmd", required=True)
     s = sub.add_parser("serve", help="run the sidecar the desktop app connects to")
     s.add_argument("--host", default=None)

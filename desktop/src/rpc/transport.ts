@@ -33,8 +33,11 @@ export function createWsTransport(url: string, maxMs = env.RECONNECT_MAX_MS): Tr
 
   return {
     send(text) {
-      if (ws?.readyState === WebSocket.OPEN) ws.send(text);
-      else queue.push(text);
+      if (ws?.readyState === WebSocket.OPEN) { ws.send(text); return () => {}; }
+      queue.push(text);
+      // A request that timed out while waiting for the socket must never go out later (it could start a job
+      // or change a setting the UI already reported as failed): the caller drops it from the queue.
+      return () => { const i = queue.indexOf(text); if (i >= 0) queue.splice(i, 1); };
     },
     onMessage(cb) { msg.push(cb); },
     onState(cb) { st.push(cb); },

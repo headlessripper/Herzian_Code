@@ -151,6 +151,9 @@ def _cut_name(content: str) -> str:
     return m.group(1) if m else ""
 
 
+# A server's refusal of tools in the API (as opposed to any other bad request).
+_NO_TOOLS = re.compile(r"(?i)\btools?\b.{0,80}(?:not supported|unsupported|requires? --jinja|not enabled|disabled|invalid)|"
+                       r"tool_choice|--jinja|function.?calling.{0,40}(?:not|un)supported|does not support (?:tools|function)")
 _TEXT_CALL = re.compile(r"<tool_call>\s*(\{.*?\})\s*</tool_call>", re.DOTALL)
 
 
@@ -334,6 +337,9 @@ def _bare_calls(content: str) -> tuple[str, list[ToolCall]]:
     return "", calls
 
 
+BLIND_MODELS: set[str] = set()          # "provider:model" that cannot take images (they refused one)
+
+
 class Cortex:
     """A connected model. Subclasses implement `_chat`."""
     provider = "base"
@@ -343,7 +349,18 @@ class Cortex:
 
     think = False                       # let a thinking model reason before it answers (Settings > Code, or the Think chip)
     see = None                          # describes an image (data URL) in words, for a cortex that cannot see: the vision specialist
-    blind = False                       # this cortex refused images once: describe them up front from then on
+
+    @property
+    def blind(self) -> bool:
+        """This model refused images once (or is known not to see): describe them up front from then on. Kept per
+        provider and model for the life of the backend, so every new Cortex object for it knows at once."""
+        return self.__dict__.get("_blind", False) or f"{self.provider}:{self.model_id}" in BLIND_MODELS
+
+    @blind.setter
+    def blind(self, value: bool) -> None:
+        self.__dict__["_blind"] = bool(value)
+        if value:
+            BLIND_MODELS.add(f"{self.provider}:{self.model_id}")
 
     @property
     def model_id(self) -> str:
@@ -370,7 +387,8 @@ class Cortex:
             return self._chat(messages, tools, max_tokens, temperature)
         except CortexError as e:
             said = str(e).lower()
-            if not has_images(messages) or (e.down and not any(w in said for w in ("image", "mmproj", "multimodal", "vision"))):
+            if not has_images(messages) or not any(w in said for w in ("image", "mmproj", "multimodal", "vision", "content type",
+                                                                       "image_url", "unsupported content")):
                 raise
             # a model without vision refused the images: the vision specialist puts them into words for it
             self.blind = True
@@ -455,6 +473,7 @@ class OpenAICortex(Cortex):
         if tool_mode not in ("auto", "native", "prompted"):
             raise ValueError(f"unknown tool mode {tool_mode}")
         self.tools_pinned = tool_mode != "auto"          # a mode chosen by the person is never replaced by a plan
+        self.negotiated = ""                             # what capability negotiation changed, for the person
         self.tool_mode = "native" if tool_mode == "auto" else tool_mode
         self.min_reply_tokens = int(min_reply_tokens)    # reasoning models think before they answer
         self.url = url.rstrip("/")
@@ -596,6 +615,27 @@ class OpenAICortex(Cortex):
         raise CortexError(f"cortex unreachable at {self.url}: {last}", down=True) from last
 
     def _chat(self, messages, tools, max_tokens, temperature) -> CortexReply:
+        """Capability negotiation: a server that refuses tools in the API (no --jinja, a template without tools, a
+        provider without function calling) moves this model to emulated tool calls (tools described in the prompt,
+        calls read back from the text) and the request is sent again, so every model can use every tool."""
+        try:
+            return self._chat_once(messages, tools, max_tokens, temperature)
+        except CortexError as e:
+            if (not tools or e.down or self.tool_mode != "native" or self.tools_pinned
+                    or not _NO_TOOLS.search(str(e))):
+                raise
+            self.tool_mode = "prompted"
+            if self.plan is not None:
+                from . import templates as T
+                key = self.template_key or T.model_key(self.model_id)
+                try:
+                    T.apply(self, T.BOOK.demote_tools(key, self.plan, f"the server refused native tools: {str(e)[:120]}"))
+                except Exception:
+                    self.tool_mode = "prompted"
+            self.negotiated = f"emulated tool calls (the server refused native ones: {str(e)[:160]})"
+            return self._chat_once(messages, tools, max_tokens, temperature)
+
+    def _chat_once(self, messages, tools, max_tokens, temperature) -> CortexReply:
         import httpx
         if self.plan is None and TEMPLATE_AUTO:
             self.auto_plan()

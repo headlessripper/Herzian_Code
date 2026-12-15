@@ -241,7 +241,13 @@ class SpecialistServers:
         if self._exe is None:
             from ..server.runner import _bundled_exe
             self._exe = _bundled_exe()
-        return next((p for p in self._exe if os.path.isfile(p)), "")
+        found = next((p for p in self._exe if os.path.isfile(p)), "")
+        if not found and getattr(self, "engine_exe", None) is not None:   # the llama.cpp an engine update installed
+            try:
+                found = self.engine_exe() or ""
+            except Exception:
+                found = ""
+        return found if found and os.path.isfile(found) else ""
 
     def plan(self, roles=None) -> list[tuple[str, list[str]]]:
         """(role, command) for each server that should start now (only `roles`, when given)."""

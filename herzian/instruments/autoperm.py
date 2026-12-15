@@ -33,7 +33,7 @@ DANGER = [
     (r"--force\b|\s-f\s+(?:origin|upstream)\b", "forces an overwrite"),
     (r"\brm\s+-[a-z]*r[a-z]*f|\brm\s+-[a-z]*f[a-z]*r|\brmdir\s+/s\b|\bdel\s+/[sq]|Remove-Item\b.*-Recurse", "deletes recursively"),
     (r"\b(?:shutdown|reboot|halt|poweroff|Restart-Computer|Stop-Computer)\b", "restarts the machine"),
-    (r"\b(?:format|diskpart|mkfs|dd\s+if=)\b", "writes a disk"),
+    (r"\bformat(?:\.com)?\s+[a-z]:|\b(?:diskpart|mkfs(?:\.\w+)?|Format-Volume|Clear-Disk)\b|\bdd\s+if=", "writes a disk"),
     (r"\breg(?:\.exe)?\s+(?:add|delete|import)\b|Set-ItemProperty\s+-Path\s+HK", "edits the registry"),
     (r"\b(?:sudo|runas|Start-Process\b.*-Verb\s+RunAs)\b", "runs as administrator"),
     (r"(?:curl|wget|iwr|Invoke-WebRequest)\b[^|]*\|\s*(?:sh|bash|iex|Invoke-Expression|python)", "runs a download"),
@@ -75,14 +75,24 @@ class AutoDecision:
     by: str               # rules | model | default
 
 
+def danger_of(tool: str, perm: str, target: str = "", command: str = "") -> str | None:
+    """Why an action is dangerous (the person always decides it), or None. Used by the gate's veto in every mode
+    but bypass, before any free-folder, "always" or learned allow."""
+    cmd = (command or "").strip()
+    if target and SENSITIVE_PATH.search(target.replace("\\", "/")):
+        return f"touches a sensitive file ({target.replace(chr(92), '/').rsplit('/', 1)[-1]})"
+    for pat, why in DANGER:
+        if cmd and re.search(pat, cmd, re.I):
+            return why
+    return None
+
+
 def classify(tool: str, perm: str, target: str = "", command: str = "") -> AutoDecision | None:
     """The rules' answer, or None when they cannot tell."""
     cmd = (command or "").strip()
-    if target and SENSITIVE_PATH.search(target.replace("\\", "/")):
-        return AutoDecision("ask", f"touches a sensitive file ({target.replace(chr(92), '/').rsplit('/', 1)[-1]})", "rules")
-    for pat, why in DANGER:
-        if cmd and re.search(pat, cmd, re.I):
-            return AutoDecision("ask", why, "rules")
+    d = danger_of(tool, perm, target, command)
+    if d is not None:
+        return AutoDecision("ask", d, "rules")
     if perm == "edit":
         return AutoDecision("allow", "an edit inside the allowed folders (it can be undone)", "rules")
     if perm == "network":

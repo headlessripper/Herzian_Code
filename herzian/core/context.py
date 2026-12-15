@@ -9,7 +9,14 @@ steps 3, 4, 5... Alpha's own memory is not stateless, so it keeps the full text 
 - When the conversation still nears the window, it compacts: the middle is replaced by a progress note Alpha writes
   from its own record of what it did (no model call), and saved whole so it can be recalled.
 
-Token counts are estimated from characters, calibrated against the prompt tokens the server reports."""
+Token counts are estimated from characters, calibrated against the prompt tokens the server reports.
+
+The fit is guaranteed (`fit` ends with `ensure_fit`): whatever arrived (a huge pasted message, an objective that
+carried a long attachment, a big system prompt), the largest messages are saved whole and cut to a stub, the middle
+is compacted ever harder, and the window always keeps REPLY_FLOOR free. Levels of what is kept (Context Intelligence):
+L0 every original (tool results, cut messages, compacted conversation) in the store, recallable by id; L1 artifact
+outlines and summaries (artifacts.py); L2 the task's progress note and summary written at each compaction, which
+`on_compact` also hands to long-term memory; L3/L4 project and cross-session memory (memory_runtime.py)."""
 from __future__ import annotations
 
 import json
@@ -52,6 +59,8 @@ class ContextKeeper:
         self.saved_tokens = 0
         self.last_prompt = 0
         self.emit = emit or (lambda d: None)
+        self.on_compact = None              # (note text) -> None: the task's progress, kept in long-term memory (L2 -> L3)
+        self.forced = 0                     # messages cut by ensure_fit
         if store_dir:
             os.makedirs(store_dir, exist_ok=True)
         self._n = len(os.listdir(store_dir)) if store_dir else 0
@@ -102,7 +111,13 @@ class ContextKeeper:
             from ..instruments.cortex import REPLY_CAP
             want = int(REPLY_CAP)
         free = self.window - self.estimate(msgs) - 64
-        return max(min(int(REPLY_FLOOR), int(want)), min(int(want), free))
+        # Never ask for more than the window has left: a request past it fails at the provider. When even
+        # REPLY_FLOOR does not fit, the caller compacts first (cramped()).
+        return max(1, min(int(want), free))
+
+    def cramped(self, msgs: list[dict]) -> bool:
+        """Too little room left for even the smallest useful reply: compact before calling the model."""
+        return self.window - self.estimate(msgs) - 64 < int(REPLY_FLOOR)
 
     def state(self, msgs: list[dict]) -> dict:
         used = self.estimate(msgs)
@@ -147,12 +162,13 @@ class ContextKeeper:
     def needs_compact(self, msgs: list[dict]) -> bool:
         return self.estimate(msgs) + self.reserve() > float(COMPACT_AT) * self.window
 
-    def compact(self, msgs: list[dict], progress: str) -> bool:
+    def compact(self, msgs: list[dict], progress: str, tail: int | None = None) -> bool:
         """Replace the middle of the conversation with a progress note. msgs[0] (system) and msgs[1] (the
-        objective) stay; the newest COMPACT_TAIL messages stay, cut where no tool result is left without its call."""
-        if len(msgs) <= int(COMPACT_TAIL) + 3:
+        objective) stay; the newest COMPACT_TAIL (or `tail`) messages stay, cut where no tool result is left without its call."""
+        tail = int(COMPACT_TAIL if tail is None else tail)
+        if len(msgs) <= tail + 3:
             return False
-        start = len(msgs) - int(COMPACT_TAIL)
+        start = len(msgs) - tail
         while start < len(msgs) and msgs[start].get("role") == "tool":
             start += 1
         if start >= len(msgs) or start <= 2:
@@ -177,10 +193,66 @@ class ContextKeeper:
             f"full earlier conversation is saved as {oid} — recall_output({oid}) — and every tool result keeps "
             f"its id.)\n{progress}\nContinue from here.")}
         msgs[2:start] = [note]
+        if self.on_compact is not None:
+            try:
+                self.on_compact(progress)
+            except Exception:
+                pass
         self.compactions += 1
         self.saved_tokens += max(0, int((before - _chars(note)) / self.cpt))
         self.emit({"compacted": self.compactions})
         return True
+
+    def _over(self, msgs: list[dict]) -> bool:
+        return self.estimate(msgs) + int(REPLY_FLOOR) + 64 > self.window
+
+    def _cut(self, m: dict, keep: int, label: str) -> bool:
+        """Save a message whole and leave its head with the id it can be read back by."""
+        c = m.get("content")
+        if isinstance(c, list):
+            text = "\n".join(p.get("text", "") for p in c if isinstance(p, dict) and p.get("type") == "text")
+            imgs = sum(1 for p in c if isinstance(p, dict) and p.get("type") == "image_url")
+        else:
+            text, imgs = (c or ""), 0
+        if len(text) <= keep + 200 and not imgs:
+            return False
+        oid = self.stash(m.get("tool_call_id") or f"cut{self.forced}", label, text)
+        self.forced += 1
+        note = (f"[saved as {oid}: {label}, {len(text):,} chars, cut to fit the context window; call recall_output "
+                f"with id {oid} to read it in full]" + (f" ({imgs} image(s) dropped)" if imgs else "") + "\n")
+        m["content"] = note + text[:keep] + ("…" if len(text) > keep else "")
+        return True
+
+    def ensure_fit(self, msgs: list[dict], progress: Callable[[], str] | None = None) -> None:
+        """Guarantee: after this the conversation plus REPLY_FLOOR fits the window. Largest messages first are saved
+        and cut, then the middle is compacted with ever smaller tails, then the system prompt's tail is saved."""
+        for _ in range(64):
+            if not self._over(msgs):
+                return
+            order = sorted(range(1, len(msgs)), key=lambda i: -_chars(msgs[i]))
+            done = False
+            for i in order[:3]:
+                m = msgs[i]
+                keep = 1500 if m.get("role") == "tool" else 3000
+                if _chars(m) > keep + 400 and self._cut(m, keep, f"{m.get('role')} message"):
+                    done = True
+                    break
+            if done:
+                continue
+            for tail in (4, 2, 1):
+                if self.compact(msgs, progress() if progress else "(progress not recorded)", tail):
+                    done = True
+                    break
+            if done:
+                continue
+            sys0 = msgs[0] if msgs and msgs[0].get("role") == "system" else None
+            if sys0 is not None and self._cut(sys0, max(1500, int(self.window * self.cpt * 0.15)), "system prompt"):
+                continue
+            for m in msgs[1:]:                                # last resort: every message to a short stub
+                if self._cut(m, 400, f"{m.get('role')} message"):
+                    done = True
+            if not done:
+                return
 
     def fit(self, msgs: list[dict], progress: Callable[[], str]) -> None:
         """Everything before a cortex call: shrink, and compact if still near the window."""
@@ -195,3 +267,4 @@ class ContextKeeper:
                     m["content"] = f"[saved as {oid}; too big for the window — read it in parts]\n{c[:1500]}…"
                     if self.estimate(msgs) + self.reserve() <= self.window:
                         break
+        self.ensure_fit(msgs, progress)

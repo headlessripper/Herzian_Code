@@ -1,7 +1,7 @@
 import { useTick } from "@/lib/refresh";
 import { usePersisted } from "@/lib/persist";
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { ForgeStage, ToolNode } from "@/contract/types";
+import type { ForgeStage, ToolBoardRow, ToolBoardState, ToolNode } from "@/contract/types";
 import { Icon, type IconName } from "@/lib/icons";
 import { Confirm } from "@/overlays/Confirm";
 import { useBackend } from "@/rpc/BackendProvider";
@@ -9,7 +9,12 @@ import { useUi } from "@/store/ui";
 import { CanvasFrame } from "./CanvasFrame";
 import { gridAt } from "./layout";
 
-const TABS = ["Toolbox", "Forge", "Usage"] as const;
+const TABS = ["Toolbox", "States", "Forge", "Usage"] as const;
+/** The Tool Board: how far each tool is from running, left to right. */
+const STATES: [ToolBoardState, string, string][] = [
+  ["installed", "Installed", "known to Herzian, its server not up"], ["connected", "Connected", "its server is up, but it is off"],
+  ["available", "Available", "on for jobs"], ["exposed", "Exposed", "in a running job's tool list"], ["executing", "Executing", "a call in flight"],
+];
 const GAP = 30;
 type Tab = (typeof TABS)[number];
 
@@ -93,7 +98,11 @@ export function ToolsCanvas({ sessionId }: { sessionId: string }) {
   }, []);
   const [sel, setSel] = useState<string | null>(null);
   const [approving, setApproving] = useState<ToolNode | null>(null);
-  const load = useCallback(() => void c.call("tools.list", {}).then(setTools).catch(() => {}), [c]);
+  const [rows, setRows] = useState<ToolBoardRow[]>([]);
+  const load = useCallback(() => {
+    void c.call("tools.list", {}).then(setTools).catch(() => {});
+    void c.call("tools.board", {}).then(setRows).catch(() => {});
+  }, [c]);
   const tick = useTick();
   useEffect(load, [load, tick]);
 
@@ -166,6 +175,32 @@ export function ToolsCanvas({ sessionId }: { sessionId: string }) {
               </div>
             )}
           </>
+        )}
+        {tab === "States" && (
+          <div className="col" style={{ padding: 32, gap: 18 }}>
+            <div className="row" style={{ gap: 10, flexWrap: "wrap" }}>
+              {STATES.map(([st, label, why]) => (
+                <span key={st} className="pill" title={why} style={{ fontSize: 12.5 }}>
+                  <span className={`dot ${st === "executing" ? "run" : st === "exposed" ? "done" : ""}`} />{label} &middot; {rows.filter(r => r.state === st).length}
+                </span>
+              ))}
+              <span className="muted" style={{ fontSize: 12.5 }}>{rows.filter(r => !r.authorized).length} ask before running</span>
+            </div>
+            <div style={{ display: "grid", gridTemplateColumns: `repeat(${STATES.length}, minmax(140px, 1fr))`, gap: 14 }}>
+              {STATES.map(([st, label]) => (
+                <div key={st} className="col" style={{ gap: 6 }}>
+                  <span className="label">{label}</span>
+                  {rows.filter(r => r.state === st).slice(0, 60).map(r => (
+                    <button key={r.id} type="button" className="chip" onClick={() => setSel(r.id)} title={`${r.group} · ${r.authorized ? "runs without asking" : "asks first"}`}
+                      style={{ justifyContent: "flex-start", opacity: r.authorized ? 1 : 0.7, borderColor: r.executing ? "var(--acc)" : undefined }}>
+                      <span className="mono" style={{ fontSize: 12, overflow: "hidden", textOverflow: "ellipsis" }}>{r.name}</span>
+                      {r.executing > 1 && <span className="cx">&times;{r.executing}</span>}
+                    </button>
+                  ))}
+                </div>
+              ))}
+            </div>
+          </div>
         )}
         {tab === "Forge" && (
           <div className="col" style={{ padding: 32, gap: 18, maxWidth: 960 }}>

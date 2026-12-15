@@ -100,10 +100,16 @@ def test_a_session_message_carries_its_attachments_to_the_model(tmp_path):
     from herzian.server.session import Session
     note = tmp_path / "note.md"
     note.write_text("the cache key is the user id")
-    content = Session._with_attachments("use this", [str(note), png(tmp_path)])
+    import threading
+    from types import SimpleNamespace
+
+    s = Session.__new__(Session)              # the message path only: no backend, no model (it can see images)
+    s.b = SimpleNamespace(home=str(tmp_path), cortex=lambda _id: None)
+    s.id, s.cortex_id, s.stop_ev = "s-test", "", threading.Event()
+    content = s._with_attachments("use this", [str(note), png(tmp_path)])
     assert isinstance(content, list) and "the cache key is the user id" in content[0]["text"]
     assert content[1]["type"] == "image_url"
-    assert Session._with_attachments("plain", []) == "plain"
+    assert s._with_attachments("plain", []) == "plain"
 
 
 @pytest.mark.parametrize("bad", ["not base64!!"])

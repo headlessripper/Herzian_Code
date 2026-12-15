@@ -32,6 +32,57 @@ OUTPUT_MAX_CHARS = setting("HERZIAN_OUTPUT_MAX_CHARS", 4000, "Characters of comm
 GREP_MAX_HITS = setting("HERZIAN_GREP_MAX_HITS", 80, "Matches a search returns at most.")
 FETCH_MAX_CHARS = setting("HERZIAN_FETCH_MAX_CHARS", 12000, "Characters of a fetched web page a tool returns.")
 SEARCH_RESULTS = setting("HERZIAN_TOOL_SEARCH_RESULTS", 8, "Tools tool_search returns at most.")
+SEARCH_SEMANTIC_WEIGHT = setting("HERZIAN_TOOL_SEARCH_SEMANTIC_WEIGHT", 6.0,
+                                 "Weight of meaning (embedding similarity) beside word matches in tool discovery.")
+SEARCH_SEMANTIC_MIN = setting("HERZIAN_TOOL_SEARCH_SEMANTIC_MIN", 0.35, "Least embedding similarity for a tool to count as a match by meaning.")
+STRICT_ARGS = setting("HERZIAN_TOOL_STRICT_ARGS", True, "Refuse a tool call with arguments the tool does not take or of the wrong type (off: drop them).")
+FETCH_PRIVATE = setting("HERZIAN_FETCH_PRIVATE", False, "Let the web tools reach loopback, private, link-local and cloud-metadata addresses.")
+FETCH_MAX_REDIRECTS = setting("HERZIAN_FETCH_MAX_REDIRECTS", 5, "Redirects a web fetch follows, each one checked again.")
+
+log = __import__("logging").getLogger("alpha.code.tools")
+
+
+class Output(str):
+    """A tool's text for the model, carrying the harness's own record of how it went: whether it succeeded and the
+    process exit code. The harness reads these fields; it never infers success from the text."""
+    ok: bool = True
+    exit_code: int | None = None
+    timed_out: bool = False
+    cancelled: bool = False
+
+    def __new__(cls, text: str, ok: bool = True, exit_code: int | None = None, timed_out: bool = False,
+                cancelled: bool = False):
+        o = super().__new__(cls, text)
+        o.ok, o.exit_code, o.timed_out, o.cancelled = ok, exit_code, timed_out, cancelled
+        return o
+
+
+_EXIT_RE = re.compile(r"^exit (-?\d+)\b")
+
+
+def tool_ok(out) -> bool:
+    """Whether a tool call succeeded: the structured field when the tool gave one, else an "error:" text or a
+    non-zero "exit N" header (a tool that built its text from a command's output) is a failure."""
+    if isinstance(out, Output):
+        return out.ok
+    s = str(out or "").lstrip()
+    if s.startswith("error:"):
+        return False
+    m = _EXIT_RE.match(s)
+    return not (m and int(m.group(1)) != 0)
+
+
+@dataclass
+class ToolResult:
+    """One tool call, as the harness records it."""
+    name: str
+    success: bool
+    output: str
+    exit_code: int | None = None
+    timed_out: bool = False
+    cancelled: bool = False
+    duration_ms: int = 0
+    error: str | None = None
 
 
 
@@ -61,6 +112,7 @@ class ToolContext:
     hooks: dict = field(default_factory=dict)            # cognitive tools call back into the process
     test_runs: list[TestRun] = field(default_factory=list)
     background: dict = field(default_factory=dict)
+    cancel: object = None                                # a threading.Event: set, and running commands are killed
 
 
 S = {"type": "string"}
@@ -73,21 +125,26 @@ def _p(**kw) -> dict:
 
 
 def _run(ctx: ToolContext, argv, timeout: float = CMD_TIMEOUT_S, shell: bool = False) -> str:
+    from .procs import run_cancellable
     try:
         if not shell:
             argv = resolve_argv(list(argv))
     except Missing as e:
-        return f"error: {e}"
+        return Output(f"error: {e}", ok=False)
     try:
-        r = subprocess.run(argv, cwd=ctx.ws.root, capture_output=True, text=True, timeout=timeout, shell=shell,
-                           env=dict(os.environ, PYTHONDONTWRITEBYTECODE="1"))
+        code, so, se, timed_out, cancelled = run_cancellable(argv, cwd=ctx.ws.root, timeout=timeout, shell=shell,
+                                                             env=dict(os.environ, PYTHONDONTWRITEBYTECODE="1"),
+                                                             cancel=getattr(ctx, "cancel", None))
     except FileNotFoundError as e:
-        return f"error: {e.filename or argv[0]} is not installed"
-    except subprocess.TimeoutExpired:
-        return f"error: timed out after {timeout:.0f}s"
-    out = (r.stdout or "") + (("\n" + r.stderr) if r.stderr else "")
+        return Output(f"error: {e.filename or argv[0]} is not installed", ok=False)
+    out = (so or "") + (("\n" + se) if se else "")
     out = out if len(out) <= OUTPUT_MAX_CHARS else "[... earlier output cut]\n" + out[-OUTPUT_MAX_CHARS:]
-    return f"exit {r.returncode}\n{out}".rstrip()
+    if cancelled:
+        return Output(f"error: stopped\n{out}".rstrip(), ok=False, exit_code=code, cancelled=True)
+    if timed_out:
+        return Output(f"error: timed out after {timeout:.0f}s (the process tree was killed)\n{out}".rstrip(), ok=False,
+                      exit_code=code, timed_out=True)
+    return Output(f"exit {code}\n{out}".rstrip(), ok=code == 0, exit_code=code)
 
 
 def _cmd_tool(name, desc, argv, group, perm="run", params=None, required=None, build=None, core=False):
@@ -311,7 +368,7 @@ def t_syntax(ctx, path):
 # ---- tests ---------------------------------------------------------------------------------
 
 def t_tests(ctx, target="tests"):
-    run = ctx.ws.run_tests(target=target or "tests")
+    run = ctx.ws.run_tests(target=target or "tests", cancel=getattr(ctx, "cancel", None))
     ctx.test_runs.append(run)
     return run.render()
 
@@ -351,8 +408,12 @@ def t_sysinfo(ctx):
 def t_bg_start(ctx, command, name="server"):
     import collections
     import threading
+    from .procs import group_kwargs
+    old = ctx.background.get(name)
+    if old is not None and old.poll() is None:
+        return f"error: a background process named {name} is already running (pid {old.pid}); stop it or pick another name"
     p = subprocess.Popen(command, cwd=ctx.ws.root, shell=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                         text=True, encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL)
+                         text=True, encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL, **group_kwargs())
     p._alpha_tail = collections.deque(maxlen=200)          # read always, or the process blocks on a full pipe
 
     def drain():
@@ -367,10 +428,11 @@ def t_bg_start(ctx, command, name="server"):
 
 
 def t_bg_stop(ctx, name):
+    from .procs import kill_tree
     p = ctx.background.pop(name, None)
     if p is None:
         return f"error: no background process {name}"
-    p.kill()
+    kill_tree(p)
     return f"stopped {name}"
 
 
@@ -460,13 +522,56 @@ def t_md_outline(ctx, path):
 
 # ---- web -------------------------------------------------------------------------------------
 
+def public_url(url: str) -> str | None:
+    """Why a URL must not be fetched (None when it may): only http(s), and, unless HERZIAN_FETCH_PRIVATE, never a
+    host that resolves to a loopback, private, link-local, reserved or cloud-metadata address (SSRF)."""
+    import ipaddress
+    import socket
+    from urllib.parse import urlparse
+    if not isinstance(url, str) or not url.startswith(("http://", "https://")):
+        return "only http(s) URLs"
+    host = urlparse(url).hostname
+    if not host:
+        return "the URL has no host"
+    if FETCH_PRIVATE:
+        return None
+    try:
+        infos = socket.getaddrinfo(host, None)
+    except (socket.gaierror, UnicodeError, OSError) as e:
+        return f"cannot resolve {host}: {e}"
+    for info in infos:
+        try:
+            ip = ipaddress.ip_address(info[4][0].split("%")[0])
+        except ValueError:
+            continue
+        if ip.is_loopback or ip.is_private or ip.is_link_local or ip.is_reserved or ip.is_multicast or ip.is_unspecified:
+            return f"{host} is a local or private address ({ip}); the web tools only reach public sites"
+    return None
+
+
+def _get_public(url: str, timeout: float = 30):
+    """GET that checks the address of the URL and of every redirect before following it."""
+    import httpx
+    from urllib.parse import urljoin
+    for _ in range(int(FETCH_MAX_REDIRECTS) + 1):
+        bad = public_url(url)
+        if bad:
+            raise ValueError(bad)
+        r = httpx.get(url, timeout=timeout, follow_redirects=False)
+        if r.is_redirect and r.headers.get("location"):
+            url = urljoin(str(r.url), r.headers["location"])
+            continue
+        return r
+    raise ValueError(f"more than {int(FETCH_MAX_REDIRECTS)} redirects")
+
+
 def t_fetch(ctx, url):
     import httpx
     if not url.startswith(("http://", "https://")):
         return "error: only http(s) URLs"
     try:
-        r = httpx.get(url, timeout=30, follow_redirects=True)
-    except httpx.HTTPError as e:
+        r = _get_public(url)
+    except (httpx.HTTPError, ValueError) as e:
         return f"error: {e}"
     text = re.sub(r"<script.*?</script>|<style.*?</style>", "", r.text, flags=re.S | re.I)
     text = re.sub(r"<[^>]+>", " ", text)
@@ -475,9 +580,8 @@ def t_fetch(ctx, url):
 
 
 def t_http_json(ctx, url):
-    import httpx
     try:
-        return json.dumps(httpx.get(url, timeout=30).json(), indent=2)[:READ_MAX_CHARS]
+        return json.dumps(_get_public(url).json(), indent=2)[:READ_MAX_CHARS]
     except Exception as e:
         return f"error: {e}"
 
@@ -747,15 +851,126 @@ def _catalog() -> list[Tool]:
         T("list_agents", "Alpha's preset and custom agents with their track records; give the objective to rank them for that kind of job.", _p(objective="the job you want done (optional)"), [], "read", _hook("list_agents"), "alpha"),
         T("task_graph", "Every agent job this run: who, what it waits for, its state, and whether its change was checked and merged.", {}, [], "read", _hook("task_graph"), "alpha"),
     ]
+    tools += [
+        T("read_attachment", "Read one part of a large attached document (its message names the attachment id and outline).",
+          _p(id="attachment id, e.g. a1b2c3", part=I), ["id"], "read", _hook("read_attachment"), "alpha"),
+        T("search_attachment", "Find the parts of a large attached document that are about something.",
+          _p(id="attachment id", query="what you are looking for"), ["id", "query"], "read", _hook("search_attachment"), "alpha"),
+        T("describe_image", "Have the vision specialist look at an image file and describe it or answer a question about it "
+          "(for when you cannot see images yourself).", _p(path="image file", question="what to look for (optional)"),
+          ["path"], "read", t_describe_image, "alpha"),
+        T("compare_images", "Compare two images (e.g. a screenshot of your page against a reference design): how much they "
+          "differ, where, and a diff image you can view.", _p(a="first image path", b="second image path"),
+          ["a", "b"], "read", t_compare_images, "files"),
+        T("call_tool", "Call any tool by its exact name with its arguments as a JSON object: for tools tool_search found "
+          "(MCP servers, environments, forged tools) that are not in your list.",
+          _p(name="the tool's exact name", arguments="JSON object of its arguments"), ["name"], "read", lambda ctx, **a: "", "alpha", core=True),
+    ]
     tools.append(T("tool_search", "Find more tools by what they do and load them for this task.", _p(query="what you need"),
                    ["query"], "read", lambda ctx, query: "", "alpha", core=True))
     return tools
+
+
+def _image_path(ctx, path: str):
+    import os as _os
+    from pathlib import Path as _P
+    try:
+        p = ctx.ws.path(path)
+    except Exception:
+        p = None
+    if (p is None or not p.is_file()) and _os.path.isabs(str(path)) and _os.path.isfile(str(path)):
+        p = _P(str(path))
+    if p is None or not p.is_file():
+        raise FileNotFoundError(path)
+    return p
+
+
+def t_describe_image(ctx, path, question=""):
+    """The vision specialist's description of an image file, or why there is none (never a guess)."""
+    p = _image_path(ctx, path)
+    see = ctx.hooks.get("see")
+    if see is None:
+        return "error: no vision specialist is set up in this session"
+    from .attachments import image_part
+    o = see(image_part(str(p))["image_url"]["url"], str(question or ""))
+    if getattr(o, "ok", False):
+        return f"{p.name}, as the vision specialist sees it: {o.value}"
+    return f"error: the vision specialist could not look at {p.name}: {getattr(o, 'error', '') or 'no answer'}"
+
+
+def t_compare_images(ctx, a, b):
+    """How two images differ: share of pixels that differ, the mean difference, the region, and a diff image."""
+    pa, pb = _image_path(ctx, a), _image_path(ctx, b)
+    try:
+        from PIL import Image, ImageChops
+    except ImportError:
+        return "error: comparing images needs Pillow (pip install pillow)"
+    ia, ib = Image.open(pa).convert("RGB"), Image.open(pb).convert("RGB")
+    size = (min(ia.width, ib.width, 1600), min(ia.height, ib.height, 1600))
+    if ia.size != ib.size:
+        note = f"sizes differ ({ia.width}x{ia.height} vs {ib.width}x{ib.height}); both scaled to {size[0]}x{size[1]} to compare. "
+    else:
+        note = ""
+    ia, ib = ia.resize(size), ib.resize(size)
+    diff = ImageChops.difference(ia, ib)
+    gray = diff.convert("L")
+    hist = gray.histogram()
+    total = max(1, size[0] * size[1])
+    differ = sum(hist[24:]) / total                     # pixels visibly different
+    mean = sum(i * n for i, n in enumerate(hist)) / total / 255
+    box = gray.point(lambda v: 255 if v >= 24 else 0).getbbox()
+    import tempfile, os as _os, time as _t
+    out = _os.path.join(tempfile.gettempdir(), "alpha_code_shots", f"diff-{int(_t.time() * 1000)}.png")
+    _os.makedirs(_os.path.dirname(out), exist_ok=True)
+    Image.blend(ib, diff.point(lambda v: min(255, v * 4)), 0.6).save(out)
+    where = f"the differences lie within x {box[0]}-{box[2]}, y {box[1]}-{box[3]}" if box else "no visible differences"
+    return (f"{note}{differ:.1%} of pixels differ visibly (mean difference {mean:.1%}); {where}. "
+            f"Diff image (view_image it): {out}")
+
+
+_STOP = {"a", "an", "the", "to", "of", "in", "on", "for", "and", "or", "my", "i", "me", "is", "it", "this", "that",
+         "with", "what", "why", "how", "need", "want", "can", "do", "does", "find", "tool", "tools", "use", "some"}
+_SUFFIXES = ("ations", "ation", "ings", "ing", "ies", "ers", "er", "ed", "es", "s")
+# What a need usually takes, in the words tools are described with.
+_SYNONYMS = {
+    "slow": ["profil", "benchmark", "perform", "time"], "fast": ["profil", "benchmark", "perform"],
+    "memory": ["profil", "process", "perform"], "leak": ["profil", "memory", "process"], "cpu": ["profil", "process", "sysinfo"],
+    "perform": ["profil", "benchmark"], "speed": ["profil", "benchmark"],
+    "search": ["grep", "find", "glob"], "look": ["grep", "find", "read"], "where": ["grep", "find", "symbol", "referenc"],
+    "defin": ["symbol", "outline"], "call": ["referenc", "symbol"], "usag": ["referenc", "grep"],
+    "depend": ["requirement", "package", "pip", "npm"], "packag": ["depend", "pip", "npm", "install"],
+    "lint": ["ruff", "eslint", "mypy", "style"], "type": ["mypy", "tsc"], "format": ["ruff", "black", "prettier", "style"],
+    "test": ["pytest", "run"], "fail": ["test", "log", "error"], "error": ["log", "test", "fail"], "crash": ["log", "error"],
+    "commit": ["git"], "branch": ["git"], "histori": ["git", "log", "blame"], "chang": ["diff", "git"],
+    "web": ["fetch", "brows", "http"], "internet": ["fetch", "brows", "web"], "url": ["fetch", "http", "brows"],
+    "server": ["background", "process", "start"], "process": ["background", "server"],
+    "json": ["data"], "yaml": ["data"], "csv": ["data"], "config": ["json", "yaml", "toml", "env"],
+    "doc": ["readme", "markdown"], "image": ["view", "screenshot"], "screen": ["screenshot", "view"],
+}
+
+
+def _stem(w: str) -> str:
+    for suf in _SUFFIXES:
+        if len(w) > len(suf) + 2 and w.endswith(suf):
+            return w[: -len(suf)]
+    return w
+
+
+def _expand(words: set[str]) -> set[str]:
+    out = set(words)
+    for w in words:
+        out.update(_SYNONYMS.get(w, ()))
+    return out
 
 
 CATALOG: list[Tool] = _catalog()
 BY_NAME: dict[str, Tool] = {t.name: t for t in CATALOG}
 CORE = [t.name for t in CATALOG if t.core]
 TOOL_SPECS = [BY_NAME[n].spec() for n in ("read_file", "write_file", "list_files", "run_tests")]
+
+
+RUNNING: dict[str, int] = {}                  # tool name -> calls in flight right now, across every job (the Tool Board)
+_TOOL_VECS: dict[tuple, list[float]] = {}     # (embedder, tool name, description) -> vector, shared by every ToolBox
 
 
 class ToolBox:
@@ -771,6 +986,10 @@ class ToolBox:
         self.loaded = [n for n in CORE if self._ok(n)]
         self.calls = 0
         self.errors = 0
+        self.last: ToolResult | None = None
+        self.embed = None                                 # text -> vector: tool discovery by meaning (the session sets it)
+        import threading
+        self._count = threading.Lock()                    # reads of one reply may run at once
 
     def _ok(self, name: str) -> bool:
         return name in self.tools and (self.allowed is None or name in self.allowed or name == "tool_search")
@@ -779,23 +998,126 @@ class ToolBox:
         return [self.tools[n].spec() for n in self.loaded]
 
     def search(self, query: str) -> list[Tool]:
-        words = set(re.findall(r"[a-z]+", query.lower()))
-        scored = []
+        """Tools for what the query needs: words reduced to their stems and widened with what they usually mean
+        (slow -> profile, benchmark; memory -> profile ...), a hit in a tool's name weighing more than one in its
+        description, and words that appear in many tools weighing less than rare ones."""
+        words = _expand({_stem(w) for w in re.findall(r"[a-z]+", query.lower()) if w not in _STOP})
+        if not words:
+            return []
+        docs = {}
         for t in self.tools.values():
-            if not self._ok(t.name):
+            if not self._ok(t.name) or t.name == "tool_search":
                 continue
-            hay = set(re.findall(r"[a-z]+", (t.name.replace("_", " ") + " " + t.description + " " + t.group).lower()))
-            s = len(words & hay)
-            if s:
-                scored.append((s, t.name))
-        return [self.tools[n] for _, n in sorted(scored, reverse=True)[:SEARCH_RESULTS]]
+            name = {_stem(w) for w in re.findall(r"[a-z]+", t.name.replace("_", " ").lower())}
+            body = {_stem(w) for w in re.findall(r"[a-z]+", (t.description + " " + t.group).lower())}
+            docs[t.name] = (name, body)
+        import math
+
+        def hit(w: str, ws: set[str]) -> bool:          # profil ~ profile ~ profiling, perform ~ performance
+            return w in ws or any(len(min(w, d, key=len)) >= 4 and (d.startswith(w) or w.startswith(d)) for d in ws)
+        total = max(1, len(docs))
+        df = {w: sum(1 for name, body in docs.values() if hit(w, name) or hit(w, body)) for w in words}
+        sims = self._semantic(query, list(docs)) if self.embed is not None else {}
+        scored = []
+        for n, (name, body) in docs.items():
+            s = 0.0
+            for w in words:
+                if df[w] and (hit(w, name) or hit(w, body)):
+                    s += (3.0 if hit(w, name) else 1.0) * math.log(1 + total / df[w])
+            sim = sims.get(n, 0.0)
+            if sim >= float(SEARCH_SEMANTIC_MIN):
+                s += float(SEARCH_SEMANTIC_WEIGHT) * sim
+            if s > 0:
+                scored.append((round(s, 6), n))
+        return [self.tools[n] for _, n in sorted(scored, key=lambda x: (-x[0], x[1]))[:SEARCH_RESULTS]]
+
+    def _semantic(self, query: str, names: list[str]) -> dict[str, float]:
+        """Cosine of the query's meaning against each tool's (name and description), vectors cached per tool."""
+        import math
+        try:
+            q = [float(x) for x in self.embed(query)]
+        except Exception:
+            return {}
+        qn = math.sqrt(sum(x * x for x in q)) or 1.0
+        out = {}
+        for n in names:
+            t = self.tools[n]
+            key = (getattr(self.embed, "__qualname__", ""), t.name, t.description)
+            v = _TOOL_VECS.get(key)
+            if v is None:
+                try:
+                    v = [float(x) for x in self.embed(f"{t.name.replace('_', ' ')}: {t.description}")]
+                except Exception:
+                    return out
+                _TOOL_VECS[key] = v
+            if len(v) != len(q):
+                continue
+            vn = math.sqrt(sum(x * x for x in v)) or 1.0
+            out[n] = sum(a * b for a, b in zip(q, v)) / (qn * vn)
+        return out
 
     def dispatch(self, call: ToolCall) -> str:
-        self.calls += 1
-        out = self._dispatch(call)
-        if out.startswith("error:"):
-            self.errors += 1
-        return out
+        return self.run(call).output
+
+    def run(self, call: ToolCall) -> ToolResult:
+        """One call, recorded with its real outcome (success, exit code, timing) next to the text the model reads."""
+        t0 = time.monotonic()
+        with self._count:
+            self.calls += 1
+            RUNNING[call.name] = RUNNING.get(call.name, 0) + 1
+        try:
+            out = self._dispatch(call)
+        finally:
+            with self._count:
+                RUNNING[call.name] = max(0, RUNNING.get(call.name, 1) - 1)
+        ok = tool_ok(out)
+        if not ok:
+            with self._count:
+                self.errors += 1
+        res = ToolResult(call.name, ok, out if isinstance(out, Output) else Output(str(out), ok=ok),
+                         getattr(out, "exit_code", None), getattr(out, "timed_out", False), getattr(out, "cancelled", False),
+                         int((time.monotonic() - t0) * 1000), None if ok else str(out).splitlines()[0][:300] if out else "failed")
+        self.last = res
+        return res
+
+    def _check_args(self, tool: Tool, args: dict) -> tuple[dict, str | None]:
+        """The call's arguments checked against the tool's schema: unknown names, wrong types (an integer given as
+        "5" is taken). Returns (clean args, error)."""
+        if not isinstance(args, dict):
+            return {}, "arguments must be an object"
+        clean, unknown = {}, []
+        for k, v in args.items():
+            spec = tool.params.get(k)
+            if spec is None:
+                unknown.append(k)
+                continue
+            want = spec.get("type") if isinstance(spec, dict) else None
+            if v is None:
+                continue
+            if want == "integer" and not isinstance(v, bool):
+                if isinstance(v, str) and re.fullmatch(r"\s*-?\d+\s*", v):
+                    v = int(v)
+                elif isinstance(v, float) and v.is_integer():
+                    v = int(v)
+                elif not isinstance(v, int):
+                    return {}, f"{k} must be an integer"
+            elif want == "boolean" and not isinstance(v, bool):
+                if isinstance(v, str) and v.strip().lower() in ("true", "false"):
+                    v = v.strip().lower() == "true"
+                else:
+                    return {}, f"{k} must be true or false"
+            elif want == "string" and not isinstance(v, str):
+                if isinstance(v, (int, float)) and not isinstance(v, bool):
+                    v = str(v)
+                else:
+                    return {}, f"{k} must be a string"
+            if isinstance(spec, dict) and spec.get("enum") and v not in spec["enum"]:
+                return {}, f"{k} must be one of {', '.join(map(str, spec['enum']))}"
+            clean[k] = v
+        if unknown and STRICT_ARGS:
+            return {}, (f"{tool.name} does not take {', '.join(unknown)}; it takes "
+                        f"{', '.join(tool.params) or 'no arguments'}")
+        return clean, None
 
     def _dispatch(self, call: ToolCall) -> str:
         if call.error:
@@ -803,6 +1125,20 @@ class ToolBox:
         tool = self.tools.get(call.name)
         if tool is None or not self._ok(call.name):
             return f"error: unknown tool {call.name}"
+        if call.name == "call_tool":                  # the tool adapter: any tool by name, for models with a short list
+            inner = str(call.arguments.get("name", "")).strip()
+            raw = call.arguments.get("arguments") or {}
+            if isinstance(raw, str):
+                try:
+                    raw = json.loads(raw) if raw.strip() else {}
+                except ValueError:
+                    return "error: arguments must be a JSON object"
+            if inner in ("call_tool", "") or not isinstance(raw, dict):
+                return "error: give a tool name and its arguments as a JSON object"
+            if inner not in self.tools or not self._ok(inner):
+                near = ", ".join(t.name for t in self.search(inner.replace("_", " "))[:5])
+                return f"error: no tool {inner}" + (f"; did you mean: {near}" if near else "; use tool_search to find one")
+            return self._dispatch(ToolCall(call.id, inner, raw))
         if call.name == "tool_search":
             found = self.search(str(call.arguments.get("query", "")))
             for t in found:
@@ -812,6 +1148,9 @@ class ToolBox:
         missing = [r for r in tool.required if r not in call.arguments]
         if missing:
             return f"error: missing {', '.join(missing)}"
+        args, bad = self._check_args(tool, call.arguments)
+        if bad:
+            return f"error: bad arguments: {bad}"
         try:
             target = ""
             if tool.target and call.arguments.get(tool.target):
@@ -828,11 +1167,14 @@ class ToolBox:
                     return f"error: needs the person's permission ({d.ask_id})"
                 if not self.ctx.gate.answer(d.ask_id, self.ctx.ask(req)):
                     return "error: the person said no"
-            args = {k: v for k, v in call.arguments.items() if k in tool.params}
-            return str(tool.fn(self.ctx, **args))
+            out = tool.fn(self.ctx, **args)
+            return out if isinstance(out, Output) else str(out)
         except OutsideWorkspace as e:
             return f"error: {e}"
         except FileNotFoundError:
             return "error: no such file"
         except (OSError, ValueError, TypeError, KeyError, IndexError) as e:
             return f"error: {e}"
+        except Exception as e:                       # an instrument's bug is a failed call, never a crashed job
+            log.exception("tool %s raised", call.name)
+            return f"error: {call.name} failed unexpectedly ({type(e).__name__})"

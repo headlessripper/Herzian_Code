@@ -6,6 +6,8 @@ whole suite only when the change is wide or risky (spec §3.9).
     code changed               -> syntax check of the changed .py files, then the tests the world
                                   model maps to them (importers' tests, same-named test files)
     many files or risky paths  -> the full suite
+    TS/JS, Rust or Go changed  -> each owning project's own checks (tsc, cargo check, go vet) and tests
+                                  (core/langcheck.py)
 
 A run is cached on the content of the files it covers, so a continuation that changed nothing
 does not run the same tests again.
@@ -26,6 +28,7 @@ from dataclasses import dataclass, field
 from Core.config import setting
 
 from ..instruments.tools import TestRun, Workspace
+from . import langcheck
 
 VERIFY_FULL_FILES = setting("HERZIAN_VERIFY_FULL_FILES", 12, "Changed code files at which verification runs the whole test suite.")
 VERIFY_MAX_TESTS = setting("HERZIAN_VERIFY_MAX_TESTS", 25, "Affected test files above which verification runs the whole suite instead.")
@@ -36,7 +39,8 @@ VERIFY_AUDIT_EVERY = setting("HERZIAN_VERIFY_AUDIT_EVERY", 8, "Every Nth passing
 VERIFY_ESCAPE_MAX = setting("HERZIAN_VERIFY_ESCAPE_MAX", 0.25, "Share of audits that found missed failures above which a project is always verified in full.")
 VERIFY_MIN_AUDITS = setting("HERZIAN_VERIFY_MIN_AUDITS", 2, "Audits needed before a project's escape rate can force full verification.")
 
-CODE = (".py",)
+PY = (".py",)
+CODE = PY + langcheck.CODE          # every file whose change needs verifying
 
 
 @dataclass
@@ -46,18 +50,20 @@ class Verification:
     run: TestRun | None = None
     syntax: list[str] = field(default_factory=list)     # "path: error"
     cached: bool = False
+    checks: list = field(default_factory=list)          # langcheck.Check: the other languages' checks
 
     @property
     def ran_tests(self) -> bool:
-        return self.run is not None and bool(self.run.passed or self.run.failed or self.run.timed_out)
+        return self.run is not None and bool(self.run.passed or self.run.failed or self.run.timed_out
+                                             or getattr(self.run, "error", ""))
 
     @property
     def ok(self) -> bool:
-        if self.syntax:
+        if self.syntax or any(not c.ok for c in self.checks):
             return False
         if self.run is None:
             return True
-        return not self.run.failed and not self.run.timed_out
+        return self.run.ok
 
     def failing(self) -> list[str]:
         out = list(self.syntax)
@@ -65,6 +71,9 @@ class Verification:
             out += self.run.failed[:10]
             if self.run.timed_out:
                 out.append("the tests timed out")
+            if getattr(self.run, "error", ""):
+                out.append(f"the test run broke: {self.run.error}")
+        out += [f"{c.name} failed" for c in self.checks if not c.ok]
         return out
 
     def render(self) -> str:
@@ -75,6 +84,8 @@ class Verification:
             parts.append("syntax errors:\n" + "\n".join(f"- {s}" for s in self.syntax))
         if self.run is not None:
             parts.append(self.run.render())
+        if self.checks:
+            parts.append("checks:\n" + "\n".join(c.render() for c in self.checks))
         return "\n".join(parts)
 
 
@@ -96,7 +107,7 @@ def affected_tests(ws: Workspace, changed: list[str], world=None, onto=None, pro
     for c in changed:
         if is_test(c):
             add(c)
-    code = [c for c in changed if c.endswith(CODE) and not is_test(c)]
+    code = [c for c in changed if c.endswith(PY) and not is_test(c)]
     if world is not None:
         for c in code:
             try:
@@ -191,7 +202,7 @@ class Calibration:
                 p["escapes"] += 1
                 files = sorted({m.split("::")[0].replace(os.sep, "/") for m in missed})
                 for c in changed:
-                    if c.endswith(CODE) and not is_test(c):
+                    if c.endswith(PY) and not is_test(c):
                         cur = p["links"].setdefault(c.replace(os.sep, "/"), [])
                         cur += [f for f in files if f not in cur]
             self.save()
@@ -220,9 +231,9 @@ class Verifier:
         return h.hexdigest()
 
     def plan(self, changed: list[str]) -> tuple[str, list[str]]:
-        code = [c for c in changed if c.endswith(CODE)]
+        code = [c for c in changed if c.endswith(PY)]
         if not code:
-            return "none", []
+            return ("check", []) if any(c.lower().endswith(langcheck.CODE) for c in changed) else ("none", [])
         if not self.has_tests:
             return "syntax", []
         risky = re.compile(VERIFY_RISKY)
@@ -247,13 +258,14 @@ class Verifier:
         key = tier + "|" + ",".join(targets) + "|" + self._digest(list(changed) + [t for t in targets if t != "tests"])
         if key in self._cache:
             v = self._cache[key]
-            return Verification(v.tier, v.targets, v.run, v.syntax, cached=True)
+            return Verification(v.tier, v.targets, v.run, v.syntax, cached=True, checks=v.checks)
         syn = syntax_errors(self.ws, changed)
+        checks = langcheck.checks_for(self.ws.root, changed)
         run = None
         if not syn and tier in ("targeted", "full"):
             run = self.ws.run_tests(target=targets)
             self.runs += 1
-        if (run is not None and tier == "targeted" and not run.failed and not run.timed_out
+        if (run is not None and tier == "targeted" and run.ok
                 and self.calibration is not None and self.calibration.audit_due(self.project)):
             full = self.ws.run_tests(target="tests")         # the audit: did the targeted run miss anything?
             self.runs += 1
@@ -262,6 +274,6 @@ class Verifier:
             self.calibration.record_audit(self.project, changed, missed)
             if missed or full.timed_out:
                 tier, targets, run = "full", ["tests"], full
-        v = Verification(tier, targets, run, syn)
+        v = Verification(tier, targets, run, syn, checks=checks)
         self._cache[key] = v
         return v

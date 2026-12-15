@@ -114,3 +114,19 @@ test("a call answered 'booting' is sent again once Alpha is ready", async () => 
   t.push(JSON.stringify({ jsonrpc: "2.0", id: again.id, result: { sessions: [], proposals: [] } }));
   await expect(p).resolves.toEqual({ sessions: [], proposals: [] });
 });
+
+test("a request that times out while queued is never sent later", async () => {
+  vi.useFakeTimers();
+  const queue: string[] = [];
+  const t: Transport = {
+    send(text) { queue.push(text); return () => { const i = queue.indexOf(text); if (i >= 0) queue.splice(i, 1); }; },
+    onMessage() {}, onState() {}, close() {},
+  };
+  const c = new RpcClient(t, 1000);
+  const p = c.call("session.list", {});
+  const done = expect(p).rejects.toMatchObject({ code: "timeout" });
+  expect(queue.length).toBe(1);
+  vi.advanceTimersByTime(1000);
+  await done;
+  expect(queue.length).toBe(0);
+});

@@ -23,6 +23,9 @@ TOTAL_CHARS = setting("HERZIAN_ATTACH_TOTAL_CHARS", 120000, "Characters of all o
 IMAGE_MAX_PX = setting("HERZIAN_ATTACH_IMAGE_MAX_PX", 1568, "Longest side an attached image is scaled to before the model sees it.")
 IMAGES_MAX = setting("HERZIAN_ATTACH_IMAGES_MAX", 8, "Images of one message the model sees.")
 UPLOAD_MAX_MB = setting("HERZIAN_ATTACH_UPLOAD_MAX_MB", 200, "Largest file the app accepts by paste or drop, in MB.")
+ARTIFACT_MAX_CHARS = setting("HERZIAN_ATTACH_ARTIFACT_MAX_CHARS", 5_000_000,
+                             "Most characters of one attached document kept as an artifact (read in parts).")
+ARCHIVE_LIST_MAX = setting("HERZIAN_ATTACH_ARCHIVE_LIST_MAX", 400, "Entries of an attached zip archive listed in its index.")
 LIST_MAX = setting("HERZIAN_ATTACH_LIST_MAX", 200, "Entries of an attached folder that are listed.")
 
 IMAGE = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".tif", ".tiff", ".ico", ".heic"}
@@ -42,6 +45,8 @@ def kind(path: str) -> str:
     ext = os.path.splitext(path)[1].lower()
     if ext in IMAGE:
         return "image"
+    if ext in (".zip", ".jar", ".whl") and zipfile.is_zipfile(path):
+        return "archive"
     if ext == ".pdf":
         return "pdf"
     if ext in OFFICE:
@@ -103,21 +108,54 @@ def preview(path: str, px: int = 96) -> str:
         return ""
 
 
-def pdf_text(path: str) -> str:
-    from pypdf import PdfReader
-    r = PdfReader(path)
+def _pages_fallback(path: str):
+    """PDF text without pypdf: PyMuPDF when it is there; else the text operators of uncompressed or
+    Flate-compressed content streams (most text PDFs), so a missing library never means an unread PDF."""
+    try:
+        import fitz                                     # PyMuPDF
+        with fitz.open(path) as doc:
+            return [pg.get_text() for pg in doc]
+    except ImportError:
+        pass
+    import zlib
+    raw = open(path, "rb").read()
+    out = []
+    for m in re.finditer(rb"stream\r?\n(.*?)\r?\nendstream", raw, re.S):
+        data = m.group(1)
+        try:
+            data = zlib.decompress(data)
+        except zlib.error:
+            pass
+        bits = re.findall(rb"\((.*?)(?<!\\)\)\s*Tj|\[(.*?)\]\s*TJ", data, re.S)
+        txt = []
+        for tj, arr in bits:
+            if tj:
+                txt.append(tj)
+            else:
+                txt.extend(re.findall(rb"\((.*?)(?<!\\)\)", arr, re.S))
+        if txt:
+            out.append(b" ".join(txt).replace(b"\\(", b"(").replace(b"\\)", b")").decode("latin-1", "replace"))
+    return out
+
+
+def pdf_text(path: str, limit: int | None = None) -> str:
+    try:
+        from pypdf import PdfReader
+        texts = (p.extract_text() or "" for p in PdfReader(path).pages)
+    except ImportError:
+        texts = iter(_pages_fallback(path))
     pages, total = [], 0
-    for i, p in enumerate(r.pages, 1):
-        t = (p.extract_text() or "").strip()
+    for i, t in enumerate(texts, 1):
+        t = (t or "").strip()
         pages.append(f"[page {i}]\n{t}")
         total += len(t)
-        if total > FILE_CHARS:
+        if total > (FILE_CHARS if limit is None else limit):
             break
     text = "\n\n".join(pages)
     return text if text.replace("[page", "").strip() else "(no text layer: the PDF may be scanned images)"
 
 
-def office_text(path: str) -> str:
+def office_text(path: str, limit: int | None = None) -> str:
     """Text of a Word, PowerPoint, Excel or OpenDocument file, read from its XML (no Office needed)."""
     ext = os.path.splitext(path)[1].lower()
     with zipfile.ZipFile(path) as z:
@@ -127,7 +165,7 @@ def office_text(path: str) -> str:
         elif ext == ".pptx":
             parts = sorted((n for n in names if re.match(r"ppt/slides/slide\d+\.xml$", n)), key=lambda n: int(re.findall(r"\d+", n)[-1]))
         elif ext == ".xlsx":
-            return _xlsx(z, names)
+            return _xlsx(z, names, limit)
         else:
             parts = ["content.xml"]
         out = []
@@ -143,7 +181,7 @@ def office_text(path: str) -> str:
         return "\n\n".join(x for x in out if x)
 
 
-def _xlsx(z: zipfile.ZipFile, names: list[str]) -> str:
+def _xlsx(z: zipfile.ZipFile, names: list[str], limit: int | None = None) -> str:
     shared = []
     if "xl/sharedStrings.xml" in names:
         for si in re.findall(r"<si>(.*?)</si>", z.read("xl/sharedStrings.xml").decode("utf-8", "replace"), re.S):
@@ -161,7 +199,7 @@ def _xlsx(z: zipfile.ZipFile, names: list[str]) -> str:
                     val = shared[int(val)]
                 cells.append(_unescape(val))
             rows.append("\t".join(cells))
-            if sum(len(r) for r in rows) > FILE_CHARS:
+            if sum(len(r) for r in rows) > (FILE_CHARS if limit is None else limit):
                 break
         out.append(f"[{os.path.basename(n)[:-4]}]\n" + "\n".join(rows))
     return "\n\n".join(out)
@@ -171,9 +209,41 @@ def _unescape(s: str) -> str:
     return (s.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", '"').replace("&apos;", "'").replace("&amp;", "&"))
 
 
-def digest(paths: list[str], vision: bool = True) -> Digest:
-    """Everything attached, as text the model reads and images it sees."""
-    d, budget = Digest(), TOTAL_CHARS
+def archive_index(path: str) -> str:
+    """A zip's structure instead of its bytes: folders, files with sizes, and the manifests that say what it is."""
+    with zipfile.ZipFile(path) as z:
+        infos = [i for i in z.infolist() if not i.is_dir()]
+        rows = [f"{i.filename}  ({_size(i.file_size)})" for i in infos[:int(ARCHIVE_LIST_MAX)]]
+        more = f"\n… {len(infos) - int(ARCHIVE_LIST_MAX)} more files" if len(infos) > int(ARCHIVE_LIST_MAX) else ""
+        manifests = [i for i in infos if os.path.basename(i.filename).lower() in
+                     ("readme.md", "readme.txt", "readme", "package.json", "pyproject.toml", "cargo.toml", "go.mod",
+                      "requirements.txt", "setup.py", "pom.xml", "build.gradle")][:4]
+        heads = []
+        for i in manifests:
+            try:
+                heads.append(f"[{i.filename}]\n" + z.read(i).decode("utf-8", "replace")[:3000])
+            except Exception:
+                continue
+    exts: dict[str, int] = {}
+    for i in infos:
+        e = os.path.splitext(i.filename)[1].lower() or "(none)"
+        exts[e] = exts.get(e, 0) + 1
+    kinds = ", ".join(f"{k} x{v}" for k, v in sorted(exts.items(), key=lambda kv: -kv[1])[:12])
+    return (f"{len(infos)} files ({kinds}).\n" + "\n".join(rows) + more
+            + ("\n\n" + "\n\n".join(heads) if heads else "")
+            + "\n(Unpack it with run_command or extract_archive into a folder to work on its files.)")
+
+
+def digest(paths: list[str], vision: bool = True, store=None, budget_chars: int | None = None, see=None) -> Digest:
+    """Everything attached, as text the model reads and images it sees.
+
+    `budget_chars`: how much text the message may carry inline (sized to the model's window, artifacts.py);
+    a document bigger than its share becomes an artifact in `store`, read back in parts. `see`: the vision
+    specialist, for a model without vision (an image then arrives as its description, never as nothing)."""
+    total = int(TOTAL_CHARS if budget_chars is None else budget_chars)
+    d, budget = Digest(), total
+    texty = sum(1 for p in paths if os.path.isfile(p) and kind(p) in ("pdf", "document", "text")) or 1
+    share = max(4000, total // texty)
     blocks = []
     for p in paths:
         p = os.path.abspath(os.path.expanduser(p))
@@ -204,18 +274,38 @@ def digest(paths: list[str], vision: bool = True) -> Digest:
                 if vision and len(d.images) < IMAGES_MAX:
                     d.images.append(image_part(p))
                     blocks.append(f"{head}\n(the image is attached below; look at it)")
+                elif see is not None:                  # a model without vision: the vision specialist looks for it
+                    o = see(image_part(p)["image_url"]["url"])
+                    ok = getattr(o, "ok", bool(o))
+                    said = (getattr(o, "value", o) if ok else "") or ""
+                    blocks.append(f"{head}\n" + (f"[described by the vision specialist, because this model cannot see "
+                                                  f"images: {said}]" if said else
+                                                  f"[this image could not be seen: {getattr(o, 'error', '') or 'no vision model answered'}. "
+                                                  f"Do not guess what it shows; say so.]"))
                 else:
-                    blocks.append(f"{head}\n(an image; this model cannot see images here)")
+                    blocks.append(f"{head}\n(an image; this model cannot see images here and no vision specialist is set up)")
                 continue
+            if k == "archive":
+                blocks.append(f"{head}\nIndex of the archive:\n{archive_index(p)}")
+                continue
+            big = store is not None
+            cap = int(ARTIFACT_MAX_CHARS) if big else FILE_CHARS
             if k == "pdf":
-                text = pdf_text(p)
+                text = pdf_text(p, cap)
             elif k == "document":
-                text = office_text(p)
+                text = office_text(p, cap)
             elif k == "text":
                 with open(p, "r", encoding="utf-8", errors="replace") as f:
-                    text = f.read(FILE_CHARS + 1)
+                    text = f.read(cap + 1)
             else:
                 blocks.append(f"{head}\n(a binary file; use your tools if you need to inspect it)")
+                continue
+            if big and len(text) > min(share, max(0, budget)):        # too big to carry: an artifact read in parts
+                a = store.add(name, text, k)
+                h = store.handle(a, min(2500, max(500, budget // 4)))
+                budget -= len(h)
+                d.items[-1]["artifact"] = a.id
+                blocks.append(f"{head}\n{h}")
                 continue
             cut = min(FILE_CHARS, max(0, budget))
             more = len(text) > cut
@@ -225,7 +315,8 @@ def digest(paths: list[str], vision: bool = True) -> Digest:
             lang = os.path.splitext(p)[1].lstrip(".") if k == "text" else ""
             blocks.append(f"{head}\n{fence}{lang}\n{text}\n{fence}" + ("\n(cut here; read the rest with your tools)" if more else ""))
         except Exception as e:
-            blocks.append(f"{head}\n(could not be read: {type(e).__name__}: {e})")
+            blocks.append(f"{head}\n(could not be read here: {type(e).__name__}: {e}. The file exists at the path above; "
+                          f"try your read tools on that exact path, and tell the person plainly if it still cannot be read.)")
     if blocks:
         d.text = "The person attached:\n\n" + "\n\n".join(blocks)
     return d
@@ -266,8 +357,9 @@ _SEEN: dict[str, str] = {}          # image digest -> its description, so an ima
 
 
 def describe_images(messages: list[dict], see=None) -> list[dict]:
-    """The conversation with each image replaced by the vision specialist's description of it (`see`, a data URL to
-    words), for a cortex that cannot see; an image nothing could describe becomes a note saying so."""
+    """The conversation with each image replaced by the vision specialist's description of it (`see`: a data URL to
+    words, or to a specialist Outcome), for a cortex that cannot see. An image nothing could describe becomes an
+    explicit note with the reason, so the model says it could not see it instead of guessing."""
     import hashlib
     out = []
     for m in messages:
@@ -275,28 +367,38 @@ def describe_images(messages: list[dict], see=None) -> list[dict]:
         if not (isinstance(c, list) and any(p.get("type") == "image_url" for p in c)):
             out.append(m)
             continue
-        parts, missed = [], 0
+        parts, missed = [], []
         for p in c:
             if p.get("type") != "image_url":
                 parts.append(p.get("text", "") if p.get("type") == "text" else "")
                 continue
             url = str((p.get("image_url") or {}).get("url") or "")
             key = hashlib.sha1(url.encode()).hexdigest()
-            said = _SEEN.get(key)
+            said, why = _SEEN.get(key), ""
             if said is None and see is not None and url:
                 try:
-                    said = see(url) or ""
-                except Exception:
-                    said = ""
+                    got = see(url)
+                except Exception as e:
+                    got, why = None, f"{type(e).__name__}: {e}"
+                if hasattr(got, "state"):                      # a specialist Outcome: its words, or why there are none
+                    said, why = (got.value if got.ok else None), (got.error or got.state)
+                else:
+                    said = got or None
                 if said:
                     _SEEN[key] = said
+            elif see is None:
+                why = "no vision specialist is set up"
             if said:
                 parts.append(f"[Image, described by the vision specialist because this model cannot see images: {said}]")
             else:
-                missed += 1
+                missed.append(why or "the vision specialist gave no description")
         text = "\n".join(x for x in parts if x)
         if missed:
-            text += f"\n\n({missed} attached image{'s' if missed > 1 else ''} could not be shown: this model cannot see images)"
+            n = len(missed)
+            text += (f"\n\n[{n} attached image{'s' if n > 1 else ''} could not be shown or seen: this model has no vision and the "
+                     f"vision specialist failed ({'; '.join(dict.fromkeys(missed))[:400]}). Do not guess what "
+                     f"{'they show' if n > 1 else 'it shows'}: tell the person you could not see "
+                     f"{'them' if n > 1 else 'it'} and why.]")
         out.append({**m, "content": text})
     return out
 

@@ -30,7 +30,8 @@ VISION_MODEL = setting("HERZIAN_VISION_MODEL", "LFM2-VL-450M-Q8_0.gguf",
                        "GGUF (in models/) the vision specialist loads: a small model that reads screenshots and photos.")
 VISION_MMPROJ = setting("HERZIAN_VISION_MMPROJ", "mmproj-LFM2-VL-450M-Q8_0.gguf", "The vision specialist's image encoder (mmproj GGUF).")
 VISION_PORT = setting("HERZIAN_VISION_PORT", 8083, "Port of the vision specialist server.")
-VISION_CONTEXT = setting("HERZIAN_VISION_CONTEXT", 4096, "Context window of the vision specialist server.")
+VISION_CONTEXT = setting("HERZIAN_VISION_CONTEXT", 8192,
+                         "Context window of the vision specialist server (one slot: an image takes hundreds to thousands of tokens).")
 REASONER_MODEL = setting("HERZIAN_REASONER_MODEL", "LFM2.5-1.2B-Thinking-Q4_K_M.gguf",
                          "GGUF (in models/) the reasoning specialist loads: a small thinking model for second opinions.")
 REASONER_PORT = setting("HERZIAN_REASONER_PORT", 8084, "Port of the reasoning specialist server.")
@@ -65,8 +66,10 @@ def build_command(role: str, exe: str, model: str, ngl: int, api_key: str = "", 
     port, ctx = {"embed": (EMBED_PORT, EMBED_CONTEXT), "vision": (VISION_PORT, VISION_CONTEXT),
                  "reasoner": (REASONER_PORT, REASONER_CONTEXT)}.get(
         role, (SPECIALIST_PORT, SPECIALIST_CONTEXT))
+    # A vision server gets one slot: llama-server splits -c across slots, and an image needs the whole window.
+    slots = "1" if role == "vision" else "2"
     cmd = [exe, "-m", model, "--host", "127.0.0.1", "--port", str(port), "-c", str(ctx), "-ngl", str(ngl),
-           "--parallel", "2", "--alias", os.path.basename(model)]
+           "--parallel", slots, "--alias", os.path.basename(model)]
     if role == "embed":
         cmd += ["--embedding", "--pooling", "last"]
     else:

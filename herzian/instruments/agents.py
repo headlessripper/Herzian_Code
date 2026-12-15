@@ -12,6 +12,7 @@ import os
 import re
 import threading
 import uuid
+from collections.abc import MutableMapping
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field
 
@@ -27,6 +28,41 @@ EMPTY_AGENTS = setting("HERZIAN_EMPTY_AGENTS", 4, "Empty agent slots the person 
 AGENT_SKIP_ON_FAILED_DEP = setting("HERZIAN_AGENT_SKIP_ON_FAILED_DEP", True, "An agent whose dependency failed or stopped is skipped instead of run.")
 AGENT_VERIFY_MERGE = setting("HERZIAN_AGENT_VERIFY_MERGE", True, "Check an agent's change in its worktree (syntax, affected tests) before merging it back.")
 AGENT_REDO_ON_CONFLICT = setting("HERZIAN_AGENT_REDO_ON_CONFLICT", 1, "Times an agent whose change conflicts is re-run on the lead's current files.")
+AGENT_RESULT_CHARS = setting("HERZIAN_AGENT_RESULT_CHARS", 6000, "Characters of one tool result an agent's model reads.")
+AGENT_RETRIES = setting("HERZIAN_AGENT_RETRIES", 1, "Times an agent retries a model call that failed for a passing reason before it gives up.")
+AGENT_WRAP_UP = setting("HERZIAN_AGENT_WRAP_UP", True, "An agent out of steps is asked for its report (partial) instead of failing with nothing.")
+
+# The lead's cognitive callbacks an agent may use: reading skills and knowledge. Never the ones that change the
+# lead's own record or deploy more agents (note_decision, deploy_agent, start_job ...).
+AGENT_HOOKS = ("use_skill", "read_skill_file", "hardware", "recall", "knowledge", "code_search")
+
+
+class ScopedBackground(MutableMapping):
+    """An agent's view of the session's background processes: its own names, stored in the shared registry under
+    "<run id>/<name>" so the Tasks pane still sees and stops them, and never colliding with the lead's."""
+
+    def __init__(self, parent: dict, prefix: str):
+        self.parent, self.prefix = parent, prefix
+
+    def __getitem__(self, k):
+        return self.parent[self.prefix + k]
+
+    def __setitem__(self, k, v):
+        self.parent[self.prefix + k] = v
+
+    def __delitem__(self, k):
+        del self.parent[self.prefix + k]
+
+    def __iter__(self):
+        return (k[len(self.prefix):] for k in list(self.parent) if k.startswith(self.prefix))
+
+    def __len__(self):
+        return sum(1 for k in list(self.parent) if k.startswith(self.prefix))
+
+    def stop_all(self) -> None:
+        from .procs import kill_tree
+        for k in list(self):
+            kill_tree(self.pop(k, None))
 
 READ = ["read_file", "list_files", "glob", "grep", "outline", "find_symbol", "find_references", "read_readme", "tree"]
 EDIT = READ + ["write_file", "edit_file", "make_dir", "move_path"]
@@ -80,11 +116,53 @@ def empty_agents(n: int = EMPTY_AGENTS) -> list[AgentProfile]:
 
 
 @dataclass
+class Contract:
+    """What an agent owes: its deliverable, when it counts as done, its budget, and how it reports."""
+    objective: str
+    deliverable: str = "report"        # report | change
+    done_when: list = field(default_factory=list)
+    max_steps: int = AGENT_MAX_STEPS
+
+    def render(self) -> str:
+        crit = "".join(f"\n- {c}" for c in self.done_when) or "\n- the objective is met, and you checked it"
+        what = ("a change to the files (made with your tools, and checked)" if self.deliverable == "change"
+                else "a report of what you found, with the evidence (files, lines, commands and their output)")
+        return (f"Your contract. Deliverable: {what}. Done when:{crit}\nBudget: {self.max_steps} steps. Work until it is "
+                "met, then reply WITHOUT a tool call, ending with these lines:\nRESULT: done | partial | blocked\n"
+                "CHANGED: the files you changed (or none)\nEVIDENCE: what you ran or read that shows it\nLEFT: anything not done")
+
+    def to_dict(self) -> dict:
+        return {"objective": self.objective[:400], "deliverable": self.deliverable, "doneWhen": list(self.done_when),
+                "maxSteps": self.max_steps}
+
+
+def contract_for(profile: "AgentProfile", objective: str) -> Contract:
+    edits = any(t in profile.tools for t in ("write_file", "edit_file", "append_file", "move_path"))
+    done = []
+    m = re.search(r"(?is)(?:done when|acceptance|criteria)\s*:\s*(.+)", objective)
+    if m:
+        done = [x.strip(" -*") for x in re.split(r"\n|;", m.group(1)) if x.strip(" -*")][:8]
+    wants_change = edits and bool(re.search(r"(?i)\b(?:fix|implement|add|write|create|change|update|refactor|rename|"
+                                            r"remove|delete|migrate|build|make)\b", objective))
+    return Contract(objective, "change" if wants_change else "report", done, profile.max_steps)
+
+
+def parse_report(text: str) -> dict:
+    """The RESULT / CHANGED / EVIDENCE / LEFT lines of an agent's final reply."""
+    out = {}
+    for key in ("RESULT", "CHANGED", "EVIDENCE", "LEFT"):
+        m = re.search(rf"(?im)^\s*\**{key}\**\s*:\s*(.+)$", text or "")
+        if m:
+            out[key.lower()] = m.group(1).strip()
+    return out
+
+
+@dataclass
 class AgentRun:
     id: str
     profile: AgentProfile
     objective: str
-    state: str = "running"             # running | done | failed | stopped | skipped
+    state: str = "running"             # running | done | partial | failed | stopped | skipped
     step: int = 0
     result: str = ""
     usage: Usage = field(default_factory=Usage)
@@ -96,6 +174,11 @@ class AgentRun:
     after: list = field(default_factory=list)      # run ids it waited for
     verified: str = ""                 # what the check of its change found before merging
     redo: int = 0                      # times it was re-run after a conflict
+    contract: dict = field(default_factory=dict)
+    report: dict = field(default_factory=dict)     # RESULT / CHANGED / EVIDENCE / LEFT of its final reply
+    why: str = ""                      # why it ended as it did (a failed contract check, the model's error ...)
+    started: float = 0.0
+    ended: float = 0.0
 
 
 # Claude Code tool names (in plugin agents) -> Alpha's
@@ -118,37 +201,106 @@ def tools_from(names: list[str]) -> list[str]:
 
 def run_agent(profile: AgentProfile, objective: str, cortex: Cortex, ctx: ToolContext,
               run: AgentRun | None = None, stop: threading.Event | None = None, on_step=None) -> AgentRun:
-    """One agent working one objective: cortex + its allowed tools, until it answers."""
+    """One agent working one objective under a contract: cortex + its allowed tools, its context kept inside the
+    window, repeated reads served from memory, a strategy change when it stalls; "done" only when the contract's
+    deliverable is there (a change agent that changed nothing did not finish), and a report even when out of steps."""
+    import time as _t
+    from ..core.context import ContextKeeper
+    from ..core.progress import ProgressEngine
+    from .cortex import CortexError
+    from .tools import tool_ok
     run = run or AgentRun("ag-" + uuid.uuid4().hex[:8], profile, objective)
+    run.started = run.started or _t.time()
     tick = on_step or (lambda r: None)
     box = ToolBox(ctx, allowed=profile.tools)
-    msgs = [{"role": "system", "content": profile.prompt + "\nWhen you are done, reply with your findings "
-             "or what you changed, without a tool call."}, {"role": "user", "content": objective}]
+    con = contract_for(profile, objective)
+    run.contract = con.to_dict()
+    msgs = [{"role": "system", "content": profile.prompt + "\n\n" + con.render()}, {"role": "user", "content": objective}]
+    try:
+        keeper = ContextKeeper(int(cortex.context_window()))
+    except Exception:
+        keeper = ContextKeeper(32768)
+    prog = ProgressEngine()
+    ran_cmd = False
+
+    def ask(tools):
+        for attempt in range(1 + int(AGENT_RETRIES)):
+            try:
+                keeper.fit(msgs, lambda: "Actions so far: " + "; ".join(run.log[-30:]))
+                return cortex.chat(msgs, tools, max_tokens=keeper.reply_budget(msgs, 0))
+            except CortexError as e:                  # unreachable for a moment: wait and try again; a refusal is final
+                if not getattr(e, "down", False) or attempt >= int(AGENT_RETRIES):
+                    raise
+                _t.sleep(1.5 * (attempt + 1))
+
+    def finish(text: str) -> AgentRun:
+        run.result = text or ""
+        run.report = parse_report(run.result)
+        verdict = run.report.get("result", "").lower()
+        changed = bool(ctx.ws.changes()) or ran_cmd
+        if verdict.startswith("blocked"):
+            run.state, run.why = "failed", "the agent reported it was blocked: " + (run.report.get("left") or "")[:200]
+        elif con.deliverable == "change" and not changed:
+            run.state, run.why = "failed", "its contract asked for a change and it changed no file"
+        elif not run.result.strip():
+            run.state, run.why = "failed", "it ended without a report"
+        elif verdict.startswith("partial"):
+            run.state, run.why = "partial", (run.report.get("left") or "work left")[:200]
+        else:
+            run.state = "done"
+        return run
+
     try:
         while run.step < profile.max_steps:
             if stop is not None and stop.is_set():
                 run.state = "stopped"
                 return run
-            reply = cortex.chat(msgs, box.specs())
+            reply = ask(box.specs())
             run.usage.add(reply.usage)
             run.step += 1
             run.last = (reply.content or "")[-300:]
             tick(run)
             if not reply.tool_calls:
-                run.result, run.state = reply.content, "done"
+                finish(reply.content or "")
                 tick(run)
                 return run
             msgs.append({"role": "assistant", "content": reply.content, "tool_calls": [
                 {"id": c.id, "type": "function", "function": {"name": c.name, "arguments": _json(c.arguments)}}
                 for c in reply.tool_calls]})
             for c in reply.tool_calls:
-                out = box.dispatch(c)
+                again = prog.before(c.name, c.arguments)
+                out = again if again is not None else box.dispatch(c)
+                ok = tool_ok(out)
+                ran_cmd = ran_cmd or (ok and c.name in ("run_command", "make_target", "npm_run"))
+                out = str(out) + prog.after(c.name, c.arguments, str(out), ok, repeated=again is not None)
                 run.log.append(f"{c.name} {str(c.arguments.get('path') or c.arguments.get('command') or '')[:80]}".strip())
-                msgs.append({"role": "tool", "tool_call_id": c.id, "content": out if len(out) <= 6000 else out[:6000] + "\n[... cut]"})
+                if stop is not None and stop.is_set():
+                    run.state = "stopped"
+                    return run
+                cap = int(AGENT_RESULT_CHARS)
+                msgs.append({"role": "tool", "tool_call_id": c.id, "content": out if len(out) <= cap else out[:cap] + "\n[... cut]"})
+            level, why = prog.check()
+            if level == 1:
+                msgs.append({"role": "user", "content": why})
+            elif level == 2:
+                run.why = why
+                break
             tick(run)
-        run.result, run.state = "ran out of steps", "failed"
+        if AGENT_WRAP_UP and not (stop is not None and stop.is_set()):
+            msgs.append({"role": "user", "content": "You are out of steps. Do not call tools. Report now: what you did, "
+                         "what you found, what is left, ending with the RESULT / CHANGED / EVIDENCE / LEFT lines "
+                         "(RESULT: partial unless it is all done)."})
+            reply = ask(None)
+            run.usage.add(reply.usage)
+            finish(reply.content or "")
+            if run.state == "done":                       # out of steps: never more than partial
+                run.state = "partial"
+            run.why = run.why or "ran out of steps"
+        else:
+            run.result, run.state = "ran out of steps", "failed"
     except Exception as e:                     # an agent failing is an observation, not a crash
-        run.result, run.state = f"failed: {e}", "failed"
+        run.result, run.state, run.why = f"failed: {e}", "failed", f"{type(e).__name__}: {e}"[:300]
+    run.ended = _t.time()
     tick(run)
     return run
 
@@ -216,6 +368,7 @@ class SubagentPool:
         self._stops: dict[str, threading.Event] = {}
         self._futs: dict[str, Future] = {}
         self._merge = threading.Lock()                    # merges into the lead's files happen one at a time
+        self._inplace = threading.Lock()                  # editing agents without a worktree take turns, never overlap
         self.record = record
         self.on_finish = on_finish                        # on_finish(run): the lead learns how it went
 
@@ -253,6 +406,8 @@ class SubagentPool:
             except Exception:
                 pass
         bad = [a for a in run.after if self.runs.get(a) and self.runs[a].state in ("failed", "stopped", "skipped")]
+        import time as _t
+        run.started = _t.time()
         if bad and AGENT_SKIP_ON_FAILED_DEP:
             run.state, run.result = "skipped", f"skipped: {', '.join(bad)} did not finish, so its result is missing"
         else:
@@ -266,8 +421,9 @@ class SubagentPool:
                          "since; do the job again on them.")
                 run.state = "running"
                 self._work(prof, again, cortex, ctx, run, stop, on_step)
-        if self.record is not None and run.state in ("done", "failed"):
+        if self.record is not None and run.state in ("done", "partial", "failed"):
             self.record.add(prof.id, objective, run.state == "done" and not run.merge.startswith(("conflict", "held")))
+        run.ended = run.ended or __import__("time").time()
         if self.on_finish:
             try:
                 self.on_finish(run)
@@ -280,30 +436,42 @@ class SubagentPool:
     def _work(self, prof, objective, cortex, ctx, run, stop, on_step) -> None:
         from . import worktrees as W
         from .tools import Workspace
-        edits = any(t in prof.tools for t in ("write_file", "edit_file", "move_path", "make_dir"))
+        from .permissions import Folder
+        edits = any(t in prof.tools for t in ("write_file", "edit_file", "move_path", "make_dir", "append_file",
+                                               "copy_path", "run_command"))
         root = str(ctx.ws.root)
         ws, base = ctx.ws, ""
         if edits and W.AGENT_WORKTREES and W.is_repo(root):
             try:
                 path, base = W.make(root, run.id + (f"-r{run.redo}" if run.redo else ""))
                 ws, run.worktree = Workspace(path), path
-            except Exception as e:                        # no isolation possible: work in place, and say so
-                run.log.append(f"(no worktree: {e})")
-        # Its own context: its own workspace, test runs and hooks, so its work never counts as the lead's (background
-        # processes stay shared so the Tasks pane can see and stop them).
-        own = ToolContext(ws, ctx.gate, ctx.ask, hooks=dict(ctx.hooks), background=ctx.background)
+            except Exception as e:                        # no isolation: it takes its turn in place (below)
+                run.log.append(f"(no worktree: {e}; working in place, one editing agent at a time)")
+        # Everything of its own: a gate (the worktree is granted there, never on the lead's gate; the lead's folders
+        # are readable only), the hooks that only read, a scoped view of background processes, and its stop event,
+        # which kills the command it is running.
+        lead = getattr(ctx.gate, "folders", [])
         if run.worktree:
-            from .permissions import Folder
-            try:
-                ctx.gate.folders.append(Folder(run.worktree, "run"))
-            except Exception:
-                pass
-        run_agent(prof, objective, cortex, own, run, stop, on_step)
+            gate = ctx.gate.fork([Folder(run.worktree, "run")] + [Folder(f.path, "read") for f in lead], [run.worktree])
+        else:
+            gate = ctx.gate.fork()
+        bg = ScopedBackground(ctx.background, run.id + "/")
+        own = ToolContext(ws, gate, ctx.ask, hooks={k: v for k, v in ctx.hooks.items() if k in AGENT_HOOKS},
+                          background=bg, cancel=stop)
+        shared = edits and not run.worktree
+        if shared:
+            self._inplace.acquire()
+        try:
+            run_agent(prof, objective, cortex, own, run, stop, on_step)
+        finally:
+            bg.stop_all()                                 # an agent's servers never outlive it
+            if shared:
+                self._inplace.release()
         if not run.worktree:
             return
         try:
             changed = W.changed(run.worktree, base)
-            if changed and AGENT_VERIFY_MERGE and run.state == "done":
+            if changed and AGENT_VERIFY_MERGE and run.state in ("done", "partial"):
                 v = _check(ws, changed)
                 run.verified = v.render() if v is not None else ""
                 if v is not None and not v.ok:            # a broken deliverable never reaches the lead's files
@@ -335,8 +503,11 @@ class SubagentPool:
     def graph(self) -> list[dict]:
         """The task graph: every run with what it waits for, its state, its check and how its change came back."""
         return [{"id": r.id, "agent": r.profile.id, "role": r.profile.role, "objective": r.objective[:200],
-                 "state": r.state, "after": list(r.after), "step": r.step, "verified": r.verified, "merge": r.merge,
-                 "redo": r.redo, "result": (r.result or "")[:600]} for r in self.runs.values()]
+                 "state": r.state, "after": list(r.after), "step": r.step, "maxSteps": r.profile.max_steps,
+                 "verified": r.verified, "merge": r.merge, "redo": r.redo, "result": (r.result or "")[:600],
+                 "contract": r.contract, "report": r.report, "why": r.why, "worktree": r.worktree,
+                 "tokens": r.usage.total, "started": r.started, "ended": r.ended, "log": list(r.log[-8:])}
+                for r in self.runs.values()]
 
     def stop(self, run_id: str) -> None:
         if run_id in self._stops:

@@ -13,6 +13,7 @@ import { MissionBar } from "./MissionBar";
 import { canLand, RED_NOTE, testsRed } from "./landing";
 import { isWork } from "./style";
 import { useVoiceReplies } from "@/voice/useVoiceReplies";
+import { pickFolder } from "@/native/tauri";
 
 export function SessionView({ id }: { id: string }) {
   const c = useBackend();
@@ -24,7 +25,15 @@ export function SessionView({ id }: { id: string }) {
   const [landing, setLanding] = useState(false);
   const [scrolled, setScrolled] = useState(false);              // the chat is scrolled: the mission folds to one line
   const [folded, setFolded] = useState<boolean | null>(null);   // folded or unfolded by hand overrides the scroll
+  const [folderErr, setFolderErr] = useState<string | null>(null);
   if (!s) return <div className="placeholder">Opening the session&hellip;</div>;
+  const chooseFolder = async () => {
+    setFolderErr(null);
+    const p = await pickFolder();
+    if (!p) return;
+    try { await c.call("session.setProject", { id, project: p }); }
+    catch (e) { setFolderErr(e instanceof Error ? e.message : String(e)); }
+  };
   const done = s.summary.status === "review" || s.summary.status === "done";
   const work = isWork(s);
 
@@ -51,7 +60,14 @@ export function SessionView({ id }: { id: string }) {
           {work && <MissionBar sessionId={id} m={s.mission} done={done} onOpen={() => setRecord(r => !r)}
             compact={folded ?? scrolled} onFold={setFolded} />}
           <Conversation session={s} footer={doneActions} onScrolled={setScrolled} />
-          <Composer sessionId={id} mode={s.mode} placeholder={work ? undefined : "Talk with Herzian, ask about your project, or ask it to do something"} />
+          {s.summary.scratch && (
+            <div className="row wrap muted" role="note" style={{ gap: 8, fontSize: 12.5, padding: "4px 28px" }}>
+              <Icon name="folder" size={14} /> No folder chosen: just talk, or let Herzian make what it needs in a scratch folder.
+              <button type="button" className="linkish" onClick={() => void chooseFolder()}>Choose a folder to work in</button>
+              {folderErr && <span className="tag r" role="alert" style={{ whiteSpace: "normal" }}>{folderErr}</span>}
+            </div>
+          )}
+          <Composer sessionId={id} mode={s.mode} placeholder={work ? undefined : "Talk with Herzian, ask anything, or ask it to do something"} />
           {record && <JobRecord record={s.record} onClose={() => setRecord(false)} />}
         </main>
         {work && <Dock sessionId={id} />}

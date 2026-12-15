@@ -19,6 +19,8 @@ export interface SessionSummary {
   id: string; title: string; project: string; status: SessionStatus;
   pinned: boolean; archived: boolean; updatedAt: string; elapsed: string;
   group: "Today" | "This week" | "Older"; detail?: string;
+  /** Started without a folder: it works in a scratch folder of its own until one is picked (session.setProject). */
+  scratch?: boolean;
 }
 
 export interface Proposal { id: string; title: string; why: string; project: string }
@@ -38,6 +40,23 @@ export interface Mission {
   costUsd: number; minutes: number; maxMinutes: number;
   cortex: CortexRef;
   counts: { decisions: number; constraints: number; specialists: number };
+  /** The intelligence runtime's state for this job (herzian/server/session.py mission()). */
+  runtime?: MissionRuntime;
+  /** Measured spend of the current run (herzian/server/session.py telemetry()). */
+  telemetry?: {
+    promptTokens: number; completionTokens: number; modelCalls: number; toolCalls: number; toolErrors: number;
+    specialistCalls: number; agents: number; tokensAllRuns: number; costUsd: number;
+  };
+}
+
+export interface MissionRuntime {
+  phase?: "understand" | "plan" | "act" | "verify" | "complete" | "";
+  progress?: { version: number; stale: number; warnings: number; repeats: number; semantic: number; steps: number };
+  memory?: { recalls: number; hits: number; writes: number; ms: number };
+  skills?: { active: string[]; used: string[]; enforced: string[] };
+  context?: { window: number; compactions: number; forced: number };
+  artifacts?: { id: string; name: string; chars: number; parts: number }[];
+  specialists?: { live: SpecialistJob[]; slots?: Record<string, { busy: number; slots: number }> };
 }
 
 export type RecordKind = "constraint" | "decision" | "failure" | "procedure" | "investigation";
@@ -118,6 +137,10 @@ export interface Agent {
   after?: string[]; verified?: string; merge?: string; redo?: number;
   /** A profile's record: [done, total] jobs. */
   record?: [number, number];
+  /** Live runs: what it owes, what it reported, how it really ended (done | partial | failed ...) and why. */
+  contract?: { objective: string; deliverable: "change" | "report"; doneWhen: string[]; maxSteps: number };
+  report?: { result?: string; changed?: string; evidence?: string; left?: string };
+  task?: string; why?: string; tokens?: number;
 }
 export interface AgentProfileDef { id?: string; role: string; description: string; tools: string[]; maxSteps?: number; cortex?: string; prompt?: string; kind?: string }
 export type SharedEntry = RecordEntry & { writtenBy: string; readBy: string[] };
@@ -130,6 +153,24 @@ export interface ToolNode {
   history: { version: string; date: string; note: string }[]; createdBy?: string; helped: string[]; note?: string;
   /** The family it belongs to (files, git, tests, web...), or the MCP server's name. */
   group?: string; core?: boolean;
+}
+
+export type ToolBoardState = "installed" | "connected" | "available" | "exposed" | "executing";
+export interface ToolBoardRow {
+  id: string; name: string; kind: ToolNode["kind"]; group: string; state: ToolBoardState;
+  installed: boolean; connected: boolean; authorized: boolean; available: boolean; exposed: boolean; executing: number;
+}
+
+export type SpecialistState = "queued" | "loading" | "running" | "waiting_for_resources" | "completed" | "failed" | "cancelled";
+export interface SpecialistJob {
+  id: string; role: string; mandatory: boolean; state: SpecialistState; backend: string; error: string;
+  queued_at: number; started_at: number; ended_at: number; waited_s: number; tries: number;
+}
+export interface SpecialistMonitor {
+  live: SpecialistJob[]; recent: SpecialistJob[];
+  byRole: Record<string, { completed: number; failed: number; cancelled: number; lastError: string }>;
+  errors: Record<string, string>;
+  slots?: Record<string, { busy: number; slots: number }>;
 }
 
 export type MemKind = "person" | "fact" | "decision" | "procedure" | "project" | "episode";
@@ -199,6 +240,8 @@ export interface RunSettings {
 export interface LocalModel {
   path: string; file: string; name: string; folder: string; sizeMb: number; arch: string; params: string; quant: string;
   layers: number; trainedContext: number; experts: number; vision: boolean; own: boolean; kvMbPer1k: number; settings: RunSettings;
+  /** Its image encoder (mmproj), or that it is a vision model whose encoder is not on this computer. */
+  mmproj?: string; visionMissing?: boolean;
 }
 export interface RunStatus {
   state: "stopped" | "loading" | "running" | "stopping" | "error"; model?: string; name?: string; port?: number; url?: string;
@@ -206,6 +249,10 @@ export interface RunStatus {
   /** The chat-template plan the model runs with, which attempt it is, and how its check went. */
   template?: TemplatePlan | null; templateTry?: number;
   templateCheck?: { ok: boolean | null; chat?: boolean | null; tool?: boolean | null; leak?: string; error?: string } | null;
+  /** The running model's image encoder and whether it passed the image check (null: not checked yet). */
+  mmproj?: string; vision?: boolean | null; visionCheck?: string;
+  /** The llama.cpp engine the model runs on. */
+  engine?: EngineKind | ""; enginePath?: string;
 }
 export interface TemplatePlan {
   family: string; source: "embedded" | "builtin" | "file"; template: string; tool_mode: "native" | "prompted";
@@ -222,8 +269,28 @@ export interface ModelDownload {
   /** MB per second while running, and seconds left (null while unknown). */
   speedMbS?: number; etaS?: number | null;
 }
+/** The backend's own version and its self-update (herzian/server/selfupdate.py). */
+export interface BackendUpdateStatus {
+  version: string; mode: "packaged" | "git" | "source"; repo: string; latest: string; notes: string; available: boolean;
+  checked: number; error: string; staged: string; restartNeeded: boolean;
+  progress: { state: "idle" | "checking" | "downloading" | "installing" | "ready" | "error"; file?: string; doneMb?: number; totalMb?: number; error?: string; version?: string; note?: string };
+}
+export type EngineKind = "cuda" | "cpu" | "vulkan" | "rocm";
+/** One llama.cpp engine: installed or offered for this computer, and whether a newer build is out. */
+export interface EngineRow {
+  kind: EngineKind; label: string; installed: boolean; path: string; version: string; build: number | null;
+  latest: string; latestBuild: number | null; updateAvailable: boolean;
+  /** Installed by default here; the one the automatic choice runs now; the one the loaded model runs on. */
+  default: boolean; active: boolean; running: boolean; failedAt?: number;
+}
 export interface ModelsOverview {
-  engine: { found: boolean; path: string; version: string; backend: "cuda" | "vulkan" | "cpu" };
+  engine: {
+    found: boolean; path: string; version: string; backend: EngineKind;
+    engines?: EngineRow[]; pref?: EngineKind | "auto"; hardware?: string; checked?: number; checkError?: string; updateAvailable?: boolean;
+    /** llama.cpp build number, the oldest Herzian runs without warning, and an engine update in progress. */
+    build?: number | null; minBuild?: number; old?: boolean;
+    update?: { state: "idle" | "checking" | "downloading" | "unpacking" | "done" | "error"; kind?: EngineKind; file?: string; doneMb?: number; totalMb?: number; error?: string; path?: string; version?: string; already?: boolean };
+  };
   folders: ModelFolder[]; models: LocalModel[]; status: RunStatus; downloads: ModelDownload[];
   gpus: SystemInfo["gpus"]; memory: SystemInfo["memory"];
 }

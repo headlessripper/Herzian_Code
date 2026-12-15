@@ -22,6 +22,38 @@ PORT = setting("HERZIAN_PORT", 7841, "Port the Herzian Code sidecar listens on."
 WORKERS = setting("HERZIAN_RPC_WORKERS", 64, "Threads the sidecar answers calls on at once (each call gets its own).")
 FIRST_RUN_NOTICE_S = setting("HERZIAN_FIRST_RUN_NOTICE_S", 5.0, "Seconds the boot screen shows why a first-run model download failed before booting on.")
 MAX_MESSAGE_MB = setting("HERZIAN_RPC_MAX_MB", 300, "Largest message the sidecar takes, in MB (a pasted or dropped file travels as one).")
+RPC_ORIGINS = setting("HERZIAN_RPC_ORIGINS", "tauri://localhost,http://tauri.localhost,https://tauri.localhost,http://localhost:1430,http://127.0.0.1:1430",
+                      "Comma-separated browser origins allowed to open the sidecar socket (the desktop app's webview and its dev server). "
+                      "Connections without an Origin header (native clients) are allowed; any other web page is refused.")
+RPC_TOKEN = setting("HERZIAN_RPC_TOKEN", "", "Shared secret a client must send as ?token=... (required when HERZIAN_HOST is not a loopback address).")
+
+LOOPBACK_HOSTS = ("127.0.0.1", "localhost", "::1")
+
+
+def origin_ok(origin: str | None) -> bool:
+    """A browser page may open the socket only from the desktop app's own origins: a site the person happens to
+    visit must never reach a local process that can edit files and start programs."""
+    if not origin:
+        return True
+    allowed = {o.strip().rstrip("/").lower() for o in str(RPC_ORIGINS).split(",") if o.strip()}
+    return origin.strip().rstrip("/").lower() in allowed
+
+
+def token_ok(path: str, need: str) -> bool:
+    if not need:
+        return True
+    import hmac
+    from urllib.parse import parse_qs, urlparse
+    got = (parse_qs(urlparse(path or "").query).get("token") or [""])[0]
+    return hmac.compare_digest(got.encode(), need.encode())
+
+
+def _request_of(ws):
+    """(path, Origin header) across websockets versions."""
+    req = getattr(ws, "request", None)
+    if req is not None:
+        return getattr(req, "path", "") or "", req.headers.get("Origin")
+    return getattr(ws, "path", "") or "", (getattr(ws, "request_headers", None) or {}).get("Origin")
 
 log = logging.getLogger("alpha.code.server")
 
@@ -67,11 +99,17 @@ class Hub:
             pass
 
 
-async def _handle(ws, hub: Hub) -> None:
-    hub.conns[ws] = {"app": False, "sessions": set()}
-    pending: set[asyncio.Task] = set()
+async def _handle(ws, hub: Hub, token: str = "") -> None:
     from .. import logbook
     peer = ":".join(str(x) for x in (getattr(ws, "remote_address", None) or ("?",))[:2])
+    path, origin = _request_of(ws)
+    if not origin_ok(origin) or not token_ok(path, token):
+        logbook.add("network", f"WS     refused app connection from {peer} (origin {origin or '-'})")
+        log.warning("refused a connection from %s (origin %s)", peer, origin)
+        await ws.close(code=1008, reason="not allowed")
+        return
+    hub.conns[ws] = {"app": False, "sessions": set()}
+    pending: set[asyncio.Task] = set()
     logbook.add("network", f"WS     open    app connection from {peer}")
     try:
         async for raw in ws:
@@ -153,7 +191,11 @@ async def serve_async(host: str = HOST, port: int = PORT, backend=None, ready=No
         b._emit = hub.emit
         return b
 
-    async with websockets.serve(lambda ws: _handle(ws, hub), host, port, max_size=MAX_MESSAGE_MB * 2 ** 20):
+    token = str(RPC_TOKEN or "")
+    if str(host).strip().lower() not in LOOPBACK_HOSTS and not token:
+        raise SystemExit(f"refusing to listen on {host}: the sidecar can edit files and run programs; set HERZIAN_RPC_TOKEN "
+                         "to a long random secret to listen beyond this computer")
+    async with websockets.serve(lambda ws, *_: _handle(ws, hub, token), host, port, max_size=MAX_MESSAGE_MB * 2 ** 20):
         log.info("Herzian Code listening on ws://%s:%s", host, port)
         print(f"Herzian Code listening on ws://{host}:{port}", flush=True)
         if ready is not None:

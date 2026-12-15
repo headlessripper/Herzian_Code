@@ -142,7 +142,7 @@ describe("models page", () => {
     const role = await screen.findByRole("region", { name: "Role summarize" });
     expect(role.textContent).toContain("Summarize");
     expect(role.textContent).toContain("specialist");
-    expect(within(role).getByLabelText("Tries, in order").textContent).toContain("Chat specialistThe cortexBuilt-in rules");
+    expect(within(role).getByLabelText("Tries, in order").textContent).toContain("Chat specialistMain modelBuilt-in rules");
     expect(within(role).getByRole("table").textContent).toContain("81%");
     expect(screen.getByRole("region", { name: "Role review" }).textContent).toContain("Not available yet");
   });

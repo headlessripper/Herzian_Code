@@ -1,4 +1,4 @@
-import type { GpuStatus, PermissionsStatus, AgentGraph, BootStatus, AgentProfileDef, AttachmentInfo, BgTask, Connector, CortexRef, DevConfig, DevKey, DevRequest, DevStatus, Download, EnvItem, FileChange, HfCard, HfFile, HfRepo, HfSort, Identity, Profile, ProfilePatch, MemGraph, MemNode, MindState, ModelDownload, ModelFolder, ModelTemplateInfo, RouteRequest, RouteResult, RouterStatus, MarketPlugin, ModelsOverview, PermissionChoice, PermissionMode, PluginView, PrState, ProviderModel, ProjectInfo, Proposal, RecordEntry, RunEstimate, RunSettings, RunStatus, Session, SessionStyle, SessionSummary, SettingValue, Settings, SideMessage, SkillInfo, SleepReport, SystemInfo, TermEntry, ToolNode, VoiceStatus, WhyStep } from "./types";
+import type { GpuStatus, PermissionsStatus, AgentGraph, BootStatus, AgentProfileDef, AttachmentInfo, BgTask, Connector, CortexRef, DevConfig, DevKey, DevRequest, DevStatus, Download, EnvItem, FileChange, HfCard, HfFile, HfRepo, HfSort, Identity, Profile, ProfilePatch, MemGraph, MemNode, MindState, ModelDownload, ModelFolder, ModelTemplateInfo, RouteRequest, RouteResult, RouterStatus, MarketPlugin, ModelsOverview, PermissionChoice, PermissionMode, PluginView, PrState, ProviderModel, ProjectInfo, Proposal, RecordEntry, RunEstimate, RunSettings, RunStatus, Session, SessionStyle, SessionSummary, SettingValue, Settings, SideMessage, SkillInfo, SleepReport, SystemInfo, TermEntry, ToolNode, ToolBoardRow, SpecialistMonitor, VoiceStatus, WhyStep, EngineKind, BackendUpdateStatus } from "./types";
 
 export type Empty = Record<string, never>;
 
@@ -6,6 +6,10 @@ export type Empty = Record<string, never>;
 export interface Methods {
   /** Whether Alpha has finished booting (the sidecar answers this, and nothing else, while it loads). */
   "app.status": [Empty, BootStatus];
+  "app.updateStatus": [Empty, BackendUpdateStatus];
+  "app.updateCheck": [Empty, BackendUpdateStatus];
+  "app.update": [Empty, { ok: boolean; started?: boolean; note?: string }];
+  "app.updateRollback": [Empty, BackendUpdateStatus];
   /** Voice (OpenVox): what is ready, its voices; prepare downloads the models once; speak streams voice.audio events. */
   /** The GPU broker: which helper models run on the GPU and why; hint says one will be used soon. */
   "gpu.status": [Empty, GpuStatus];
@@ -31,6 +35,7 @@ export interface Methods {
   "session.pause": [{ id: string }, Empty];
   "session.resume": [{ id: string }, Empty];
   "session.setMode": [{ id: string; mode: PermissionMode }, Empty];
+  "session.setProject": [{ id: string; project: string }, SessionSummary];
   "session.setStyle": [{ id: string; style: SessionStyle }, Empty];
   "proposal.accept": [{ id: string }, { sessionId: string }];
   "proposal.dismiss": [{ id: string }, Empty];
@@ -72,6 +77,8 @@ export interface Methods {
   "agents.delete": [{ id: string }, Empty];
   "tools.list": [Empty, ToolNode[]];
   "tools.review": [{ toolId: string; verdict: "approve" | "reject" }, Empty];
+  /** Every tool's state: installed, connected, authorized, available, exposed (in a running job), executing. */
+  "tools.board": [Empty, ToolBoardRow[]];
   "memory.graph": [{ scope: "me" | "session" | "all"; sessionId?: string; at?: string }, MemGraph];
   "memory.why": [{ nodeId: string }, WhyStep[]];
   "memory.correct": [{ nodeId: string; text: string }, MemNode];
@@ -102,6 +109,14 @@ export interface Methods {
   "models.download": [{ repo: string; file: string }, ModelDownload];
   "models.cancel": [{ id: string }, ModelDownload];
   "models.delete": [{ path: string }, Empty];
+  /** Install a newer llama.cpp build (only when the person asks). */
+  "models.engineUpdate": [{ tag?: string; kind?: EngineKind }, { ok: boolean; started?: boolean; backend?: string; kinds?: EngineKind[]; note?: string }];
+  "models.engineCheck": [Empty, ModelsOverview["engine"]];
+  "models.enginePref": [{ pref: EngineKind | "auto" }, ModelsOverview["engine"]];
+  /** Pair, fetch and smoke-test the vision projector (mmproj) for a model. */
+  "models.vision": [{ path: string }, { ok: boolean; note: string }];
+  /** Specialist jobs (vision, summaries, embeddings): queued, loading, running, waiting, done, failed. */
+  "specialists.jobs": [Empty, SpecialistMonitor];
   "env.list": [Empty, { file: string; items: EnvItem[] }];
   "dev.status": [Empty, DevStatus];
   "dev.configure": [{ patch: Partial<DevConfig> }, DevStatus];

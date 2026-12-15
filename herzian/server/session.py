@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import threading
 import time
 import traceback
@@ -27,6 +28,8 @@ LIVE_FLUSH_MS = setting("HERZIAN_LIVE_FLUSH_MS", 60, "How often (ms) a reply bei
 SESSION_MAX_STEPS = setting("HERZIAN_SESSION_MAX_STEPS", 200, "Model calls one job may make before it pauses and says so.")
 SESSION_BUDGET_TOKENS = setting("HERZIAN_SESSION_BUDGET_TOKENS", 2000000, "Tokens one job may spend before it pauses and says so.")
 SESSION_MAX_MINUTES = setting("HERZIAN_SESSION_MAX_MINUTES", 240, "Minutes one job may run before it pauses and says so.")
+COST_IN_PER_MTOK = setting("HERZIAN_COST_IN_PER_MTOK", 0.0, "Price (USD) per million prompt tokens of the session's model, for the cost shown (0: a local model).")
+COST_OUT_PER_MTOK = setting("HERZIAN_COST_OUT_PER_MTOK", 0.0, "Price (USD) per million reply tokens of the session's model, for the cost shown.")
 TERM_HISTORY = setting("HERZIAN_TERM_HISTORY", 200, "Alpha's commands one session's Terminal pane keeps (oldest drop first).")
 TERM_OUTPUT_CHARS = setting("HERZIAN_TERM_OUTPUT_CHARS", 20000, "Characters of one command's output the Terminal pane keeps.")
 TERM_TOOLS = ("run_command", "run_tests")
@@ -129,7 +132,7 @@ class Session:
         self.proc: ObjectiveProcess | None = None
         self.thread: threading.Thread | None = None
         self.stop_ev, self.pause_ev = threading.Event(), threading.Event()
-        self.queue: list[str] = []
+        self.queue: list = []                   # messages waiting for the thread: {"text", "attachments"} (older files: str)
         self._tool_start: dict[str, float] = {}
         self.criteria: list[dict] = []
         self.detail = ""
@@ -215,21 +218,57 @@ class Session:
     # ---- contract shapes -----------------------------------------------------------------
     def summary(self) -> dict:
         return {"id": self.id, "title": self.title, "project": self.project, "status": self.status,
-                "pinned": self.pinned, "archived": self.archived,
+                "pinned": self.pinned, "archived": self.archived, "scratch": bool(getattr(self.b, "is_scratch", lambda p: False)(self.project)),
                 "updatedAt": time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(self.updated)),
                 "elapsed": _elapsed(self.started, self.ended), "group": _group(self.updated),
                 **({"detail": self.detail} if self.detail else {})}
 
+    def telemetry(self) -> dict:
+        """What the run actually spent, measured: tokens in and out, model calls, tool calls and failures, specialist
+        and agent use, and the cost those tokens come to at the configured prices."""
+        proc = self.proc
+        u = getattr(proc, "usage", None)
+        box = getattr(proc, "box", None)
+        pool = self.pool
+        prompt, completion = int(getattr(u, "prompt_tokens", 0)), int(getattr(u, "completion_tokens", 0))
+        cost = (prompt * float(COST_IN_PER_MTOK) + completion * float(COST_OUT_PER_MTOK)) / 1e6
+        return {"promptTokens": prompt, "completionTokens": completion, "modelCalls": int(getattr(u, "calls", 0)),
+                "toolCalls": int(getattr(box, "calls", 0)), "toolErrors": int(getattr(box, "errors", 0)),
+                "specialistCalls": int(getattr(proc, "specialist_calls", 0)),
+                "agents": len(pool.runs) if pool is not None else 0, "tokensAllRuns": int(self.usage_total),
+                "costUsd": round(cost, 6)}
+
     def mission(self) -> dict:
         rec = self.record
-        return {"objective": self.objective_text, "criteria": self.criteria, "route": self.route,
-                "plan": {"steps": [], "current": 0}, "now": self.detail or self.status,
-                "step": self.step, "maxSteps": self.limits["max_steps"], "costUsd": 0.0,
+        t = self.telemetry()
+        crit = [c for c in self.criteria if isinstance(c, dict)]
+        steps = [str(c.get("label", "")) for c in crit]               # the done-when checks, in order
+        current = next((i for i, c in enumerate(crit) if c.get("last") != "pass"), len(crit))
+        proc = self.proc
+        runtime = {}
+        for key, fn in (("progress", lambda: proc.progress.state()), ("memory", lambda: proc.memory.state()),
+                        ("skills", lambda: proc.skill_engine.state()), ("phase", lambda: getattr(proc, "phase", "")),
+                        ("context", lambda: {"window": proc.keeper.window, "compactions": getattr(proc.keeper, "compactions", 0),
+                                             "forced": getattr(proc.keeper, "forced", 0)}),
+                        ("artifacts", lambda: [{"id": a.id, "name": a.name, "chars": a.chars, "parts": len(a.parts)}
+                                               for a in proc.artifacts.items.values()])):
+            try:
+                if proc is not None:
+                    runtime[key] = fn()
+            except Exception:
+                pass
+        try:
+            runtime["specialists"] = self.b.specialist_jobs.status()
+        except Exception:
+            pass
+        return {"objective": self.objective_text, "criteria": self.criteria, "route": self.route, "runtime": runtime,
+                "plan": {"steps": steps, "current": current}, "now": self.detail or self.status,
+                "step": self.step, "maxSteps": self.limits["max_steps"], "costUsd": t["costUsd"],
                 "minutes": round((time.time() - self.started) / 60, 1), "maxMinutes": self.limits["max_minutes"],
-                "cortex": self.b.cortex_ref(self.cortex_id),
+                "cortex": self.b.cortex_ref(self.cortex_id), "telemetry": t,
                 "counts": {"decisions": sum(1 for r in rec if r["kind"] == "decision"),
                            "constraints": sum(1 for r in rec if r["kind"] == "constraint"),
-                           "specialists": 0}}
+                           "specialists": t["specialistCalls"]}}
 
     def full(self) -> dict:
         return {"summary": self.summary(), "mission": self.mission(), "turns": self.turns, "mode": self.mode, "style": self.style, "worked": self.worked,
@@ -275,12 +314,45 @@ class Session:
         self.save()
         self.b.emit({"type": "session.summary", "summary": self.summary()})
 
+    _SAYS = re.compile(r"(?:^|[.!?\n]\s*)((?:Let me|I'll|I will|Now I'll|Next,? I'll|I'm going to|First,? I'll)\s+[^.!?\n]{4,80})", re.I)
+
+    def _activity(self, text: str) -> None:
+        """What Herzian is doing right now, in a few words, shown in place of a fixed "Writing...": the tool it
+        runs, the file it reads, a memory search, a specialist it waits for, or the model's own next step."""
+        text = (text or "").strip()
+        if not text or text == getattr(self, "_act", ""):
+            return
+        self._act = text
+        self.b.emit({"type": "stream", "sessionId": self.id, "activity": text[:90]}, self.id)
+
+    @staticmethod
+    def describe_action(tool: str, args: dict) -> str:
+        a = args or {}
+        name = lambda k: os.path.basename(str(a.get(k) or "").rstrip("\\/")) or str(a.get(k) or "")
+        q = lambda k: (str(a.get(k) or "")[:50])
+        cmd = str(a.get("command") or "")
+        table = {
+            "read_file": f"Reading {name('path')}", "read_attachment": f"Reading {name('name') or 'the attachment'}",
+            "search_attachment": f"Searching the attachment for “{q('query')}”", "list_files": f"Looking through {name('path') or 'the folder'}",
+            "search": f"Searching for “{q('pattern') or q('query')}”", "grep": f"Searching for “{q('pattern')}”",
+            "code_search": f"Searching by meaning for “{q('query')}”", "write_file": f"Writing {name('path')}",
+            "edit_file": f"Editing {name('path')}", "append_file": f"Adding to {name('path')}",
+            "run_tests": "Running the tests", "run_command": f"Running {cmd[:50]}" if cmd else "Running a command",
+            "web_search": f"Searching the web for “{q('query')}”", "web_fetch": f"Reading {q('url')}", "fetch": f"Reading {q('url')}",
+            "describe_image": "Looking at the image", "recall": "Searching memory", "knowledge": "Looking up what it knows",
+            "spawn_agent": "Starting a helper agent", "start_job": "Getting ready to work", "use_skill": f"Following the {q('name')} skill",
+            "tool_search": f"Looking for a tool to {q('query')}", "call_tool": f"Using {q('name') or q('tool')}",
+            "forge_tool": f"Building a new tool: {q('name')}", "ask_person": "Writing you a question",
+        }
+        return table.get(tool) or f"Using {tool.replace('_', ' ')}"
+
     def _live(self, kind: str, piece: str) -> None:
         """A piece of the reply the model is writing now, shown live; the turn replaces it when it lands.
         Pieces are batched so the socket carries a few updates a second, not one per token."""
         now = time.monotonic()
         if kind == "reset":
-            self._live_buf, self._live_at = {"text": "", "thinking": ""}, now
+            self._live_buf, self._live_at, self._think_tail = {"text": "", "thinking": ""}, now, ""
+            self._act = ""
             self.b.emit({"type": "stream", "sessionId": self.id, "reset": True}, self.id)
             return
         buf = getattr(self, "_live_buf", None)
@@ -288,6 +360,14 @@ class Session:
             buf = self._live_buf = {"text": "", "thinking": ""}
             self._live_at = now
         buf[kind] = buf.get(kind, "") + piece
+        if kind == "thinking":                           # the model's own next step, in its words
+            tail = (getattr(self, "_think_tail", "") + piece)[-400:]
+            self._think_tail = tail
+            said = self._SAYS.findall(tail)
+            if said:
+                self._activity(said[-1].strip().rstrip(",:;") + "…")
+        elif kind == "text" and getattr(self, "_act", "") != "Writing the reply":
+            self._activity("Writing the reply")
         if (now - getattr(self, "_live_at", 0.0)) * 1000 >= int(LIVE_FLUSH_MS) or len(buf["text"]) + len(buf["thinking"]) > 600:
             self.b.emit({"type": "stream", "sessionId": self.id, "text": buf["text"], "thinking": buf["thinking"]}, self.id)
             self._live_buf, self._live_at = {"text": "", "thinking": ""}, now
@@ -336,7 +416,12 @@ class Session:
 
     def _on_event(self, ev) -> None:
         body = ev.body
+        if ev.kind == "phase":
+            self._activity({"understand": "Understanding the task", "plan": "Planning", "act": "Working",
+                            "verify": "Checking the work", "complete": "Wrapping up"}.get(str(body.get("phase")), ""))
         if ev.kind == "context":
+            if int(body.get("compactions") or 0) > int(self.context.get("compactions") or 0):
+                self._activity("Making room: summarizing older context")
             self.context = {k: body.get(k, self.context.get(k, 0)) for k in ("used", "window", "compactions", "saved")}
             if "spent" in body:
                 self.usage_total = self._spent_before + int(body["spent"])
@@ -349,6 +434,7 @@ class Session:
             self.step = self.proc.steps if self.proc else self.step
             self._tool_start[body["id"]] = time.time()
             self.detail = f"{body['tool']} {body['arguments'].get('path', '')}".strip()
+            self._activity(self.describe_action(body["tool"], body["arguments"]))
             if body["tool"] in TERM_TOOLS:
                 self._term_start(body["id"], body["tool"], body["arguments"])
         elif ev.kind == "observation":
@@ -359,6 +445,7 @@ class Session:
                         "got": body["output"][:400], "surprise": body["status"] == "failed"})
             if body["tool"] in TERM_TOOLS:
                 self._term_end(aid, body["output"], body["status"])
+            self._activity("That failed: working out another way" if body["status"] == "failed" else "Deciding the next step")
             if body["status"] == "failed" and "failed the same way" in body["output"]:
                 self.b.emit({"type": "notify", "kind": "surprise", "sessionId": self.id,
                              "title": "Alpha is surprised", "body": f"{body['tool']} keeps failing; it is changing approach"})
@@ -429,7 +516,7 @@ class Session:
             if text and self.running == "job" and self.proc is not None:
                 self.proc.inbox.append(self._with_attachments(text, attachments))
             elif text:
-                self.queue.append(text)
+                self.queue.append({"text": text, "attachments": list(attachments or [])})
             return
         self.running = "job"
         if text:
@@ -451,9 +538,12 @@ class Session:
             self._arm_auto(cortex)
             internal = self.b.internal()
             mind: Mind = self.b.mind
-            ws = Workspace(self.workdir)
-            from ..instruments.attachments import digest
-            att = digest(self.attachments) if self.attachments else None
+            ws = Workspace(self.workdir, [f.path for f in getattr(self.gate, 'folders', [])])
+            try:
+                window = int(cortex.context_window())
+            except Exception:
+                window = 0
+            att = self._digest(self.attachments, cortex, window) if self.attachments else None
             statement = self.objective_text + ("\n\n" + att.text if att and att.text else "")
             obj = Objective(new_id("obj"), statement, [], list(self.constraints))   # checks come from what changes
             st = self.b.settings
@@ -465,10 +555,6 @@ class Session:
             # Pull, not push: a one-line pointer; the memories themselves come through the recall tool.
             recalled = self.b.engine.headline(self.objective_text, os.path.basename(self.project), self.b.memory_person(self)) \
                 if opts["recall"] != "none" else ""
-            try:
-                window = int(cortex.context_window())
-            except Exception:
-                window = 0
             small = bool(window) and window <= int(SMALL_WINDOW)
             # Highest priority first; the app guide is dropped for small windows (its tools are in their specs).
             g = int(GUIDANCE_CHARS) // (2 if small else 1)
@@ -494,16 +580,20 @@ class Session:
                                          checkpoint=(lambda d: cps.save(self.id, d)) if cps is not None else None,
                                          resume=resume)
             self.proc.on_live = self._live
+            from ..core.skills import SkillEngine
+            try:
+                emb = self.b.mind.lessons.embedder.embed
+            except Exception:
+                emb = None
+            self.proc.skill_engine = SkillEngine.from_skills(self.b.plugins.skills(), emb)
             mid = cortex.model_id
             self.proc.on_tool_call = lambda name, ok, err: self.b.profiles.record(mid, ok, err)
             ws.touched.update(getattr(self, "touched", None) or {})     # Changes keeps every run's edits
-            own_recall = self.proc.ctx.hooks.get("recall")
             proj, person = os.path.basename(self.project), self.b.memory_person(self)
-
-            def recall(query, _own=own_recall):              # project memory + AlphaMind's graph memory, on demand
-                parts = [_own(query) if _own else "", self.b.engine.guidance(str(query), proj, person)]
-                return "\n\n".join(p for p in parts if p and p != "(nothing relevant)") or "(nothing relevant)"
-            self.proc.ctx.hooks["recall"] = recall
+            # One memory for the job: Alpha's graph memory joins project memory, episodes, procedures and lessons
+            # in the process's own recall (core/memory_runtime.py), and compaction notes go back into it.
+            self.proc.memory.engine, self.proc.memory.person = self.b.engine, person
+            self.proc.session_id = self.id
             self.proc.paused = self.pause_ev
             self.proc.models = self.b.models
             self.proc.calibration = self.b.verify_calibration
@@ -516,7 +606,7 @@ class Session:
             box = self.proc.box.tools
             box.update({t.name: t for t in self.b.mcp_tools()})
             if opts["forge"]:                         # Forge tools: make new ones; approved ones are at hand
-                box.update({t.name: t for t in [self.b.forge.tool(self.id), *self.b.forge.approved()]})
+                box.update({t.name: t for t in [*self.b.forge.tools(self.id), *self.b.forge.approved()]})
             box.update({t.name: t for t in self.b.instruments.tools(("environment",))})   # Blender, ... when installed
             if opts["computer"]:
                 from ..instruments.computer import COMPUTER_TOOLS
@@ -530,7 +620,15 @@ class Session:
                 self.proc.on_specialist = lambda agent, cid, ok: self.b.record_specialist(agent, cid or self.cortex_id, ok)
             for name in opts["denied"]:
                 box.pop(name, None)
+            try:
+                self.proc.box.embed = self.b.mind.lessons.embedder.embed    # semantic tool discovery (tool_search)
+            except Exception:
+                pass
             shortlist(self.proc.box, statement, self.b.profiles.max_tools(mid, window))
+            pb = self.proc.box                            # always reachable, whatever the model's tool budget
+            want = ["call_tool", "tool_search"] + (["read_attachment", "search_attachment"] if self.proc.artifacts.items else []) \
+                + (["describe_image"] if getattr(cortex, "blind", False) else [])
+            pb.loaded += [n for n in want if pb._ok(n) and n not in pb.loaded]
             clock = threading.Timer(opts["max_minutes"] * 60, self._time_up)
             clock.daemon = True
             clock.start()
@@ -600,7 +698,11 @@ class Session:
         def nxt():
             me.join()
             if self.queue:
-                self.dispatch(self.queue.pop(0))
+                item = self.queue.pop(0)
+                if isinstance(item, dict):                # the whole message: its words and what was attached
+                    self.dispatch(str(item.get("text", "")), list(item.get("attachments") or []) or None)
+                else:
+                    self.dispatch(str(item))
         threading.Thread(target=nxt, name=f"session-{self.id}-next", daemon=True).start()
 
     # ---- routing: talk or work --------------------------------------------------------
@@ -610,10 +712,30 @@ class Session:
                 return str(t.get("text", ""))
         return ""
 
+    _BACK = re.compile(r"(?i)\b(try again|retry|again|it|this|that|the (file|pdf|document|image|attachment|doc)|attached|"
+                       r"summar|read|continue|go on|do it)\b")
+
+    def _recent_attachments(self, text: str) -> list[str]:
+        """The files attached a message or two ago, when this message (no files of its own) refers back to them
+        ("try again", "summarize it"): they go with it, so a retry or follow-up never loses the file."""
+        users = [t for t in self.turns if t.get("kind") == "user"][:-1][-2:]
+        for t in reversed(users):
+            files = [f for f in (t.get("attachments") or []) if os.path.exists(f)]
+            if files and (len(text) < 160 or self._BACK.search(text)):
+                return files
+        return []
+
     def dispatch(self, text: str, attachments: list[str] | None = None) -> Route:
         """A new message with nothing running: the router decides whether it is talk or work."""
+        if not attachments:
+            attachments = self._recent_attachments(text) or None
         router = getattr(self.b, "router", None)
-        route = router.route(text, self._prev_reply()) if router is not None else Route("execute", 1.0, "off", "no router")
+        state = {"lastMode": (self.route or {}).get("mode") if isinstance(getattr(self, "route", None), dict) else None,
+                 "status": self.status, "worked": self.worked, "attachments": len(attachments or [])}
+        try:
+            route = router.route(text, self._prev_reply(), state) if router is not None else Route("execute", 1.0, "off", "no router")
+        except TypeError:                                # a router without state (tests' stand-ins)
+            route = router.route(text, self._prev_reply())
         route = styled(route, self.style)
         self.route = route.to_dict()
         self.b.emit({"type": "route", "sessionId": self.id, "route": self.route}, self.id)
@@ -650,11 +772,24 @@ class Session:
         escalate: list[str] = []
         try:
             cortex = self.b.cortex(self.cortex_id)
-            ctx = ToolContext(Workspace(self.workdir), self.gate, self._ask)
+            ctx = ToolContext(Workspace(self.workdir, [f.path for f in getattr(self.gate, 'folders', [])]), self.gate, self._ask, cancel=self.stop_ev)
             proj, person = os.path.basename(self.project), self.b.memory_person(self)
             ctx.hooks["start_job"] = (lambda objective: (escalate.append(str(objective)), "the job is starting")[1]) if self.style != "chat"                 else (lambda objective: "this session is set to Chat: describe the work and let the person switch to Work")
-            ctx.hooks["recall"] = lambda query: self.b.engine.guidance(str(query), proj, person) or "(nothing relevant)"
-            box = ToolBox(ctx, allowed=[n for n in CONVERSE_TOOLS if n in BY_NAME])
+            from ..core.memory_runtime import MemoryRuntime
+            mem = MemoryRuntime(self.b.mind, self.b.engine, proj, person)
+            ctx.hooks["recall"] = mem.answer
+            store = self._artifacts()
+            ctx.hooks["read_attachment"] = lambda id, part=1: store.read(str(id), part)
+            ctx.hooks["search_attachment"] = lambda id, query: store.search(str(id), str(query))
+            from ..models.specialists import see as _see
+            ctx.hooks["see"] = lambda url, question="": _see(self.b.models, url, question, cancel=self.stop_ev)
+            try:                                         # MCP tools that only read are reachable in a conversation too
+                mcp_read = [t for t in self.b.mcp_tools() if t.perm == "read"]
+            except Exception:
+                mcp_read = []
+            box = ToolBox(ctx, allowed=[n for n in CONVERSE_TOOLS if n in BY_NAME] + ["call_tool", "read_attachment",
+                                                                                     "search_attachment", "describe_image"]
+                          + [t.name for t in mcp_read], extra=mcp_read)
             onto = self.b.mind.ontology
             if onto is not None:
                 from ..ontology.code import CodeIndexer
@@ -668,21 +803,37 @@ class Session:
                 from ..ontology.search import search
                 ctx.hooks["code_search"] = lambda query: search(onto, proj, str(query), lambda t: embed(self.b.models, t))
             box.loaded = [n for n in ("read_file", "list_files", "grep", "glob", "outline", "find_symbol", "read_readme",
-                                      "knowledge", "code_search", "recall", "start_job") if box._ok(n)]
+                                      "knowledge", "code_search", "recall", "start_job", "tool_search", "call_tool")
+                          if box._ok(n)]
+            if store.items:
+                box.loaded += [n for n in ("read_attachment", "search_attachment") if box._ok(n)]
+            if getattr(cortex, "blind", False):
+                box.loaded += [n for n in ("describe_image",) if box._ok(n)]
             system = render("alpha_code/converse", mode=CONVERSE_MODES.get(route.mode, "a conversation"))
-            recalled = self.b.engine.guidance(text, proj, person) if self.b.settings.get("alpha.remember") is not False else ""
+            self._activity("Searching memory")
+            recalled = mem.guide(text) if self.b.settings.get("alpha.remember") is not False else ""
+            if attachments:
+                names = [os.path.basename(str(a).rstrip("\\/")) for a in attachments]
+                self._activity(("Reading " + ", ".join(names[:2]) + (f" and {len(names) - 2} more" if len(names) > 2 else ""))[:90])
             instr = " ".join(x for x in (self._who(), session_options(self.b.settings)["guidance"]) if x)
             extra = budgeted([instr, recalled], int(GUIDANCE_CHARS) // 2)
             if extra:
                 system += "\n\n" + extra
             msgs = [{"role": "system", "content": system}, *self._history_msgs(),
-                    {"role": "user", "content": self._with_attachments(text, attachments)}]
+                    {"role": "user", "content": self._with_attachments(text, attachments, cortex)}]
+            from ..core.context import ContextKeeper
+            try:
+                keeper = ContextKeeper(int(cortex.context_window()))
+            except Exception:
+                keeper = ContextKeeper(32768)
             reply_text, spent, thoughts = "", 0, []
             for _ in range(int(CONVERSE_STEPS)):
                 if self.stop_ev.is_set():
                     break
+                keeper.ensure_fit(msgs)                  # a big paste or attachment never overflows the window
+                self._activity("Thinking")
                 with streaming(self._live):
-                    r = cortex.chat(msgs, box.specs())
+                    r = cortex.chat(msgs, box.specs(), max_tokens=keeper.reply_budget(msgs, 0))
                 spent += r.usage.total
                 if not r.tool_calls:
                     reply_text = r.content or ""
@@ -697,6 +848,7 @@ class Session:
                     for c in r.tool_calls]})
                 for c in r.tool_calls:
                     t0 = time.time()
+                    self._activity(self.describe_action(c.name, c.arguments or {}))
                     out = box.dispatch(c)
                     ok, err = is_valid_call(c, out)
                     self.b.profiles.record(cortex.model_id, ok, err)
@@ -773,13 +925,37 @@ class Session:
         got[0].set()
         return True
 
-    @staticmethod
-    def _with_attachments(text: str, attachments: list[str] | None):
+    def _artifacts(self):
+        from ..core.artifacts import ArtifactStore
+        if getattr(self, "_store", None) is None:
+            self._store = ArtifactStore(os.path.join(self.b.home, "outputs", self.id, "artifacts"))
+        return self._store
+
+    def _digest(self, attachments: list[str], cortex=None, window: int = 0):
+        """Attachments read for the model: sized to its window (big documents become artifacts read in parts), and
+        images described by the vision specialist when the model cannot see them."""
+        from ..core.artifacts import inline_budget
+        from ..instruments.attachments import digest
+        from ..models.specialists import see
+        blind = bool(getattr(cortex, "blind", False))
+        return digest(attachments, vision=not blind, store=self._artifacts(),
+                      budget_chars=inline_budget(window or 32768) if window or cortex is not None else None,
+                      see=(lambda url: see(self.b.models, url, cancel=self.stop_ev)) if blind else None)
+
+    def _with_attachments(self, text: str, attachments: list[str] | None, cortex=None):
         """The person's message as the model gets it: their words, what they attached read to text, and images."""
         if not attachments:
             return text
-        from ..instruments.attachments import digest
-        d = digest(attachments)
+        if cortex is None:
+            try:
+                cortex = self.b.cortex(self.cortex_id)
+            except Exception:
+                cortex = None
+        try:
+            window = int(cortex.context_window()) if cortex is not None else 0
+        except Exception:
+            window = 0
+        d = self._digest(attachments, cortex, window)
         full = text + ("\n\n" + d.text if d.text else "")
         return [{"type": "text", "text": full}, *d.images] if d.images else full
 
@@ -796,7 +972,7 @@ class Session:
             if self.running == "job" and self.proc is not None:
                 self.proc.inbox.append(self._with_attachments(text, attachments))
             else:
-                self.queue.append(text)
+                self.queue.append({"text": text, "attachments": list(attachments or [])})
         else:
             self.dispatch(text, attachments)
 

@@ -9,7 +9,7 @@ interface SessionsState {
   open: Record<string, Session>;
   recalled: Record<string, string[]>;
   /** Per session, the reply being written now (streamed); gone once its turn lands. */
-  live: Record<string, { text: string; thinking: string }>;
+  live: Record<string, { text: string; thinking: string; activity?: string }>;
   loaded: boolean;
   load(c: RpcClient): Promise<void>;
   openSession(c: RpcClient, id: string): Promise<void>;
@@ -55,9 +55,9 @@ export const useSessions = create<SessionsState>((set, get) => ({
       }
       case "stream": {
         const cur = get().live[e.sessionId];
-        const base = e.reset || !cur ? { text: "", thinking: "" } : cur;
-        if (e.reset && !e.text && !e.thinking) { set({ live: { ...get().live, [e.sessionId]: base } }); return; }
-        set({ live: { ...get().live, [e.sessionId]: { text: base.text + (e.text ?? ""), thinking: base.thinking + (e.thinking ?? "") } } });
+        const base = e.reset || !cur ? { text: "", thinking: "", activity: undefined as string | undefined } : cur;
+        if (e.reset && !e.text && !e.thinking && !e.activity) { set({ live: { ...get().live, [e.sessionId]: base } }); return; }
+        set({ live: { ...get().live, [e.sessionId]: { text: base.text + (e.text ?? ""), thinking: base.thinking + (e.thinking ?? ""), activity: e.activity ?? base.activity } } });
         return;
       }
       case "route": {

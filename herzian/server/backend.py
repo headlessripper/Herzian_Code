@@ -48,6 +48,7 @@ SLEEP_AT = setting("HERZIAN_SLEEP_AT", "2:00", "When Alpha sleeps if Settings na
 SLEEP_WINDOW_MIN = setting("HERZIAN_SLEEP_WINDOW_MIN", 120, "Minutes after the sleep time a missed sleep still runs.")
 SLEEP_CHECK_S = setting("HERZIAN_SLEEP_CHECK_S", 60.0, "Seconds between looks at the sleep clock.")
 MORNING_HOUR = setting("HERZIAN_MORNING_HOUR", 7, "Local hour from which the morning summary is said.")
+SHUTDOWN_GRACE_S = setting("HERZIAN_SHUTDOWN_GRACE_S", 10.0, "Seconds running sessions get to stop cleanly and save before Herzian Code exits.")
 
 
 def sleep_due(t: time.struct_time, at: str, last_date: str | None) -> bool:
@@ -131,6 +132,9 @@ class Backend:
         self.models = build_models(self.home, internal=self.internal,
                                    needle=lambda: self.router._vote.embedder if self.router._vote is not None else None,
                                    graph_embedder=self.mind.lessons.embedder)
+        from ..models.specialist_deps import SpecialistScheduler
+        # A capability a job needs (an image described, a summary) waits for its model, even one loading on the CPU.
+        self.specialist_jobs = SpecialistScheduler(self.models, emit=lambda ev: self.emit(ev), loading=self._specialist_loading)
         self._load_sessions()
         self.engine = Engine(self.home, self.mind.lessons.embedder)
         self.forge = Forge(self)
@@ -523,8 +527,12 @@ class Backend:
         url = self.settings.get(f"url.{provider}") or None
         c = make_cortex(provider, model or None, key, url)
         c.think = bool(self.settings.get("code.thinking"))
-        from ..models.specialists import describe_image
-        c.see = lambda url: describe_image(self.models, url)
+        from ..models.specialists import see
+        c.see = lambda url: see(self.models, url)
+        if provider == "llama-server":                # the runner knows whether the loaded model has its image encoder
+            st = self.runner.status_
+            if st.get("state") == "running" and (not st.get("mmproj") or st.get("vision") is False):
+                c.blind = True
         return c
 
     # ---- Route specialists: each specialty to the cortex with the best record in it ----------
@@ -600,12 +608,15 @@ class Backend:
         threading.Thread(target=self.router.warm, name="router", daemon=True).start()
         from ..models.bundled import SpecialistServers
         self.specialist_servers = SpecialistServers()   # the bundled summarizer/reviewer and code-search embedder (not self.specialists: that is the routing record)
+        self.specialist_servers.engine_exe = lambda: (self.runner.exe() or [""])[-1]
+        self.runner.on_engine = self._engine_installed
         threading.Thread(target=self._place_and_start, name="specialists", daemon=True).start()
         self.engine.start()
         self.engine.ready.wait()
         self._clock = threading.Thread(target=self._sleep_clock, name="alpha-sleep", daemon=True)
         self._clock.start()
         self.runner.boot()
+        self.runner.ensure_engines()
         self.dev.boot()
         self.refresh_self()
 
@@ -636,6 +647,7 @@ class Backend:
             logging.getLogger(__name__).warning("GPU broker could not place the helpers: %s", e)
         self.specialist_servers.start()
         b.start()
+        threading.Thread(target=self._check_bundled_vision, name="vision-check", daemon=True).start()
 
         def arrived(role: str) -> None:              # a specialist's model finished downloading: place it, start it
             sp.plan([role])
@@ -646,6 +658,50 @@ class Backend:
                 b.admit(role)
             sp.start([role])
         sp.fetch_missing(arrived)
+
+    def _engine_installed(self, path: str) -> None:
+        """A llama.cpp engine was installed: specialists that could not start for want of llama-server start now."""
+        sp = getattr(self, "specialist_servers", None)
+        if sp is None:
+            return
+        idle = [r for r, st in sp.status.items() if str(st).startswith("no llama-server")]
+        if idle:
+            sp.plan(idle)
+            sp.start(idle)
+            threading.Thread(target=self._check_bundled_vision, name="vision-check", daemon=True).start()
+
+    _ROLE_SERVER = {"describe_image": "vision", "summarize": "chat", "review": "chat", "extract": "chat",
+                    "reason": "reasoner", "embed_code": "embed"}
+
+    def _specialist_loading(self, role: str) -> bool:
+        """The bundled server for `role` is starting or its model is downloading: worth waiting for."""
+        sp = getattr(self, "specialist_servers", None)
+        st = str((getattr(sp, "status", {}) or {}).get(self._ROLE_SERVER.get(role, role), "")) if sp is not None else ""
+        return st.startswith(("started", "downloading", "downloaded", "already up"))
+
+    def _check_bundled_vision(self) -> None:
+        """Once the bundled vision specialist answers, prove it takes an image; the Models page shows the result."""
+        from ..models import VISION_URL, SPECIALIST_KEY
+        from ..models.multimodal import smoke_test
+        sp = getattr(self, "specialist_servers", None)
+        if sp is None or not str(sp.status.get("vision", "")).startswith(("started", "already up")):
+            return
+        t0 = time.time()
+        while time.time() - t0 < 600:
+            b = self.models.backends.get("vision")
+            self.models.refresh("describe_image")
+            if b is not None and b.available():
+                ok, said = smoke_test(str(VISION_URL), SPECIALIST_KEY)
+                sp.status["visionCheck"] = ("passed: " if ok else "failed: ") + said[:200]
+                if not ok:
+                    self.models.errors["describe_image"] = f"vision: {said[:300]}"
+                    logging.getLogger(__name__).warning("vision specialist failed its check: %s", said)
+                return
+            time.sleep(3)
+
+    def m_specialists_jobs(self):
+        """The specialist monitor: calls waiting, running, finished, and the last failure of each role."""
+        return {**self.specialist_jobs.status(), "errors": dict(self.models.errors)}
 
     def m_gpu_status(self):
         b = getattr(self, "gpu", None)
@@ -709,6 +765,27 @@ class Backend:
             except Exception:
                 pass
 
+    @property
+    def self_update(self):
+        if getattr(self, "_self_update", None) is None:
+            from .selfupdate import BackendUpdater
+            self._self_update = BackendUpdater(self.home, self.runner._http_get, self.emit)
+        return self._self_update
+
+    def m_app_updateStatus(self):
+        """Settings > About: this backend's version and whether a newer one is out (checked every few hours)."""
+        return self._run(self.self_update.check)
+
+    def m_app_updateCheck(self):
+        return self._run(self.self_update.check, True)
+
+    def m_app_update(self):
+        """Download and stage the newest backend (or git pull in a source checkout); the app restarts it."""
+        return self.self_update.install()
+
+    def m_app_updateRollback(self):
+        return self.self_update.rollback()
+
     def m_app_status(self):
         return {"ready": True, "stage": "ready"}
 
@@ -725,12 +802,28 @@ class Backend:
     def m_session_get(self, id):
         return self._session(id).full()
 
+    def scratch_folder(self) -> str:
+        """A folder of its own for a conversation started without one: files the model makes go here until the
+        person picks a folder (session.setProject)."""
+        p = self._p(os.path.join("chats", time.strftime("%Y-%m-%d-%H%M%S") + "-" + new_id("c")[-4:]))
+        os.makedirs(p, exist_ok=True)
+        return p
+
+    def is_scratch(self, project: str) -> bool:
+        root = os.path.normcase(os.path.abspath(self._p("chats")))
+        return os.path.normcase(os.path.abspath(project or "")).startswith(root + os.sep)
+
     def resolve_project(self, project: str) -> str:
         """A full path, or a folder name the person knows it by (a past session's project, or a folder in their
-        user folder, Documents or Desktop)."""
+        user folder, Documents or Desktop). No folder at all: a scratch folder of its own."""
+        if not str(project or "").strip():
+            return self.scratch_folder()
         p = os.path.expandvars(os.path.expanduser(str(project).strip().strip('"')))
         if os.path.isdir(p):
             return os.path.abspath(p)
+        if os.path.isfile(p):
+            raise RpcError(-32602, f"“{os.path.basename(p)}” is a file, not a folder. Attach it to the message "
+                                   "instead, or pick the folder it is in.")
         name = os.path.basename(p.rstrip("\\/"))
         for s in sorted(self.sessions.values(), key=lambda s: -s.updated):
             if os.path.basename(s.project.rstrip("\\/")).lower() == name.lower() and os.path.isdir(s.project):
@@ -739,7 +832,8 @@ class Backend:
         for base in (home, os.path.join(home, "Documents"), os.path.join(home, "Desktop"), os.path.join(home, "OneDrive", "Documents")):
             if os.path.isdir(os.path.join(base, name)):
                 return os.path.join(base, name)
-        raise RpcError(-32602, f"{project} is not a folder")
+        raise RpcError(-32602, f"The folder “{name}” could not be found (it may have been moved, renamed or "
+                               f"deleted: {p}). Pick it again, or choose “No folder” to just chat.")
 
     def m_session_create(self, objective, project, cortexId, mode, constraints=None, attachments=None):
         project = self.resolve_project(project)
@@ -755,6 +849,11 @@ class Backend:
             self.mind.project.add("constraint", c, "user", 0, os.path.basename(os.path.abspath(project)), "told")
         for c in s.constraints:
             s.add_record("constraint", c, "user", "reliable")
+        if self.is_scratch(s.project):
+            s.add_record("constraint", f"No project folder was chosen: this conversation has its own scratch folder "
+                         f"{s.project}. Just talking needs no folder. When work needs one, make files here, or create "
+                         f"a folder where the person wants it (ask where if it matters), or ask them to pick one.",
+                         "user", "reliable")
         self.sessions[s.id] = s
         s.save()
         if objective.strip():
@@ -778,6 +877,22 @@ class Backend:
         self.git(s.project, "worktree", "add", "-q", "-b", f"{prefix}/{s.id}", path, "HEAD", check=True)
         s.workdir = path
         self.grant(s.gate, s.project, path)
+
+    def m_session_setProject(self, id, project):
+        """Give a conversation that started without a folder (or in another one) the folder to work in. Files the
+        model made in its scratch folder stay there; the model is told where they are."""
+        s = self._session(id)
+        new = self.resolve_project(project)
+        old, was_scratch = s.project, self.is_scratch(s.project)
+        s.project = s.workdir = new
+        self.grant(s.gate, new)
+        s.save()
+        made = [f for f in os.listdir(old) if not f.startswith(".")] if was_scratch and os.path.isdir(old) else []
+        note = f"The person chose the folder to work in: {new}." + (
+            f" Files made before are still in {old}: {', '.join(made[:20])}." if made else "")
+        s.add_record("constraint", note, "user", "reliable")
+        self.emit({"type": "session.summary", "summary": s.summary()})
+        return s.summary()
 
     def m_project_constraints(self, project):
         proj = os.path.basename(os.path.abspath(project))
@@ -1183,7 +1298,8 @@ class Backend:
         if s.proc is not None:
             p = s.proc.ctx.background.get(name)
             if p is not None:
-                p.terminate()
+                from ..instruments.procs import kill_tree
+                kill_tree(p)                              # the server and everything it started
         if getattr(s, "pool", None):
             s.pool.stop(name)
         self.emit({"type": "tasks.changed"})
@@ -1286,10 +1402,11 @@ class Backend:
             agents.append({"id": r.id, "role": r.profile.role, "cortex": r.profile.cortex or s.cortex_id,
                            "objective": r.objective[:200], "step": r.step, "maxSteps": r.profile.max_steps,
                            "track": [r.step, r.profile.max_steps],
-                           "state": {"running": "running", "done": "done", "stopped": "resting"}.get(r.state, "failed"),
+                           "state": {"running": "running", "done": "done", "partial": "done", "stopped": "resting"}.get(r.state, "failed"),
                            "spawnedBy": r.spawned_by, "tools": r.profile.tools, "result": (r.result or "")[:1200],
                            "log": r.log[-12:], "profile": r.profile.id, "kind": "run", "after": list(r.after),
-                           "verified": r.verified[:600], "merge": r.merge[:300], "redo": r.redo, "task": r.state})
+                           "verified": r.verified[:600], "merge": r.merge[:300], "redo": r.redo, "task": r.state,
+                           "contract": r.contract, "report": r.report, "why": r.why[:400], "tokens": r.usage.total})
         for a in self.agent_profiles():
             done, total = self.agent_record.rate(a.id)
             agents.append({"id": a.id, "role": a.role, "cortex": a.cortex or s.cortex_id, "objective": a.description,
@@ -1444,7 +1561,7 @@ class Backend:
                         "note": t.description})
         from ..instruments.computer import COMPUTER_TOOLS
         extra = [(t, self.settings.get("capabilities.computerUse") is True) for t in COMPUTER_TOOLS]
-        extra.append((self.forge.tool(), self.settings.get("capabilities.forge") is not False))
+        extra += [(t, self.settings.get("capabilities.forge") is not False) for t in self.forge.tools()]
         for t, on in extra:
             e = sm.instruments.get("tool:" + t.name) if sm else None
             out.append({"id": t.name, "name": t.name, "kind": "builtin", "group": t.group, "core": False, "perms": t.perm,
@@ -1468,6 +1585,36 @@ class Backend:
                             "history": [{"version": str(v.version), "date": v.provenance.get("time", ""), "note": v.status}
                                         for v in self.mind.lessons.history(lesson.id)], "helped": []})
         return out
+
+    def m_tools_board(self):
+        """Every tool's state, the way it moves: installed (known to Herzian), connected (its server is up),
+        authorized (the permission gate lets it run without asking), available (on for jobs), exposed (in some
+        running job's tool list now) and executing (a call in flight)."""
+        from ..instruments.tools import RUNNING
+        exposed = set()
+        gate = None
+        for s in self.sessions.values():
+            p = getattr(s, "proc", None)
+            if p is not None and s.status == "running":
+                exposed |= set(getattr(p.box, "loaded", []) or [])
+                gate = gate or getattr(p.ctx, "gate", None)
+        rows = []
+        for t in self.m_tools_list():
+            name = t["name"] if t["kind"] != "plugin" else t["id"]
+            mcp = t["kind"] == "plugin"
+            cid = t["id"].split("__")[1] if mcp and t["id"].count("__") >= 2 else ""
+            connected = (cid in self._mcp) if mcp else True
+            available = t.get("stage") not in ("retired", "proposed", "rejected")
+            try:
+                auth = gate is None or gate.check(name, t.get("perms") if t.get("perms") in ("read", "edit", "run", "network") else "run").verdict == "allow"
+            except Exception:
+                auth = False
+            state = ("executing" if RUNNING.get(name) else "exposed" if name in exposed else "available" if available and connected
+                     else "connected" if connected else "installed")
+            rows.append({"id": t["id"], "name": t["name"], "kind": t["kind"], "group": t.get("group", ""), "state": state,
+                         "installed": True, "connected": connected, "authorized": bool(auth), "available": available,
+                         "exposed": name in exposed, "executing": int(RUNNING.get(name, 0))})
+        return rows
 
     def m_tools_review(self, toolId, verdict):
         self.tool_reviews[toolId] = "registered" if verdict == "approve" else "retired"
@@ -1739,6 +1886,26 @@ class Backend:
         except Exception:
             return ""
 
+    def m_models_engine_update(self, tag="", kind=""):
+        """Models > Runtime: install or update llama.cpp engines (one kind, or every default engine that is missing
+        and every installed one with a newer build out)."""
+        return self.runner.update_engine(str(tag or "") or None, str(kind or "") or None)
+
+    def m_models_engineUpdate(self, tag="", kind=""):
+        return self.m_models_engine_update(tag, kind)
+
+    def m_models_engineCheck(self):
+        """Look for a newer llama.cpp build now (otherwise every HERZIAN_LLAMA_CHECK_S)."""
+        return self._run(self.runner.check_engines, True)
+
+    def m_models_enginePref(self, pref="auto"):
+        """Which engine runs models: auto (switches by GPU, model and failures) or one kind."""
+        return self.runner.set_engine_pref(str(pref or "auto"))
+
+    def m_models_vision(self, path):
+        """Find or fetch a vision model's image encoder (mmproj) and restart it with one."""
+        return self._run(self.runner.acquire_projector, str(path))
+
     def m_models_search(self, query="", sort="downloads", vision=False, author=""):
         return self._run(self.runner.search, str(query or ""), str(sort or "downloads"), bool(vision), str(author or ""))
 
@@ -1983,18 +2150,39 @@ class Backend:
         return {}            # handled by the connection (server/app.py)
 
     def shutdown(self) -> None:
+        """Stop in dependency order: no new work, then the work in flight (sessions, their agents and background
+        processes, given SHUTDOWN_GRACE_S to reach a safe point and save), then the tools and services they used,
+        and the memory engine last, once nothing can still be writing to it."""
+        from ..instruments.procs import kill_tree
         self._closing.set()
-        self.dev.close()
-        self.runner.close()
-        self.voice.stop()
-        if getattr(self, "gpu", None) is not None:
-            self.gpu.stop()
-        self.engine.close()
-        for s in self.sessions.values():
+        self.dev.close()                                    # no new API requests
+        sessions = list(self.sessions.values())
+        for s in sessions:
             s.stop()
+            pool = getattr(s, "pool", None)
+            for rid in list(getattr(pool, "runs", {}) or {}):
+                pool.stop(rid)
+        deadline = time.time() + float(SHUTDOWN_GRACE_S)
+        for s in sessions:
+            t = getattr(s, "thread", None)
+            if t is not None and t.is_alive() and t is not threading.current_thread():
+                t.join(max(0.0, deadline - time.time()))
+        for s in sessions:
+            proc = getattr(s, "proc", None)
+            for name, p in list((getattr(getattr(proc, "ctx", None), "background", None) or {}).items()):
+                kill_tree(p)
+            try:
+                s.save()
+            except Exception:
+                pass
         for c in self._mcp.values():
             c.stop()
         self.remote.stop()
+        self.voice.stop()
+        self.runner.close()
+        if getattr(self, "gpu", None) is not None:
+            self.gpu.stop()
+        self.engine.close()
 
 
 def model_download(d: dict) -> dict:

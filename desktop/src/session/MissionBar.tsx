@@ -1,4 +1,4 @@
-import type { Criterion, Mission } from "@/contract/types";
+import type { Criterion, Mission, MissionRuntime } from "@/contract/types";
 import { Icon } from "@/lib/icons";
 import { useUi } from "@/store/ui";
 
@@ -11,6 +11,36 @@ function Crit({ c }: { c: Criterion }) {
       {c.label}
     </span>
   );
+}
+
+const PHASES = ["understand", "plan", "act", "verify", "complete"] as const;
+
+/** What the harness is doing for the model right now: its phase, the skills it follows, memory, context, loops caught,
+ *  big attachments read in parts and specialists it waits for. Only what has something to say is shown. */
+export function RuntimeRow({ r }: { r?: MissionRuntime }) {
+  if (!r) return null;
+  const p = r.progress, mem = r.memory, ctx = r.context;
+  const waiting = (r.specialists?.live ?? []).filter(j => j.state === "loading" || j.state === "waiting_for_resources" || j.state === "running");
+  const items: JSX.Element[] = [];
+  if (r.phase) items.push(
+    <span key="phase" className="row" style={{ gap: 3 }} title="understand → plan → act → verify → complete">
+      {PHASES.map(ph => <span key={ph} className={`crit${ph === r.phase ? " pass" : ""}`} style={{ padding: "1px 6px", fontSize: 11.5 }}>{ph}</span>)}
+    </span>);
+  for (const s of r.skills?.active ?? []) items.push(
+    <span key={`sk-${s}`} className="crit pass" title={r.skills?.enforced.includes(s) ? "its required steps were enforced" : "active skill"}>
+      <Icon name="check" size={12} />{s}{r.skills?.enforced.includes(s) ? " · enforced" : ""}</span>);
+  if (mem && mem.recalls > 0) items.push(<span key="mem" className="cx" title="memory recalls / memories found">memory {mem.recalls}× · {mem.hits} found</span>);
+  if (ctx && (ctx.compactions > 0 || ctx.forced > 0)) items.push(
+    <span key="ctx" className="cx" title={`window ${ctx.window.toLocaleString()} tokens`}>context kept in window · {ctx.compactions} compactions{ctx.forced ? ` · ${ctx.forced} cut` : ""}</span>);
+  if (p && (p.repeats > 0 || p.warnings > 0 || p.semantic > 0)) items.push(
+    <span key="loop" className={`crit${p.warnings ? " fail" : ""}`} title="repeated reads served from memory / same information again / strategy checks">
+      loops caught: {p.repeats} repeats · {p.semantic} same-info · {p.warnings} strategy checks</span>);
+  for (const a of r.artifacts ?? []) items.push(
+    <span key={`a-${a.id}`} className="cx" title={`${a.chars.toLocaleString()} characters, read in parts`}><Icon name="file" size={12} /> {a.name} · {a.parts} parts</span>);
+  for (const j of waiting) items.push(
+    <span key={`sp-${j.id}`} className="crit" title={j.error || undefined}>{j.role}: {j.state.replace(/_/g, " ")}</span>);
+  if (!items.length) return null;
+  return <div className="row wrap runtime-row" style={{ gap: 6, fontSize: 12 }} aria-label="What the harness is doing">{items}</div>;
 }
 
 /** The first thing you read: the objective in your words, the done-when checks, the plan and where it is now. */
@@ -50,6 +80,7 @@ export function MissionBar({ sessionId, m, done, onOpen, compact = false, onFold
       </button>
       {fold}
       <div className="row wrap">{m.criteria.map(c => <Crit key={c.id} c={c} />)}</div>
+      <RuntimeRow r={m.runtime} />
       <div className="col" style={{ gap: 8 }}>
         <div className="steps" aria-label="Plan progress">{steps.map((c, i) => <i key={i} className={c} title={m.plan.steps[i]} />)}</div>
         <div className="now">

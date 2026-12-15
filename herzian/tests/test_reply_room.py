@@ -16,7 +16,10 @@ def test_a_reply_gets_the_free_room_not_a_fixed_cap():
     assert k.reply_budget(msgs, 0) == 16384                       # 0 = up to the reply cap
     assert k.reply_budget(msgs, 40000) > 30000                    # a bigger ask gets what is free
     full = [{"role": "system", "content": "x" * int(32700 * 3.5)}]
-    assert k.reply_budget(full, 0) >= 1024                        # never the old 256
+    # a nearly full window never gets a reply bigger than the room left (the provider would refuse the call);
+    # the job compacts first because the window is cramped
+    assert k.reply_budget(full, 0) <= max(1, k.window - k.estimate(full) - 64)
+    assert k.cramped(full)
 
 
 def test_the_window_compacts_early_enough_to_leave_room_for_a_reply():

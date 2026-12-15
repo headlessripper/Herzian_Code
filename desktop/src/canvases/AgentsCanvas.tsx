@@ -268,6 +268,20 @@ export function AgentsCanvas({ sessionId }: { sessionId: string }) {
         <>
           <div className="label" style={{ marginTop: 6 }}>Its job</div>
           <div className="muted" style={{ fontSize: 12.5 }}>{selected.objective}</div>
+          {selected.contract && <>
+            <div className="label" style={{ marginTop: 6 }}>Contract</div>
+            <div className="muted" style={{ fontSize: 12.5 }}>
+              Owes {selected.contract.deliverable === "change" ? "a checked change to the files" : "a report with evidence"} &middot; {selected.contract.maxSteps} steps
+              {selected.contract.doneWhen.length > 0 && <ul style={{ margin: "4px 0 0 16px", padding: 0 }}>{selected.contract.doneWhen.map((d, i) => <li key={i}>{d}</li>)}</ul>}
+            </div>
+          </>}
+          {selected.task && selected.task !== "running" && <>
+            <div className="label" style={{ marginTop: 6 }}>Ended</div>
+            <div style={{ fontSize: 12.5 }}><b>{selected.task}</b>{selected.why ? <span className="muted"> &middot; {selected.why}</span> : null}
+              {selected.tokens ? <span className="muted"> &middot; {selected.tokens.toLocaleString()} tokens</span> : null}</div>
+            {selected.report?.evidence && <div className="muted" style={{ fontSize: 12.5 }}>Evidence: {selected.report.evidence}</div>}
+            {selected.report?.left && selected.report.left.toLowerCase() !== "none" && <div className="muted" style={{ fontSize: 12.5 }}>Left: {selected.report.left}</div>}
+          </>}
           {!!selected.log?.length && <>
             <div className="label" style={{ marginTop: 6 }}>What it did</div>
             <ol className="agent-log mono">{selected.log.map((l, i) => <li key={i}>{l}</li>)}</ol>

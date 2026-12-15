@@ -1,6 +1,8 @@
 """The specialist operations: small jobs done by small models so the primary LLM's context is spent on
-the person's work. Each returns None when no backend serves its role; callers keep their
-deterministic path then.
+the person's work. Calls go through the specialist dependency scheduler (specialist_deps.py): a summary or an image
+description a job needs waits for its model to come up and is retried once; a failure is reported in the server's
+own words. Summaries always have a deterministic fallback (the extractive summarizer), so compaction never goes on
+without one. The rest return None when no backend serves their role; callers keep their deterministic path then.
 """
 from __future__ import annotations
 
@@ -11,6 +13,7 @@ from Core.config import setting
 
 from ..core.internal import first_json
 from .registry import ModelRouter, NoBackend
+from .specialist_deps import Outcome, call
 
 SUMMARY_INPUT_CHARS = setting("HERZIAN_SUMMARY_INPUT_CHARS", 12000, "Characters of conversation the summarizer reads (newest kept).")
 SUMMARY_TOKENS = setting("HERZIAN_SUMMARY_TOKENS", 400, "Tokens the summarizer may write.")
@@ -19,6 +22,9 @@ REVIEW_TOKENS = setting("HERZIAN_REVIEW_TOKENS", 600, "Tokens the reviewer speci
 REASON_TOKENS = setting("HERZIAN_REASON_TOKENS", 4096,
                         "Tokens a reasoner may write when asked for a second opinion (its thinking counts against this).")
 DESCRIBE_TOKENS = setting("HERZIAN_DESCRIBE_TOKENS", 500, "Tokens a vision model may write describing an image.")
+DESCRIBE_MAX_PX = setting("HERZIAN_DESCRIBE_MAX_PX", 1024,
+                          "Longest side an image is scaled to before the vision specialist reads it (small models have small windows).")
+DESCRIBE_RETRY_PX = setting("HERZIAN_DESCRIBE_RETRY_PX", 512, "Longest side of the second try when the vision specialist refused an image as too big.")
 REVIEW_FINDINGS = setting("HERZIAN_REVIEW_FINDINGS", 6, "Most findings the reviewer specialist reports.")
 
 _SUMMARY = ("Summarize this work log for the engineer who continues it. Keep: the goal, decisions made and why, "
@@ -40,16 +46,20 @@ class Finding:
         return f"- {self.file}{':' + str(self.line) if self.line else ''} [{self.severity}] {self.issue}"
 
 
-def summarize(models: ModelRouter | None, text: str, purpose: str = "") -> str | None:
-    if models is None or not text.strip():
+def summarize(models: ModelRouter | None, text: str, purpose: str = "", mandatory: bool = True, cancel=None) -> str | None:
+    """A summary of `text` for whoever continues the work. Mandatory by default: the job waits for the summarizer;
+    if no model can serve, the extractive summarizer (no model) writes one, so a compaction never goes without."""
+    if not text.strip():
         return None
     text = text[-int(SUMMARY_INPUT_CHARS):]
     msgs = [{"role": "system", "content": _SUMMARY}, {"role": "user", "content": (f"Goal: {purpose}\n\n" if purpose else "") + text}]
-    try:
-        out = models.run("summarize", lambda b: b.complete(msgs, int(SUMMARY_TOKENS)), {"text": text, "purpose": purpose})
-    except NoBackend:
-        return None
-    return out.strip() or None
+    o = call(models, "summarize", lambda b: b.complete(msgs, int(SUMMARY_TOKENS)), {"text": text, "purpose": purpose},
+             mandatory=mandatory and models is not None, cancel=cancel) if models is not None else Outcome("failed")
+    if o.ok and str(o.value or "").strip():
+        return str(o.value).strip()
+    from .backends import ExtractiveSummarizer          # the deterministic floor: never no summary at all
+    out = ExtractiveSummarizer().complete(msgs, int(SUMMARY_TOKENS)).strip()
+    return out or None
 
 
 def review_diff(models: ModelRouter | None, objective: str, diff: str) -> list[Finding] | None:
@@ -118,34 +128,68 @@ def reason(models: ModelRouter | None, question: str, context: str = "") -> str 
     return out.strip() or None
 
 
-def _image_part(image: str) -> dict:
-    """An OpenAI image_url part from base64 data, a data: URL or a file path."""
+def _image_part(image: str, max_px: int | None = None) -> dict:
+    """An OpenAI image_url part from base64 data, a data: URL or a file path, scaled so its longest side is at
+    most `max_px` (a vision specialist's window is small: a full-size screenshot overflows it)."""
     import base64
+    import io
     import mimetypes
     import os
     if image.startswith("data:"):
-        url = image
+        head, _, data = image.partition(",")
+        mime, raw = (head[5:].split(";")[0] or "image/png"), base64.b64decode(data or "")
     elif os.path.isfile(image):
         mime = mimetypes.guess_type(image)[0] or "image/png"
         with open(image, "rb") as f:
-            url = f"data:{mime};base64," + base64.b64encode(f.read()).decode()
+            raw = f.read()
     else:
-        url = "data:image/png;base64," + image
-    return {"type": "image_url", "image_url": {"url": url}}
+        mime, raw = "image/png", base64.b64decode(image)
+    px = int(max_px or DESCRIBE_MAX_PX)
+    try:
+        from PIL import Image
+        im = Image.open(io.BytesIO(raw))
+        if max(im.size) > px or mime not in ("image/png", "image/jpeg"):
+            im.thumbnail((px, px))
+            out = io.BytesIO()
+            im.convert("RGB").save(out, "JPEG", quality=88)
+            raw, mime = out.getvalue(), "image/jpeg"
+    except Exception:
+        pass
+    return {"type": "image_url", "image_url": {"url": f"data:{mime};base64," + base64.b64encode(raw).decode()}}
+
+
+_TOO_BIG = ("context", "too large", "too long", "exceeds", "n_ctx", "batch")
+
+
+def see(models: ModelRouter | None, image: str, question: str = "", cancel=None) -> Outcome:
+    """Perception for a primary LLM that cannot see, as an explicit outcome: the vision specialist's words, or why
+    there are none. The job waits for a vision model still loading (mandatory); an image refused as too big for the
+    specialist's window is tried again smaller."""
+    if not image:
+        return Outcome("failed", error="no image")
+    ask = question or "Describe this image precisely: what it shows, any text in it, and anything unusual."
+    last = Outcome("failed", error="no vision model is set up")
+    for px in (int(DESCRIBE_MAX_PX), int(DESCRIBE_RETRY_PX)):
+        try:
+            part = _image_part(image, px)
+        except Exception as e:
+            return Outcome("failed", error=f"the image could not be read: {e}")
+        msgs = [{"role": "user", "content": [{"type": "text", "text": ask}, part]}]
+        last = call(models, "describe_image", lambda b: b.complete(msgs, int(DESCRIBE_TOKENS)),
+                    {"question": question, "image": True}, mandatory=True, cancel=cancel)
+        if last.ok and str(last.value or "").strip():
+            return Outcome("completed", str(last.value).strip(), backend=last.backend, job=last.job)
+        if not any(w in (last.error or "").lower() for w in _TOO_BIG):
+            break
+    if last.ok:
+        return Outcome("failed", error="the vision model returned nothing", backend=last.backend, job=last.job)
+    return last
 
 
 def describe_image(models: ModelRouter | None, image: str, question: str = "") -> str | None:
     """Perception for a primary LLM that cannot see: a vision model describes the image (or answers about it)."""
-    if models is None or not image:
-        return None
-    msgs = [{"role": "user", "content": [
-        {"type": "text", "text": question or "Describe this image precisely: what it shows, any text in it, and anything unusual."},
-        _image_part(image)]}]
-    try:
-        out = models.run("describe_image", lambda b: b.complete(msgs, int(DESCRIBE_TOKENS)), {"question": question, "image": True})
-    except NoBackend:
-        return None
-    return out.strip() or None
+    o = see(models, image, question)
+    return o.value if o.ok else None
 
 
 def route(models: ModelRouter | None, request) -> dict:
