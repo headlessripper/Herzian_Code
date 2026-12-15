@@ -245,6 +245,7 @@ def test_engine_matches_the_driver_cuda_version_and_keeps_engines_apart(tmp_path
     from herzian.server.engine_update import EngineUpdater, kind_of
     assets = [{"name": n} for n in ("llama-b1-bin-win-cuda-12.4-x64.zip", "llama-b1-bin-win-cuda-13.5-x64.zip",
                                     "llama-b1-bin-win-cuda-13.5-arm64.zip", "cudart-llama-bin-win-cuda-12.4-x64.zip",
+                                    "cudart-llama-b1-bin-ubuntu-cuda-13.5-x64.tar.gz",
                                     "cudart-llama-bin-win-cuda-13.5-x64.zip", "llama-b1-bin-win-cpu-x64.zip",
                                     "llama-b1-bin-win-vulkan-x64.zip", "llama-b1-bin-win-rocm-10.0-x64.zip")]
     pick = lambda k, cuda=None: [a["name"] for a in pick_asset(assets, k, windows=True, cuda=cuda)]

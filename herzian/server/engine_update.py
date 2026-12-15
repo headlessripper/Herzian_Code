@@ -151,8 +151,9 @@ def pick_asset(assets: list[dict], backend: str, windows: bool = os.name == "nt"
     out = [main]
     if windows and "cuda" in main.get("name", ""):
         ver = re.search(r"cuda-([\d.]+)", main["name"])
+        # The Windows runtime DLLs only: releases also carry cudart for Ubuntu (.tar.gz) and arm64.
         rt = next((a for n, a in names if n.startswith("cudart") and ver and f"cuda-{ver.group(1)}" in n
-                   and "arm64" not in n), None)
+                   and re.search(r"-win-[\w.-]*-x64\.zip$", n)), None)
         if rt:
             out.append(rt)
     return out
