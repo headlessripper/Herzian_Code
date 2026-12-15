@@ -72,3 +72,69 @@ def resolve_argv(argv: list[str]) -> list[str]:
     if found is None:
         raise Missing(head)
     return [found, *rest]
+
+
+# ---- process trees ------------------------------------------------------------------------------------------
+# A shell command, a dev server or an MCP server usually starts children of its own (cmd.exe -> npm -> node).
+# Killing only the direct child leaves those running, so every launch here starts a new process group and every
+# stop takes the whole tree down.
+
+def group_kwargs() -> dict:
+    """Popen keyword arguments that put the child in its own process group (killable as a tree)."""
+    import subprocess
+    if os.name == "nt":
+        return {"creationflags": getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0) | getattr(subprocess, "CREATE_NO_WINDOW", 0)}
+    return {"start_new_session": True}
+
+
+def kill_tree(proc, timeout: float = 5.0) -> None:
+    """Stop a process and everything it started. Never raises."""
+    import signal
+    import subprocess
+    if proc is None or proc.poll() is not None:
+        return
+    try:
+        if os.name == "nt":
+            subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], capture_output=True, timeout=timeout,
+                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        else:
+            try:
+                os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+            except (ProcessLookupError, PermissionError, OSError):
+                pass
+    except Exception:
+        pass
+    try:
+        if proc.poll() is None:
+            proc.kill()
+        proc.wait(timeout=timeout)
+    except Exception:
+        pass
+
+
+def run_cancellable(argv, cwd=None, timeout: float = 120.0, env=None, shell: bool = False, cancel=None):
+    """subprocess.run that also stops when `cancel` (a threading.Event) is set, and kills the whole process tree on
+    a timeout or a cancel. Returns (returncode, stdout, stderr, timed_out, cancelled)."""
+    import subprocess
+    import time
+    p = subprocess.Popen(argv, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL,
+                         text=True, encoding="utf-8", errors="replace", env=env, shell=shell, **group_kwargs())
+    end = time.monotonic() + float(timeout)
+    out_parts: list[str] = []
+    err_parts: list[str] = []
+    while True:
+        try:
+            o, e = p.communicate(timeout=0.25)
+            out_parts.append(o or "")
+            err_parts.append(e or "")
+            return p.returncode, "".join(out_parts), "".join(err_parts), False, False
+        except subprocess.TimeoutExpired:
+            pass
+        stopped = cancel is not None and cancel.is_set()
+        if stopped or time.monotonic() > end:
+            kill_tree(p)
+            try:
+                o, e = p.communicate(timeout=2)
+            except Exception:
+                o, e = "", ""
+            return p.returncode, (o or ""), (e or ""), not stopped, stopped

@@ -1,7 +1,12 @@
 """The web chat the developer server shows at / when "Expose Web UI" is on: one self-contained page where people
 talk with Alpha, in Herzian Code's own look (the Ember theme, the serif alpha mark, the mind's teal ring). It needs no
 CDN: the fonts load from Google when the internet is there and fall back to the system's otherwise.
-Conversations stay in the visitor's browser."""
+Conversations stay in the visitor's browser.
+
+It runs on the same runtime as the app: attachments (files, images, paste, drop) go to the server, which reads them
+with the app's digest (window-sized, big documents read in parts, images described by the vision specialist when the
+model cannot see), and voice uses the browser's own speech recognition (talk) and speech synthesis (read replies
+aloud), so it works on a phone without installing anything."""
 
 PAGE = r"""<!doctype html>
 <html lang="en">
@@ -122,6 +127,17 @@ textarea::placeholder { color: var(--text-3); }
 .send svg { width: 16px; height: 16px; }
 .send:disabled { opacity: .45; cursor: default; }
 .send.stop { background: var(--raised); color: var(--text); border: 1px solid var(--line-3); }
+.ib.on { color: var(--acc); background: var(--acc-bg); }
+.ib.rec { color: var(--bad); background: var(--bad-bg); animation: pulse 1.2s infinite; }
+@keyframes pulse { 50% { opacity: .55; } }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chips:empty { display: none; }
+.chip { display: inline-flex; align-items: center; gap: 6px; background: var(--raised); border: 1px solid var(--line-3); border-radius: 9px; padding: 3px 6px 3px 8px; font-size: 12.5px; max-width: 240px; }
+.chip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chip img { width: 22px; height: 22px; object-fit: cover; border-radius: 5px; }
+.chip button { border: 0; background: none; color: var(--text-3); padding: 0 2px; }
+.att { font-size: 12px; color: var(--text-3); margin-top: 4px; }
+main.drag .box { border-color: var(--acc); box-shadow: var(--glow); }
 
 /* the passcode gate */
 .gate { position: fixed; inset: 0; z-index: 20; background: var(--bg); display: grid; place-items: center; padding: 20px; }
@@ -161,8 +177,14 @@ textarea::placeholder { color: var(--text-3); }
   </header>
   <div id="log"><div class="wrap" id="msgs"></div></div>
   <form id="f"><div class="box">
+    <div class="chips" id="chips"></div>
     <textarea id="t" rows="1" placeholder="Message Alpha" autofocus></textarea>
-    <div class="row"><span class="hint">Enter to send &middot; Shift+Enter for a new line</span>
+    <div class="row">
+      <input type="file" id="file" multiple hidden>
+      <button class="ib" id="attach" type="button" aria-label="Attach files" title="Attach files (or paste, or drop)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="18" height="18"><path d="M21 12.5l-8.5 8.5a5 5 0 01-7-7l9-9a3.5 3.5 0 015 5l-9 9a2 2 0 01-3-3l8.5-8.5"/></svg></button>
+      <button class="ib" id="mic" type="button" aria-label="Talk" title="Talk (speech to text)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="18" height="18"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0014 0M12 18v3"/></svg></button>
+      <button class="ib" id="speak" type="button" aria-label="Read replies aloud" title="Read replies aloud"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="18" height="18"><path d="M11 5L6 9H3v6h3l5 4zM15.5 8.5a5 5 0 010 7M18.5 5.5a9 9 0 010 13"/></svg></button>
+      <span class="hint">Enter to send &middot; Shift+Enter for a new line</span>
       <button class="send" id="s" type="submit">Send <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button></div>
   </div></form>
 </main>
@@ -172,6 +194,28 @@ textarea::placeholder { color: var(--text-3); }
   const store = { get(k, d) { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch { return d; } },
                   set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} } };
   let chats = store.get("alpha.chats", []), cur = store.get("alpha.cur", null), code = store.get("alpha.code", ""), busy = false, ctl = null;
+  let pending = [], speak = store.get("alpha.speak", false), rec = null;
+  const MAX_MB = 20;
+  function chips() {
+    const c = $("chips"); c.innerHTML = "";
+    pending.forEach((f, k) => {
+      const d = document.createElement("span"); d.className = "chip";
+      d.innerHTML = (f.data.startsWith("data:image/") ? '<img alt="" src="' + f.data + '">' : "") + "<span>" + esc(f.name) + '</span><button type="button" aria-label="Remove">&times;</button>';
+      d.querySelector("button").onclick = () => { pending.splice(k, 1); chips(); }; c.appendChild(d);
+    });
+  }
+  function addFiles(list) {
+    [...list].forEach(file => {
+      if (file.size > MAX_MB * 1048576) { alert(file.name + " is over " + MAX_MB + " MB"); return; }
+      const r = new FileReader(); r.onload = () => { pending.push({ name: file.name || "pasted.png", data: r.result }); chips(); }; r.readAsDataURL(file);
+    });
+  }
+  function say(text) {
+    if (!speak || !window.speechSynthesis || !text) return;
+    speechSynthesis.cancel();
+    const plain = text.replace(/```[\s\S]*?```/g, " (code) ").replace(/[*_`#>|]/g, "");
+    speechSynthesis.speak(new SpeechSynthesisUtterance(plain.slice(0, 4000)));
+  }
   const chat = () => chats.find(c => c.id === cur);
   const save = () => { store.set("alpha.chats", chats.slice(0, 50)); store.set("alpha.cur", cur); };
   const esc = s => s.replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
@@ -233,7 +277,7 @@ textarea::placeholder { color: var(--text-3); }
       return;
     }
     m.innerHTML = c.messages.map((x, k) => {
-      if (x.role === "user") return '<div class="msg user"><div class="body">' + md(x.content) + "</div></div>";
+      if (x.role === "user") return '<div class="msg user"><div class="body">' + md(x.content) + (x.files && x.files.length ? '<div class="att">&#128206; ' + x.files.map(esc).join(", ") + "</div>" : "") + "</div></div>";
       const last = k === c.messages.length - 1, thinking = busy && last;
       return '<div class="msg alpha"><span class="av' + (thinking ? " think" : "") + '">&#945;</span><div class="body"><div class="who"><b>Alpha</b></div>' +
         (x.error ? '<div class="err">' + esc(x.content) + "</div>" : x.content ? md(x.content) : '<span class="typing"><i></i><i></i><i></i></span>') + "</div></div>";
@@ -248,12 +292,13 @@ textarea::placeholder { color: var(--text-3); }
   }
   async function send(text) {
     if (!chat()) fresh();
-    const c = chat(); c.messages.push({ role: "user", content: text }); if (!c.title) c.title = text.slice(0, 48);
+    const files = pending; pending = []; chips();
+    const c = chat(); c.messages.push({ role: "user", content: text, files: files.map(f => f.name) }); if (!c.title) c.title = text.slice(0, 48);
     const a = { role: "assistant", content: "" }; c.messages.push(a); setBusy(true); save(); render();
     ctl = new AbortController();
     try {
       const r = await fetch("/ui/chat", { method: "POST", signal: ctl.signal, headers: { "Content-Type": "application/json", "X-Alpha-Passcode": code },
-        body: JSON.stringify({ stream: true, messages: c.messages.filter(x => !x.error && x !== a).map(x => ({ role: x.role, content: x.content })) }) });
+        body: JSON.stringify({ stream: true, attachments: files, messages: c.messages.filter(x => !x.error && x !== a).map(x => ({ role: x.role, content: x.content })) }) });
       if (r.status === 401) { c.messages.splice(-2, 2); save(); setBusy(false); render(); gate(true); return; }
       if (!r.ok) { const j = await r.json().catch(() => ({})); throw new Error((j.error && j.error.message) || r.statusText); }
       const rd = r.body.getReader(), dec = new TextDecoder(); let buf = "";
@@ -267,7 +312,7 @@ textarea::placeholder { color: var(--text-3); }
       if (e.name === "AbortError") { if (!a.content) a.content = "(stopped)"; }
       else { a.content = "Alpha could not answer: " + e.message; a.error = true; }
     }
-    finally { ctl = null; setBusy(false); save(); render(); }
+    finally { ctl = null; setBusy(false); save(); render(); if (!a.error) say(a.content); }
   }
   function gate(wrong) {
     const g = document.createElement("div"); g.className = "gate";
@@ -282,7 +327,29 @@ textarea::placeholder { color: var(--text-3); }
     const cp = e.target.closest("[data-copy]"); if (cp) { const t = cp.closest(".code").querySelector("code").textContent;
       (navigator.clipboard ? navigator.clipboard.writeText(t) : Promise.reject()).then(() => { cp.textContent = "Copied"; setTimeout(() => cp.textContent = "Copy", 1200); }).catch(() => {}); }
   };
-  $("f").onsubmit = e => { e.preventDefault(); if (busy) { if (ctl) ctl.abort(); return; } const v = $("t").value.trim(); if (!v) return; $("t").value = ""; $("t").style.height = ""; send(v); };
+  $("attach").onclick = () => $("file").click();
+  $("file").onchange = e => { addFiles(e.target.files); e.target.value = ""; };
+  $("t").onpaste = e => { const fs = [...(e.clipboardData || {}).files || []]; if (fs.length) { e.preventDefault(); addFiles(fs); } };
+  const mainEl = document.querySelector("main");
+  mainEl.ondragover = e => { e.preventDefault(); mainEl.classList.add("drag"); };
+  mainEl.ondragleave = () => mainEl.classList.remove("drag");
+  mainEl.ondrop = e => { e.preventDefault(); mainEl.classList.remove("drag"); addFiles(e.dataTransfer.files); };
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SR) $("mic").style.display = "none";
+  $("mic").onclick = () => {
+    if (rec) { rec.stop(); return; }
+    rec = new SR(); rec.interimResults = true; rec.continuous = false; rec.lang = navigator.language || "en-US";
+    const base = $("t").value ? $("t").value + " " : "";
+    rec.onresult = ev => { let t = ""; for (const r of ev.results) t += r[0].transcript; $("t").value = base + t; $("t").oninput();
+      if (ev.results[ev.results.length - 1].isFinal && store.get("alpha.voiceSend", true)) { rec.stop(); setTimeout(() => $("f").requestSubmit(), 150); } };
+    rec.onend = () => { rec = null; $("mic").classList.remove("rec"); };
+    rec.onerror = () => { rec = null; $("mic").classList.remove("rec"); };
+    $("mic").classList.add("rec"); rec.start();
+  };
+  if (!window.speechSynthesis) $("speak").style.display = "none";
+  $("speak").classList.toggle("on", speak);
+  $("speak").onclick = () => { speak = !speak; store.set("alpha.speak", speak); $("speak").classList.toggle("on", speak); if (!speak && window.speechSynthesis) speechSynthesis.cancel(); };
+  $("f").onsubmit = e => { e.preventDefault(); if (busy) { if (ctl) ctl.abort(); return; } const v = $("t").value.trim() || (pending.length ? "(see the attached)" : ""); if (!v) return; $("t").value = ""; $("t").style.height = ""; send(v); };
   $("t").onkeydown = e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); if (!busy) $("f").requestSubmit(); } };
   $("t").oninput = () => { $("t").style.height = ""; $("t").style.height = Math.min(220, $("t").scrollHeight) + "px"; };
   $("new").onclick = fresh; $("new2").onclick = fresh;

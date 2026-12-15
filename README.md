@@ -50,7 +50,7 @@ Nothing is claimed ("Alpha learns on its own") until the matching proof says PRO
 
 ## Principles
 
-1. **Cognitive authority belongs to Alpha.** Connected models (Claude, GPT, a local llama-server and others) are instruments. They supply language and reasoning. Alpha owns the objective, keeps the understanding, coordinates the work, judges the outcome, keeps the experience and learns from it.
+1. **The connected LLM leads the coding; AlphaMind supports it.** Since the Herzian redesign (`docs/superpowers/specs/2026-12-01-herzian-code-redesign-design.md`) the connected model (Claude, GPT, a local llama-server and others) is the cognitive authority for the work: it reads, plans, writes and decides. AlphaMind supplies memory, lessons, risk signals and verification, and the runtime (permissions, sandboxing, verification, journal) sits under both: neither the model nor AlphaMind can bypass it.
 2. **The organs are not agents.** They don't speak, negotiate or decide on their own. They are functional parts of one cognitive process.
 3. **No permanent cortex.** Alpha's identity, memory, objectives, learned lessons and history live outside any model's weights. Swap the model, and Alpha is still Alpha. Every capability Alpha borrows sits behind an interface Alpha could one day fill itself.
 4. **Learning must change behaviour.** Storing that something failed is not learning. A lesson counts when it changes what Alpha does next time, in a situation it has not seen. Every learned change carries its provenance, is versioned, and can be rolled back.
@@ -64,6 +64,8 @@ Nothing is claimed ("Alpha learns on its own") until the matching proof says PRO
 ## The architecture
 
 The code is organised like the brain it models: one **drive** per brain system, each holding its organs.
+
+> **Since P1** only `Memory_Drive` remains of the drives below; the Emotion, Executive, Language, Motivation and Self drives were retired. Jobs use operational signals (`herzian/organs/signals.py`: Health, Risk, Regulation) and `herzian/organs/evaluation.py` (Reward). The table is kept as the history of the design.
 
 | Drive | Organs | What they do today |
 |---|---|---|

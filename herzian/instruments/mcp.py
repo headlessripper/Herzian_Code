@@ -18,7 +18,7 @@ from dataclasses import dataclass, field
 
 from Core.config import setting
 
-from .procs import Missing, resolve_argv
+from .procs import Missing, group_kwargs, kill_tree, resolve_argv
 from .tools import Tool
 
 TIMEOUT_S = setting("HERZIAN_MCP_TIMEOUT_S", 60.0, "Seconds to wait for an MCP server's answer.")
@@ -27,6 +27,14 @@ START_TIMEOUT_S = setting("HERZIAN_MCP_START_TIMEOUT_S", 120.0,
 PROTOCOL = setting("HERZIAN_MCP_PROTOCOL", "2025-06-18", "MCP protocol version Herzian Code asks for.")
 STDERR_LINES = setting("HERZIAN_MCP_STDERR_LINES", 40, "Lines of an MCP server's error output kept to explain a failure.")
 RESULT_MAX_CHARS = setting("HERZIAN_MCP_RESULT_MAX_CHARS", 12000, "Characters of one MCP tool result the cortex gets.")
+ENV_PASS = setting("HERZIAN_MCP_ENV_PASS",
+                   "PATH,PATHEXT,SYSTEMROOT,SYSTEMDRIVE,WINDIR,COMSPEC,TEMP,TMP,TMPDIR,HOME,USERPROFILE,HOMEDRIVE,HOMEPATH,"
+                   "APPDATA,LOCALAPPDATA,PROGRAMDATA,PROGRAMFILES,PROGRAMFILES(X86),PROGRAMW6432,COMMONPROGRAMFILES,USERNAME,"
+                   "USER,LOGNAME,SHELL,LANG,LANGUAGE,LC_ALL,LC_CTYPE,TERM,TZ,OS,PROCESSOR_ARCHITECTURE,NUMBER_OF_PROCESSORS,"
+                   "XDG_CONFIG_HOME,XDG_DATA_HOME,XDG_CACHE_HOME,XDG_RUNTIME_DIR,NODE_EXTRA_CA_CERTS,SSL_CERT_FILE,"
+                   "HTTP_PROXY,HTTPS_PROXY,NO_PROXY,http_proxy,https_proxy,no_proxy,NVM_HOME,NVM_SYMLINK,UV_CACHE_DIR",
+                   "Environment variables an MCP server process inherits (comma-separated); everything else, API keys "
+                   "included, stays out unless the connector's own env sets it.")
 
 log = logging.getLogger("alpha.code.mcp")
 
@@ -46,6 +54,15 @@ class MCPServerConfig:
     perm: str = "run"
     url: str = ""                       # a remote server (Streamable HTTP) instead of a command
     headers: dict = field(default_factory=dict)
+
+
+def server_env(extra: dict | None = None) -> dict:
+    """The environment an MCP server starts with: the allowlisted basics from ours, plus its connector's own values.
+    An MCP server is third-party code; it never sees the sidecar's secrets by accident."""
+    allow = {k.strip().upper() for k in str(ENV_PASS).split(",") if k.strip()}
+    env = {k: v for k, v in os.environ.items() if k.upper() in allow}
+    env.update({str(k): str(v) for k, v in (extra or {}).items()})
+    return env
 
 
 def _text_of(res: dict) -> str:
@@ -94,12 +111,10 @@ class MCPClient:
                 argv = resolve_argv([self.cfg.command, *self.cfg.args])
             except Missing as e:
                 raise MCPError(str(e)) from e
-            flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
             try:
                 self.proc = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                             text=True, encoding="utf-8", errors="replace",
-                                             env=dict(os.environ, **{str(k): str(v) for k, v in self.cfg.env.items()}),
-                                             bufsize=1, creationflags=flags)
+                                             text=True, encoding="utf-8", errors="replace", env=server_env(self.cfg.env),
+                                             bufsize=1, **group_kwargs())
             except OSError as e:
                 raise MCPError(f"could not start {argv[0]}: {e}") from e
             threading.Thread(target=self._read_out, daemon=True, name=f"mcp-{self.cfg.id}-out").start()
@@ -131,10 +146,7 @@ class MCPClient:
 
     def stop(self) -> None:
         if self.proc is not None:
-            try:
-                self.proc.kill()
-            except OSError:
-                pass
+            kill_tree(self.proc)                 # npx/uvx servers run as a child of a shim: take the tree down
             self.proc = None
         if self._http is not None:
             self._http.close()

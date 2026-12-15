@@ -6,6 +6,7 @@ import { useTick } from "@/lib/refresh";
 import { sidecarAvailable, sidecarRestart } from "@/native/sidecar";
 import { useBackend } from "@/rpc/BackendProvider";
 import { Sec, Switch } from "../Rows";
+import { BackendUpdate } from "../BackendUpdate";
 
 const SOURCE: Record<EnvItem["source"], string> = { you: "changed by you", environment: "set in the environment", "this machine": ".env.local", ".env": ".env", default: "default" };
 
@@ -81,6 +82,7 @@ export function EnvironmentTab() {
 
   return (
     <>
+      <BackendUpdate />
       <Sec title="Your changes" action={sidecarAvailable() ? (
         <button type="button" className={`btn sm${dirty ? " pri" : ""}`} disabled={restarting} onClick={() => void restart()}>
           <Icon name="refresh" size={14} /> {restarting ? "Restarting…" : "Restart Alpha to apply"}

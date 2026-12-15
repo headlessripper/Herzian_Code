@@ -5,7 +5,8 @@ import { env } from "@/lib/env";
 export type ConnState = "open" | "closed";
 
 export interface Transport {
-  send(text: string): void;
+  /** Sends now, or queues until the socket opens; the returned function takes a queued message back. */
+  send(text: string): (() => void) | void;
   onMessage(cb: (text: string) => void): void;
   onState(cb: (s: ConnState) => void): void;
   close(): void;
@@ -22,7 +23,7 @@ export class RpcError extends Error {
 export const BOOTING = -32001;
 export const BOOT_POLL_MS = env.BOOT_POLL_MS;
 
-type Pending = { resolve: (v: unknown) => void; reject: (e: RpcError) => void; timer: ReturnType<typeof setTimeout> };
+type Pending = { resolve: (v: unknown) => void; reject: (e: RpcError) => void; timer: ReturnType<typeof setTimeout>; cancel?: () => void };
 
 /** JSON-RPC 2.0 over one transport. Reconnecting is the transport's job; the client fails
  *  pending calls when the socket drops and re-subscribes to events when it comes back. */
@@ -55,15 +56,19 @@ export class RpcClient {
 
   private booting: Promise<void> | null = null;
 
-  /** Resolves once the sidecar says Alpha is ready (or is a sidecar without app.status). */
+  /** Resolves once the sidecar says Alpha is ready (or is a sidecar without app.status); rejects after BOOT_WAIT_MS. */
   untilReady(): Promise<void> {
     if (!this.booting) {
-      this.booting = new Promise<void>(resolve => {
-        const ask = () => setTimeout(() => {
-          this.once("app.status", {}).then(s => (s.ready ? resolve() : ask()), e => {
-            if (e instanceof RpcError && e.code === -32601) resolve(); else ask();
-          });
-        }, BOOT_POLL_MS);
+      const deadline = Date.now() + env.BOOT_WAIT_MS;
+      this.booting = new Promise<void>((resolve, reject) => {
+        const ask = () => {
+          if (Date.now() > deadline) { reject(new RpcError("timeout", "Herzian Code did not finish booting")); return; }
+          setTimeout(() => {
+            this.once("app.status", {}).then(s => (s.ready ? resolve() : ask()), e => {
+              if (e instanceof RpcError && e.code === -32601) resolve(); else ask();
+            });
+          }, BOOT_POLL_MS);
+        };
         ask();
       }).finally(() => { this.booting = null; });
     }
@@ -76,11 +81,13 @@ export class RpcClient {
     const id = this.nextId++;
     return new Promise<Result<M>>((resolve, reject) => {
       const timer = setTimeout(() => {
+        this.pending.get(id)?.cancel?.();
         this.pending.delete(id);
         reject(new RpcError("timeout", `${method} timed out`));
       }, this.timeoutMs);
-      this.pending.set(id, { resolve: resolve as (v: unknown) => void, reject, timer });
-      this.t.send(JSON.stringify({ jsonrpc: "2.0", id, method, params }));
+      const entry: Pending = { resolve: resolve as (v: unknown) => void, reject, timer };
+      this.pending.set(id, entry);
+      entry.cancel = this.t.send(JSON.stringify({ jsonrpc: "2.0", id, method, params })) || undefined;
     });
   }
 
@@ -101,6 +108,7 @@ export class RpcClient {
     if (s === "closed") {
       for (const [id, p] of this.pending) {
         clearTimeout(p.timer);
+        p.cancel?.();
         p.reject(new RpcError("disconnected", "Herzian Code isn't running"));
         this.pending.delete(id);
       }

@@ -37,10 +37,12 @@ from .webui import PAGE
 PORT = setting("HERZIAN_DEV_PORT", 7850, "Port of the developer server (OpenAI-compatible API and web chat).")
 LOG_LINES = setting("HERZIAN_DEV_LOG", 300, "Requests the developer server keeps in its log.")
 RATE_PER_MIN = setting("HERZIAN_DEV_RATE_PER_MIN", 120, "Requests a minute one API key (or one device) may make.")
-MAX_BODY = setting("HERZIAN_DEV_MAX_BODY", 8 << 20, "Largest request body the developer server reads, in bytes.")
+MAX_BODY = setting("HERZIAN_DEV_MAX_BODY", 64 << 20, "Largest request body the developer server reads, in bytes (web UI attachments ride in it).")
+WEB_ATTACH_MAX = setting("HERZIAN_WEB_ATTACH_MAX", 8, "Files one web UI message may carry.")
 HISTORY = setting("HERZIAN_DEV_HISTORY", 24, "Messages of a conversation sent to the cortex when someone chats with Alpha.")
 PROXY_TIMEOUT_S = setting("HERZIAN_DEV_PROXY_TIMEOUT_S", 600.0, "Seconds the developer server waits on the loaded model.")
 TUNNEL_WAIT_S = setting("HERZIAN_DEV_TUNNEL_WAIT_S", 30.0, "Seconds to wait for a Cloudflare quick tunnel's address.")
+MAX_INFLIGHT = setting("HERZIAN_DEV_MAX_INFLIGHT", 8, "Model requests the developer server handles at once; more get 503 (busy) instead of piling up threads.")
 
 STATE = "devserver.json"
 DEFAULTS = {"enabled": False, "lan": True, "port": PORT, "requireKey": True, "webui": False, "domain": "",
@@ -96,6 +98,7 @@ class _Server(socketserver.ThreadingMixIn, http.server.HTTPServer):
 class DevServer:
     def __init__(self, backend, home: str):
         self.b = backend
+        self.home = home
         self.path = os.path.join(home, STATE)
         st = _load(self.path)
         self.config = {**DEFAULTS, **(st.get("config") or {})}
@@ -114,6 +117,7 @@ class DevServer:
         self._hits: dict[str, collections.deque] = collections.defaultdict(collections.deque)
         self._lock = threading.RLock()
         self._convos: dict[str, list[dict]] = {}
+        self._inflight = threading.BoundedSemaphore(max(1, int(MAX_INFLIGHT)))
 
     # ---- state ---------------------------------------------------------------------------------------------
     def _save(self) -> None:
@@ -296,13 +300,21 @@ class DevServer:
         limit = int(self.config.get("rate") or 0)
         if limit <= 0:
             return True
-        now, q = time.time(), self._hits[who]
-        while q and now - q[0] > 60:
-            q.popleft()
-        if len(q) >= limit:
-            return False
-        q.append(now)
-        return True
+        with self._lock:                         # request threads share the counters
+            now, q = time.time(), self._hits[who]
+            while q and now - q[0] > 60:
+                q.popleft()
+            if len(q) >= limit:
+                return False
+            q.append(now)
+            return True
+
+    def _count(self, k: dict, requests: int = 0, tokens: int = 0) -> None:
+        with self._lock:
+            k["requests"] = int(k.get("requests") or 0) + requests
+            k["tokens"] = int(k.get("tokens") or 0) + tokens
+            if requests:
+                k["lastUsed"] = time.time()
 
     # ---- the models ----------------------------------------------------------------------------------------
     def _local_port(self) -> int | None:
@@ -313,7 +325,8 @@ class DevServer:
         st = self.b.runner.status()
         if st.get("state") != "running":
             return None
-        return re.sub(r"\.gguf$", "", os.path.basename(st.get("model") or st.get("name") or "local"), flags=re.I)
+        name = re.split(r"[\\/]", str(st.get("model") or st.get("name") or "local"))[-1]   # a Windows or POSIX path
+        return re.sub(r"\.gguf$", "", name or "local", flags=re.I)
 
     def models(self) -> list[dict]:
         out = [{"id": ALPHA_MODEL, "object": "model", "created": int(self.started or time.time()), "owned_by": "alpha",
@@ -323,30 +336,69 @@ class DevServer:
             out.append({"id": m, "object": "model", "created": int(time.time()), "owned_by": "local"})
         return out
 
-    def alpha_reply(self, messages: list[dict], who: str, temperature=None, max_tokens=None) -> tuple[str, dict]:
+    def attach(self, files: list, cortex, question: str = "") -> tuple[str, list]:
+        """Web UI attachments, read the way the app reads them: (text to add to the message, image parts)."""
+        from ..core.artifacts import ArtifactStore, inline_budget
+        from ..instruments.attachments import digest, save_upload
+        from ..models.specialists import see
+        paths = []
+        for f in (files or [])[:int(WEB_ATTACH_MAX)]:
+            if isinstance(f, dict) and isinstance(f.get("data"), str):
+                paths.append(save_upload(os.path.join(self.home, "web"), str(f.get("name") or ""), f["data"]))
+        if not paths:
+            return "", []
+        try:
+            window = int(cortex.context_window())
+        except Exception:
+            window = 0
+        blind = bool(getattr(cortex, "blind", False))
+        store = ArtifactStore(os.path.join(self.home, "web", "artifacts"))
+        d = digest(paths, vision=not blind, store=store, budget_chars=inline_budget(window or 32768),
+                   see=(lambda u: see(self.b.models, u)) if blind else None)
+        text = d.text
+        for it in d.items:            # the web chat has no tools: a big document's parts that answer the question, inline
+            a = it.get("artifact") if isinstance(it, dict) else None
+            if a and question.strip():
+                text += "\n\nThe parts of it that match the question:\n" + store.search(a, question)
+        return text, list(d.images)
+
+    def alpha_reply(self, messages: list[dict], who: str, temperature=None, max_tokens=None, sink=None,
+                    attachments=None) -> tuple[str, dict]:
         """Alpha answers: its memory recalled for the last message, the conversation sent to its cortex."""
         msgs = [m for m in messages if m.get("role") in ("user", "assistant", "system")]
         last = next((_text(m.get("content")) for m in reversed(msgs) if m.get("role") == "user"), "")
         memory = ""
         try:
-            r = self.b.engine.recall(last) if last else {"concepts": [], "memories": []}
-            if r["concepts"] or r["memories"]:
-                memory = "What this brings to mind from Alpha's own memory (check before relying on it):\n" + \
-                    ("Related: " + ", ".join(r["concepts"]) + "\n" if r["concepts"] else "") + "\n".join(f"- {x}" for x in r["memories"])
+            from ..core.memory_runtime import MemoryRuntime
+            memory = MemoryRuntime(self.b.mind, self.b.engine, "", who).guide(last) if last else ""
+            if memory:
+                memory = "What this brings to mind from Alpha's own memory (check before relying on it):\n" + memory
         except Exception:
-            pass
+            try:
+                r = self.b.engine.recall(last) if last else {"concepts": [], "memories": []}
+                if r["concepts"] or r["memories"]:
+                    memory = "What this brings to mind from Alpha's own memory (check before relying on it):\n" + \
+                        ("Related: " + ", ".join(r["concepts"]) + "\n" if r["concepts"] else "") + "\n".join(f"- {x}" for x in r["memories"])
+            except Exception:
+                pass
         sys = render("alpha_code/api_chat", principles="\n".join(f"- {p}" for p in PRINCIPLES), memory=memory)
         extra = [m for m in msgs if m["role"] == "system"]
         convo = [{"role": m["role"], "content": _text(m.get("content"))} for m in msgs if m["role"] != "system"][-HISTORY:]
         if extra:
             sys += "\n\nThe app talking with Alpha adds:\n" + "\n".join(_text(m.get("content")) for m in extra)
         cortex = self.b.cortex(self.b.default_cortex())
+        if attachments and convo and convo[-1]["role"] == "user":
+            extra_text, images = self.attach(attachments, cortex, last)
+            body = convo[-1]["content"] + ("\n\n" + extra_text if extra_text else "")
+            convo[-1] = {"role": "user", "content": [{"type": "text", "text": body}, *images] if images else body}
         kw = {}
         if temperature is not None:
             kw["temperature"] = float(temperature)
         if max_tokens:
             kw["max_tokens"] = int(max_tokens)
-        r = cortex.chat([{"role": "system", "content": sys}] + convo, **kw)
+        from ..instruments.cortex import streaming
+        with streaming(sink):                    # sink(kind, piece): the reply as the model writes it
+            r = cortex.chat([{"role": "system", "content": sys}] + convo, **kw)
         if self.config.get("remember") and last and self.b.settings.get("alpha.remember") is not False:
             try:
                 self.b.engine.told(last, "developer server", who, "api")
@@ -433,6 +485,10 @@ def _handler(dev: DevServer):
                     self._err(404, "the web chat is off")
                     return None
                 code = self.headers.get("X-Alpha-Passcode", "")
+                if not dev.passcode and not _loopback(ip):
+                    self._err(403, "set a passcode in Herzian Code > Settings > Developer to use the web chat from "
+                              "another device", "authentication_error")
+                    return None
                 if dev.passcode and not secrets.compare_digest(_hash(code), dev.passcode):
                     self._err(401, "wrong passcode", "authentication_error")
                     return None
@@ -442,8 +498,7 @@ def _handler(dev: DevServer):
                 token = auth[7:].strip() if auth.lower().startswith("bearer ") else ""
                 k = dev._key_for(token) if token else None
                 if k is not None:
-                    k["requests"] = int(k.get("requests") or 0) + 1
-                    k["lastUsed"] = time.time()
+                    dev._count(k, requests=1)
                     self._key = k
                     who = f"key:{k['name']}"
                 elif dev.config.get("requireKey") or not _loopback(ip):
@@ -459,7 +514,7 @@ def _handler(dev: DevServer):
         def _done(self, t0: float, who: str = "", model: str = "", tokens: int = 0) -> None:
             k = getattr(self, "_key", None)
             if k is not None and tokens:
-                k["tokens"] = int(k.get("tokens") or 0) + tokens
+                dev._count(k, tokens=tokens)
             if k is not None:
                 try:
                     dev._save()
@@ -510,52 +565,94 @@ def _handler(dev: DevServer):
             if body is None:
                 return self._done(t0, who)
             model = str(body.get("model") or ALPHA_MODEL) if not web else ALPHA_MODEL
-            if path.endswith("chat/completions") or web:
-                if model.lower() in (ALPHA_MODEL, "alpha-mind", "default") or web:
-                    return self._alpha(body, who, t0)
+            if not dev._inflight.acquire(blocking=False):       # bounded: a burst gets "busy", not a thread pile-up
+                self._err(503, "the server is busy; try again shortly", "server_error")
+                return self._done(t0, who, model)
+            try:
+                if path.endswith("chat/completions") or web:
+                    if model.lower() in (ALPHA_MODEL, "alpha-mind", "default") or web:
+                        return self._alpha(body, who, t0)
+                    return self._proxy(path, body, who, t0, model)
                 return self._proxy(path, body, who, t0, model)
-            return self._proxy(path, body, who, t0, model)
+            finally:
+                dev._inflight.release()
 
         def _alpha(self, body: dict, who: str, t0: float) -> None:
             msgs = body.get("messages")
             if not isinstance(msgs, list) or not msgs:
                 self._err(400, "messages is a list of {role, content}")
                 return self._done(t0, who, ALPHA_MODEL)
+            if body.get("stream"):
+                return self._alpha_stream(body, msgs, who, t0)
             try:
-                text, usage = dev.alpha_reply(msgs, who, body.get("temperature"), body.get("max_tokens") or body.get("max_completion_tokens"))
+                text, usage = dev.alpha_reply(msgs, who, body.get("temperature"), body.get("max_tokens") or body.get("max_completion_tokens"),
+                                              attachments=body.get("attachments") if self.path.startswith("/ui/") else None)
             except Exception as e:
                 self._err(503, f"Alpha's cortex is not answering: {e}", "server_error")
                 return self._done(t0, who, ALPHA_MODEL)
             cid, created = "chatcmpl-" + uuid.uuid4().hex[:24], int(time.time())
-            if body.get("stream"):
-                self.send_response(200)
-                self.send_header("Content-Type", "text/event-stream")
-                self.send_header("Cache-Control", "no-cache")
-                self.send_header("Connection", "close")
-                self._cors()
-                self.end_headers()
-                self._code = 200
-                self.close_connection = True
-
-                def chunk(delta, finish=None):
-                    d = {"id": cid, "object": "chat.completion.chunk", "created": created, "model": ALPHA_MODEL,
-                         "choices": [{"index": 0, "delta": delta, "finish_reason": finish}]}
-                    self.wfile.write(f"data: {json.dumps(d)}\n\n".encode())
-                    self.wfile.flush()
-                try:
-                    chunk({"role": "assistant", "content": ""})
-                    for piece in re.findall(r"\S+\s*|\s+", text):
-                        chunk({"content": piece})
-                    chunk({}, "stop")
-                    self.wfile.write(b"data: [DONE]\n\n")
-                    self.wfile.flush()
-                except OSError:
-                    pass
-            else:
-                self._send(200, {"id": cid, "object": "chat.completion", "created": created, "model": ALPHA_MODEL,
-                                 "choices": [{"index": 0, "message": {"role": "assistant", "content": text}, "finish_reason": "stop"}],
-                                 "usage": usage})
+            self._send(200, {"id": cid, "object": "chat.completion", "created": created, "model": ALPHA_MODEL,
+                             "choices": [{"index": 0, "message": {"role": "assistant", "content": text}, "finish_reason": "stop"}],
+                             "usage": usage})
             self._done(t0, who, ALPHA_MODEL, usage.get("total_tokens", 0))
+
+        def _alpha_stream(self, body: dict, msgs: list, who: str, t0: float) -> None:
+            """Real streaming: each piece is sent as the model writes it (the cortex's live sink), not after."""
+            import queue as _q
+            cid, created = "chatcmpl-" + uuid.uuid4().hex[:24], int(time.time())
+            web_ui = self.path.startswith("/ui/")
+            pieces: _q.Queue = _q.Queue()
+            box: dict = {}
+
+            def sink(kind, piece):
+                if kind == "text" and piece:
+                    pieces.put(piece)
+
+            def work():
+                try:
+                    box["text"], box["usage"] = dev.alpha_reply(msgs, who, body.get("temperature"),
+                                                                body.get("max_tokens") or body.get("max_completion_tokens"), sink,
+                                                                body.get("attachments") if web_ui else None)
+                except Exception as e:
+                    box["error"] = str(e)
+                pieces.put(None)
+            threading.Thread(target=work, name="dev-alpha-stream", daemon=True).start()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.send_header("Cache-Control", "no-cache")
+            self.send_header("Connection", "close")
+            self._cors()
+            self.end_headers()
+            self._code = 200
+            self.close_connection = True
+
+            def chunk(delta, finish=None):
+                d = {"id": cid, "object": "chat.completion.chunk", "created": created, "model": ALPHA_MODEL,
+                     "choices": [{"index": 0, "delta": delta, "finish_reason": finish}]}
+                self.wfile.write(f"data: {json.dumps(d)}\n\n".encode())
+                self.wfile.flush()
+            sent = ""
+            try:
+                chunk({"role": "assistant", "content": ""})
+                while True:
+                    p = pieces.get()
+                    if p is None:
+                        break
+                    sent += p
+                    chunk({"content": p})
+                if "error" in box:
+                    err = {"error": {"message": f"Alpha's cortex is not answering: {box['error']}", "type": "server_error"}}
+                    self.wfile.write(f"data: {json.dumps(err)}\n\n".encode())
+                else:
+                    final = box.get("text") or ""
+                    if final.startswith(sent) and len(final) > len(sent):   # the backend did not stream (all of it) live
+                        chunk({"content": final[len(sent):]})
+                    chunk({}, "stop")
+                self.wfile.write(b"data: [DONE]\n\n")
+                self.wfile.flush()
+            except OSError:
+                pass
+            self._done(t0, who, ALPHA_MODEL, (box.get("usage") or {}).get("total_tokens", 0))
 
         def _proxy(self, path: str, body: dict, who: str, t0: float, model: str) -> None:
             port = dev._local_port()

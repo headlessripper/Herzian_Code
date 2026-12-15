@@ -9,7 +9,9 @@ Two judges, both cheap and local:
   rules    patterns over the message and the previous reply (instant, no model);
   needle   Needle 3 (Cactus, 29 MB) embeddings, nearest labelled examples in router_data.jsonl.
 Strong rules win; otherwise the embedding vote decides when it is clear enough; otherwise the
-rules' best guess. A wrong "investigate" costs little (the model can call start_job); a wrong
+rules' best guess. The router is stateful (`state`): what the session did last (a job that paused or failed, an
+offer the model made, attachments with the message) changes what a short follow-up means: "still broken",
+"try again", "same error" after work is more work, never small talk. A wrong "investigate" costs little (the model can call start_job); a wrong
 "execute" costs a job, so ties never go to execute.
 """
 from __future__ import annotations
@@ -70,7 +72,7 @@ _PROJECT = re.compile(r"`[^`]+`|\b[\w/.-]+\.(?:py|ts|tsx|js|json|ya?ml|md|toml|r
                       r"\b(?:this|the|our|my) (?:project|repo|repository|codebase|code|app|tests?|error|"
                       r"function|file|class|module|bug|backend|frontend|ui|build|branch|commit|change|session|flow|logs?|spec|readme)\b|"
                       r"\bline \d+\b|\bin (?:this|the) repo\b|\bthis error\b|\bimplementation\b|\btests? (?:fail|pass)", re.I)
-_PROJECT_WORDS = re.compile(r"(?:tests?|fail\w*|error|bug|build|crash\w*|broke\w*|implementation|code|file|function)", re.I)
+_PROJECT_WORDS = re.compile(r"\b(?:tests?|fail\w*|error|bug|build|crash\w*|broke\w*|implementation|code|file|function)\b", re.I)
 _GREET = re.compile(r"^(?:hi|hello|hey|yo|good (?:morning|evening|afternoon)|thanks?|thank you|thx|cheers|nice|cool|great|"
                     r"awesome|ok(?:ay)?|got it|lol|bye|see you)\b[\s\w,!.']{0,30}$", re.I)
 _YES = re.compile(r"^(?:yes|yeah|yep|sure|ok(?:ay)?|do it|go ahead|go for it|please do|sounds good|ship it|let'?s do it|"
@@ -79,15 +81,24 @@ _NO = re.compile(r"^(?:no|nope|not yet|wait|hold on|don'?t|stop)\b", re.I)
 _OFFER = re.compile(r"\b(?:want me to|shall i|should i|do you want|would you like me to|ready to|apply it\?|go ahead\?)", re.I)
 _MORE = re.compile(r"^(?:continue|keep going|carry on|go on|more|and)\b", re.I)
 _WORKED = re.compile(r"\b(?:changed|edited|wrote|added|fixed|implemented|fail(?:s|ed|ing)?|tests?)\b", re.I)
+_RETRY = re.compile(r"^(?:(?:it'?s |that'?s |this is )?still (?:broken|failing|not working|wrong|there|the same)|"
+                    r"(?:it |that |this )?(?:does ?n[o']?t|did ?n[o']?t|is ?n[o']?t|won'?t) work(?:ing)?|try again|again|same (?:error|problem|issue)|"
+                    r"(?:it |that )?(?:fails|failed|crashe[sd]|broke)|nope,? (?:still|it)|not fixed|keep trying|fix it)\b", re.I)
 _LETS_TALK = re.compile(r"^(?:let'?s (?:discuss|talk|chat|think|brainstorm)|brainstorm)\b", re.I)
 _OPINION = re.compile(r"\bwhat do you think\b|\bthoughts\?|\byour (?:opinion|take|view)\b|\bwhich is better\b|\bor\b.*\bbetter\b", re.I)
 
 
-def rules(text: str, prev: str = "") -> Route:
+def rules(text: str, prev: str = "", state: dict | None = None) -> Route:
     t = " ".join(text.strip().split())[:int(ROUTER_CHARS)]
     p = " ".join((prev or "").split())[-int(ROUTER_CHARS):]
+    st = state or {}
     if not t:
         return Route("chat", 0.9, "rules", "empty")
+    worked = st.get("lastMode") == "execute" or st.get("worked")
+    if worked and _RETRY.match(t):
+        return Route("execute", 0.9, "rules", "the work is not done yet")
+    if worked and st.get("status") in ("idle", "failed", "review") and _MORE.match(t):
+        return Route("execute", 0.9, "rules", "continue the paused work")
     project = bool(_PROJECT.search(t) or _CAMEL.search(t))
     if _NO.match(t):
         return Route("chat", 0.85, "rules", "declined")
@@ -270,10 +281,10 @@ class Router:
                     self.error = f"{type(e).__name__}: {e}"
             return self._vote
 
-    def route(self, text: str, prev: str = "") -> Route:
+    def route(self, text: str, prev: str = "", state: dict | None = None) -> Route:
         if self.mode == "off":
             return Route("execute", 1.0, "off", "router off")
-        r = rules(text, prev)
+        r = rules(text, prev, state)
         if r.confidence >= float(ROUTER_RULE_STRONG):
             return r
         clf = self._clf

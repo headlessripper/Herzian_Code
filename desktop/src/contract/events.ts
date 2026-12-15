@@ -1,4 +1,4 @@
-import type { AgentGraph, BgTask, BootProgress, ContextState, Download, Mission, DevStatus, ModelDownload, RunStatus, RecordEntry, Profile, RouteInfo, SessionSummary, SettingValue, SideMessage, Turn, VoiceProgress, VoiceStatus } from "./types";
+import type { AgentGraph, BgTask, BootProgress, ContextState, Download, Mission, DevStatus, BackendUpdateStatus, ModelDownload, ModelsOverview, RunStatus, SpecialistJob, RecordEntry, Profile, RouteInfo, SessionSummary, SettingValue, SideMessage, Turn, VoiceProgress, VoiceStatus } from "./types";
 
 /** Server -> client notifications: {"jsonrpc":"2.0","method":"event","params":AppEvent}. */
 export type AppEvent =
@@ -13,7 +13,7 @@ export type AppEvent =
   | { type: "tasks.changed" }
   | { type: "turn"; sessionId: string; turn: Turn } // appends, or replaces the turn with the same id
   /** The reply the model is writing right now, in pieces: `reset` starts a new one; the next turn replaces it. */
-  | { type: "stream"; sessionId: string; reset?: boolean; text?: string; thinking?: string }
+  | { type: "stream"; sessionId: string; reset?: boolean; text?: string; thinking?: string; activity?: string }
   | { type: "record"; sessionId: string; entry: RecordEntry }
   /** Speech for voice.speak's id: a WAV (base64) per chunk, in order; `last` ends it (with `error` if it failed). */
   | { type: "voice.audio"; id: string; seq: number; audio?: string; rate?: number; last: boolean; error?: string }
@@ -31,6 +31,11 @@ export type AppEvent =
   /** The model runner: a model loads, runs, stops or fails; a model download moves. */
   | { type: "models.status"; status: RunStatus }
   | { type: "models.download"; download: ModelDownload }
+  /** The llama.cpp engine update's progress (models.engineUpdate). */
+  | { type: "app.update"; update: BackendUpdateStatus }
+  | { type: "models.engine"; progress: NonNullable<ModelsOverview["engine"]["update"]> }
+  /** A specialist call changed state (vision, summary, embeddings): the specialist monitor. */
+  | { type: "specialist"; job: SpecialistJob }
   | { type: "dev.status"; status: DevStatus }
   /** A cognitive cycle finished (a job reflected, or Alpha slept): how it feels now. */
   | { type: "alpha.mind"; sessionId: string; feeling: string | null; valence?: number | null; arousal?: number | null; surprise?: number; rpe?: number; outcome: string }

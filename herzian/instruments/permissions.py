@@ -21,6 +21,9 @@ OPEN_WEB = setting("HERZIAN_OPEN_WEB", True, "Alpha reads any web site without a
 WEB_READERS = ("web_fetch", "http_get_json", "wiki_search", "web_search", "browse", "browser_click", "browser_type",
                "browser_read", "browser_scroll", "browser_back", "browser_js")
 
+OUTSIDE_FOLDERS = setting("HERZIAN_OUTSIDE_FOLDERS", "ask-read",
+                          "Outside the allowed folders: deny, ask-read (reading asks the person; editing and running are refused) or ask (everything asks).")
+
 MODES = ("plan", "default", "accept-edits", "auto", "bypass")     # narrow -> wide
 PERMS = ("read", "edit", "run", "network")
 ACCESS = ("read", "edit", "run")                          # folder access, narrow -> wide
@@ -63,6 +66,17 @@ class AskRequest:
 REGISTRY_HOST = {"pip_install": "pypi.org", "npm_install": "npmjs.com"}
 
 
+def _covers(rule: str, what: str) -> bool:
+    """Whether an "always" rule covers a target: "<folder>/*" covers the folder itself too (a command run in the
+    project targets the project folder)."""
+    if fnmatch.fnmatch(what, rule):
+        return True
+    if rule.endswith("*") and what:
+        base = rule[:-1].rstrip("\\/")
+        return bool(base) and os.path.normcase(os.path.normpath(what)) == os.path.normcase(os.path.normpath(base))
+    return False
+
+
 @dataclass
 class PermissionGate:
     folders: list[Folder] = field(default_factory=list)
@@ -101,6 +115,17 @@ class PermissionGate:
             return False
         host = urlparse(command).hostname if command.startswith(("http://", "https://")) else REGISTRY_HOST.get(tool)
         return bool(host) and any(host == s or host.endswith("." + s) for s in sites)
+
+    def fork(self, folders: list[Folder] | None = None, free: list[str] | None = None) -> "PermissionGate":
+        """A gate of its own for an agent: the same mode, rules and judge, its own folders, free folders, "always"
+        answers and pending asks. Nothing an agent is granted ever widens the lead's gate."""
+        g = PermissionGate(mode=self.mode, judge=self.judge, on_auto=self.on_auto, learned=self.learned)
+        g.set_folders(list(folders) if folders is not None else [Folder(f.path, f.access) for f in self.folders])
+        g.always = list(self.always)
+        g.set_free(list(free) if free is not None else [str(r) for r in getattr(self, "free", [])])
+        g.set_command_rules(getattr(self, "allow_commands", []), getattr(self, "ask_commands", []))
+        g.trusted_sites = list(getattr(self, "trusted_sites", []))
+        return g
 
     @classmethod
     def open_for(cls, root: str) -> "PermissionGate":
@@ -157,24 +182,36 @@ class PermissionGate:
             f = self._folder_for(target)
             need = {"read": "read", "edit": "edit", "run": "run"}[perm]
             if f is None:
+                how = str(OUTSIDE_FOLDERS).lower()
+                if self.mode != "plan" and (how == "ask" or (how == "ask-read" and need == "read")):
+                    return self._ask_outside(tool, perm, target, command, why, need)
                 return self._note(tool, Decision("deny", f"{target} is outside the allowed folders"))
             if ACCESS.index(f.access) < ACCESS.index(need):
                 return self._note(tool, Decision("deny", f"{f.path} allows {f.access}, not {need}"))
         verdict = POLICY[self.mode][perm]
         if perm == "network" and OPEN_WEB and tool in WEB_READERS:
             verdict = "allow"
-        if verdict == "ask" and perm != "network" and self._is_free(target):
+        # The danger veto comes before every automatic allow: a free folder, an "always" answer or a learned
+        # preference never lets a push, an rm -rf or a write to a key file through unasked. Only bypass mode
+        # (the person's explicit choice) and the person's own Settings > Commands allow globs pass it.
+        danger = self._danger(tool, perm, target, command) if verdict != "deny" and self.mode != "bypass" else None
+        allowed_by_rule = bool(command) and any(fnmatch.fnmatch(command, g) for g in getattr(self, "allow_commands", []))
+        if danger is not None and not allowed_by_rule:
+            verdict = "ask"
+        elif verdict == "ask" and perm != "network" and self._is_free(target):
             verdict = "allow"
-        forced = False
+        forced = danger is not None and not allowed_by_rule
         if command and verdict != "deny":
             if any(fnmatch.fnmatch(command, g) for g in getattr(self, "ask_commands", [])):
                 verdict, forced = "ask", True
-            elif verdict == "ask" and any(fnmatch.fnmatch(command, g) for g in getattr(self, "allow_commands", [])):
+            elif verdict == "ask" and allowed_by_rule:
                 verdict = "allow"
-            elif verdict == "ask" and perm == "network" and self._trusted(tool, command):
+            elif verdict == "ask" and perm == "network" and not forced and self._trusted(tool, command):
                 verdict = "allow"
-        if verdict == "ask" and any(t == tool and fnmatch.fnmatch(target or command, g) for t, g in self.always):
+        if verdict == "ask" and not forced and any(t == tool and _covers(g, target or command) for t, g in self.always):
             verdict = "allow"
+        if forced and danger is not None:
+            why = f"{why + ' · ' if why else ''}{danger}"
         if verdict == "ask" and self.mode == "auto" and not forced:
             from .autoperm import decide
             a = decide(tool, perm, target, command, why, self.judge, self.learned)
@@ -193,6 +230,29 @@ class PermissionGate:
         self.pending[rid] = AskRequest(rid, tool, perm, target, command, why or f"{tool} wants to {perm}",
                                        os.path.join(base, "*") if base else (command.split(" ")[0] + "*" if command else "*"))
         return self._note(tool, Decision("ask", f"{self.mode} mode asks before {perm}", rid))
+
+    def _ask_outside(self, tool: str, perm: str, target: str, command: str, why: str, need: str) -> Decision:
+        """Outside every allowed folder: the person decides (never auto mode); "always" grants that folder."""
+        try:
+            p = Path(target).resolve()
+            base = str(p if p.is_dir() else p.parent)
+        except (OSError, ValueError):
+            base = ""
+        rid = "ask-" + uuid.uuid4().hex[:8]
+        req = AskRequest(rid, tool, perm, target, command,
+                         (why + " · " if why else "") + f"{target} is outside the folders you allowed; 'always' allows {need} in {base}",
+                         os.path.join(base, "*") if base else "*")
+        req.grant = Folder(base, need) if base else None
+        self.pending[rid] = req
+        return self._note(tool, Decision("ask", f"outside the allowed folders: asks before {perm}", rid))
+
+    @staticmethod
+    def _danger(tool: str, perm: str, target: str, command: str) -> str | None:
+        """Why the action is dangerous (irreversible, outward, credential-touching), or None."""
+        if perm == "read":
+            return None
+        from .autoperm import danger_of
+        return danger_of(tool, perm, target, command)
 
     def _always_base(self, target: str) -> str:
         """The folder an "always" answer covers: the target's own folder (the target itself when it
@@ -218,6 +278,9 @@ class PermissionGate:
             self.learned.record(req.tool, req.command, choice != "deny")
         if choice == "always":
             self.always.append((req.tool, req.always))
+            grant = getattr(req, "grant", None)
+            if grant is not None and grant.path:          # an outside folder the person allowed for good
+                self.folders.append(Folder(str(Path(grant.path).resolve()), grant.access))
         return choice in ("once", "always")
 
     def _note(self, tool: str, d: Decision) -> Decision:

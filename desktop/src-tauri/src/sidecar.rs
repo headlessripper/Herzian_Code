@@ -22,6 +22,23 @@ const READY_WAIT_S: u64 = 60;
 pub struct Sidecar {
   child: Mutex<Option<Child>>,
   status: Mutex<serde_json::Value>,
+  /// What the last start was given (logs, resources, data), so a failed backend update can fall back.
+  last: Mutex<Option<(PathBuf, Option<PathBuf>, PathBuf)>>,
+}
+
+/// A backend update the app installed itself (Settings > About > Update, herzian/server/selfupdate.py):
+/// <data>/backend/current.json names its AlphaVectis.exe. None when there is none or it is gone.
+pub fn updated_exe(data: &Path) -> Option<PathBuf> {
+  let text = std::fs::read_to_string(data.join("backend").join("current.json")).ok()?;
+  let v: serde_json::Value = serde_json::from_str(&text).ok()?;
+  let exe = PathBuf::from(v.get("exe")?.as_str()?);
+  exe.exists().then_some(exe)
+}
+
+/// The update did not come up: set it aside so the installed backend runs again.
+fn set_aside_update(data: &Path) {
+  let dir = data.join("backend");
+  let _ = std::fs::rename(dir.join("current.json"), dir.join("current.failed.json"));
 }
 
 pub fn port() -> u16 {
@@ -65,7 +82,8 @@ pub fn launch(resources: Option<&Path>, data: &Path, port: u16, env: &dyn Fn(&st
   let env = |k: &str| env(k).filter(|v| !v.is_empty()).or_else(|| k.strip_prefix("HERZIAN_").and_then(|r| env(&format!("ALPHA_CODE_{r}"))));
   let args = vec!["serve".to_string(), "--port".to_string(), port.to_string()];
   let dev = env("HERZIAN_ROOT").filter(|v| !v.is_empty()).is_some() || env("HERZIAN_PYTHON").filter(|v| !v.is_empty()).is_some();
-  let exe = resources.map(|r| r.join(BUNDLED)).filter(|p| p.exists());
+  let bundled = resources.map(|r| r.join(BUNDLED)).filter(|p| p.exists());
+  let exe = bundled.and_then(|b| Some(updated_exe(data).unwrap_or(b)));
   if let (false, Some(exe)) = (dev, exe) {
     let mut envs = Vec::new();
     if env("HERZIAN_HOME").filter(|v| !v.is_empty()).is_none() {
@@ -101,7 +119,9 @@ pub fn start(state: &Sidecar, log_dir: PathBuf, resources: Option<PathBuf>, data
     set(state, serde_json::json!({"managed": false, "running": true, "port": port}));
     return;
   }
+  *state.last.lock().unwrap() = Some((log_dir.clone(), resources.clone(), data.clone()));
   let l = launch(resources.as_deref(), &data, port, &|k| std::env::var(k).ok());
+  let updated = updated_exe(&data).map(|u| u == l.program).unwrap_or(false);
   let py = l.program.clone();
   if !py.exists() {
     log::error!("AlphaVectis: nothing to run at {}", py.display());
@@ -132,7 +152,7 @@ pub fn start(state: &Sidecar, log_dir: PathBuf, resources: Option<PathBuf>, data
     Ok(child) => {
       log::info!("AlphaVectis: started pid {} on port {port}", child.id());
       set(state, serde_json::json!({"managed": true, "running": false, "port": port, "pid": child.id(),
-                                     "log": log_path.to_string_lossy()}));
+                                     "log": log_path.to_string_lossy(), "updated": updated}));
       *state.child.lock().unwrap() = Some(child);
     }
     Err(e) => {
@@ -152,13 +172,26 @@ pub fn wait_ready(state: &Sidecar) {
       st["running"] = serde_json::Value::Bool(true);
       return;
     }
-    if let Some(c) = state.child.lock().unwrap().as_mut() {
-      if let Ok(Some(code)) = c.try_wait() {
-        let mut st = state.status.lock().unwrap();
-        st["error"] = serde_json::Value::String(format!("the backend exited ({code}); see its log"));
-        return;
+    let exited = {
+      let mut guard = state.child.lock().unwrap();
+      match guard.as_mut() {
+        None => return,
+        Some(c) => c.try_wait().ok().flatten(),
       }
-    } else {
+    };
+    if let Some(code) = exited {
+      let updated = state.status.lock().unwrap()["updated"].as_bool().unwrap_or(false);
+      let last = state.last.lock().unwrap().clone();
+      if let (true, Some((logs, resources, data))) = (updated, last) {
+        // The backend update does not start: put it aside and run the backend the app was installed with.
+        log::error!("AlphaVectis: the updated backend exited ({code}); falling back to the installed one");
+        *state.child.lock().unwrap() = None;
+        set_aside_update(&data);
+        start(state, logs, resources, data);
+        return wait_ready(state);
+      }
+      let mut st = state.status.lock().unwrap();
+      st["error"] = serde_json::Value::String(format!("the backend exited ({code}); see its log"));
       return;
     }
     std::thread::sleep(Duration::from_millis(250));

@@ -51,11 +51,14 @@ from ..ontology import Ontology
 
 BUDGET_TOKENS = setting("HERZIAN_BUDGET_TOKENS", 12000, "Tokens (prompt + completion) one objective may spend.")
 MAX_STEPS = setting("HERZIAN_MAX_STEPS", 8, "Cortex calls one objective may make.")
+PARALLEL_READS = setting("HERZIAN_PARALLEL_READS", 4, "Read-only tool calls of one reply run at once (1 = one after another).")
 CUT_RETRIES = setting("HERZIAN_CUT_RETRIES", 2, "Times in a row a reply cut off mid tool call is retried with more room before the model is told.")
 DELEGATE_WAIT_S = setting("HERZIAN_DELEGATE_WAIT_S", 120.0, "Seconds delegate/spawn_subagent wait for a helper before handing back its run id so the lead keeps working.")
 REPEAT_FAIL_WARN = setting("HERZIAN_REPEAT_FAIL_WARN", 2, "Times one error may come back before Alpha is told to change approach.")
 REPEAT_FAIL_LIMIT = setting("HERZIAN_REPEAT_FAIL_LIMIT", 4, "Times one error may come back before the run stops and says it is stuck.")
-MEMORY_CHARS = setting("HERZIAN_MEMORY_CHARS", 1200, "Characters of recalled memory shown to the cortex.")
+MEMORY_CHARS = setting("HERZIAN_MEMORY_CHARS", 4000, "Characters of recalled memory (lessons, project knowledge, procedures) a job starts with.")
+AUTONOMY_NUDGES = setting("HERZIAN_AUTONOMY_NUDGES", 1,
+                          "Times a job that stops to ask a question before doing anything is told to assume and carry on instead.")
 JOB_CONTINUES = setting("HERZIAN_JOB_CONTINUES", 6,
                         "Times a job goes on by itself when the model stops with work left (failing checks, or it only said what it does next).")
 VERIFY_MODES = ("full", "auto", "none")
@@ -215,6 +218,7 @@ class ObjectiveProcess:
         self.journal = Journal(journal_path) if journal_path else None
         self.emit = emit or (lambda e: None)
         self.user, self.stop = user, stop
+        self.ctx.cancel = stop                       # stopping the job kills the command it is running
         self.usage, self.steps, self.transcript = Usage(), 0, []
         self.inbox: list = []               # the person's messages while the objective runs (text, or parts with images)
         self.images: list[dict] = []        # images attached to the objective, shown with its first message
@@ -241,6 +245,14 @@ class ObjectiveProcess:
         window = getattr(cortex, "context_window", lambda: 32768)()
         self.keeper = ContextKeeper(window, outputs_dir, emit=lambda d: self._event("context", **d))
         self.keeper.summarize = self._summarize
+        from .progress import ProgressEngine
+        self.progress = ProgressEngine()      # repetition and stagnation: change strategy, then stop (progress.py)
+        from .memory_runtime import MemoryRuntime
+        # One memory: Alpha's graph (the session sets .engine), project memory, episodes, procedures, lessons.
+        self.memory = MemoryRuntime(mind, None, self.project, user=user)
+        self.keeper.on_compact = lambda note: self.memory.task_note(self.objective.statement, note, getattr(self, "session_id", ""))
+        from .artifacts import ArtifactStore
+        self.artifacts = ArtifactStore(os.path.join(outputs_dir, "artifacts") if outputs_dir else None)
         self._install_hooks()
 
     # ---- events and journal --------------------------------------------------------------
@@ -276,6 +288,8 @@ class ObjectiveProcess:
             return "The person is not available; choose the safest option and record it."
 
         def recall(query):
+            if self.recall != "none" and self.organs.project_memory:
+                return self.memory.answer(str(query))        # every store at once, ranked, with provenance
             parts = []
             if m.project is not None and self.organs.project_memory:
                 parts += [f"[{r.kind}, {r.status}] {r.text}" for r in m.project.recall(query, self.project)]
@@ -354,7 +368,7 @@ class ObjectiveProcess:
         def _finish(r, label):
             self.usage.add(r.usage)
             futs.pop(r.id, None)
-            return f"{label} {r.state}: {r.result}"
+            return f"{label} {r.state}" + (f" ({r.why})" if getattr(r, "why", "") else "") + f": {r.result}"
 
         def _await(r, fut, label):
             """Wait a while for a helper; if it is still going, hand back its run id so the lead keeps working."""
@@ -383,6 +397,7 @@ class ObjectiveProcess:
             def _learn(f, r=r):
                 if self.self_model is not None:
                     self.self_model.record("", "agent:" + agent, r.state == "done")
+                self.specialist_calls = getattr(self, "specialist_calls", 0) + 1
                 if getattr(self, "on_specialist", None):
                     self.on_specialist(agent, cid, r.state == "done")
             fut.add_done_callback(_learn)
@@ -456,7 +471,8 @@ class ObjectiveProcess:
                     if fut.done():
                         self.usage.add(r.usage)
                         futs.pop(r.id, None)
-                out.append(_run_line(r) if r.state == "running" else f"{r.id} ({r.profile.role}) {r.state}: {r.result}")
+                out.append(_run_line(r) if r.state == "running" else f"{r.id} ({r.profile.role}) {r.state}"
+                           + (f" ({r.why})" if getattr(r, "why", "") else "") + f": {r.result}")
             return "\n".join(out) or "No agents to wait for."
 
         def stop_agent(id):
@@ -467,6 +483,16 @@ class ObjectiveProcess:
 
         def recall_output(id):
             return self.keeper.recall(id)
+
+        def read_attachment(id, part=1):
+            return self.artifacts.read(str(id), part)
+
+        def search_attachment(id, query):
+            return self.artifacts.search(str(id), str(query))
+
+        def see(url, question=""):
+            from ..models.specialists import see as _see
+            return _see(self.models, url, question, cancel=self.stop)
 
         def ask_for_picture(why, kind="screenshot"):
             kind = "camera" if "cam" in str(kind).lower() or "photo" in str(kind).lower() else "screenshot"
@@ -483,6 +509,8 @@ class ObjectiveProcess:
                 have = ", ".join(sorted(k for k in self.skills if ":" not in k)) or "none"
                 return f"error: no skill {name}. Skills: {have}"
             self.wm.observe(f"using skill {name}")
+            if getattr(self, "skill_engine", None) is not None:
+                self.skill_engine.note_used(str(name))
             return load()
 
         def read_skill_file(skill, file):
@@ -495,6 +523,7 @@ class ObjectiveProcess:
                 return f"error: {skill} has no file {file}"
             return open(p, encoding="utf-8", errors="replace").read()[:24000]
 
+        h.update(read_attachment=read_attachment, search_attachment=search_attachment, see=see)
         h.update(recall_output=recall_output, ask_for_picture=ask_for_picture, deploy_agent=deploy_agent,
                  agent_status=agent_status, wait_agent=wait_agent, stop_agent=stop_agent, use_skill=use_skill, read_skill_file=read_skill_file)
         h.update(ask_user=ask_user, recall=recall, note_decision=note_decision, note_constraint=note_constraint,
@@ -511,6 +540,8 @@ class ObjectiveProcess:
             while self.inbox:
                 msgs.append({"role": "user", "content": self.inbox.pop(0)})      # a str, or text + image parts
             self.keeper.fit(msgs, self._progress)
+            if self.keeper.cramped(msgs):              # not even REPLY_FLOOR left: make room before the call
+                self.keeper.compact(msgs, self._progress())
             self._maybe_rollover(msgs)
             from ..instruments.cortex import streaming
             want = int(CORTEX_MAX_TOKENS) if int(CORTEX_MAX_TOKENS) > 0 else int(CORTEX_REPLY_CAP)
@@ -523,6 +554,13 @@ class ObjectiveProcess:
             self._event("context", **self.keeper.state(msgs), prompt=reply.usage.prompt_tokens,
                         spent=self.usage.total)
             self.steps += 1
+            if not reply.tool_calls and self.auto_continue:
+                calls = self._intent_calls(reply.content or "")
+                if calls:                                # it said what it does next and stopped: do that step
+                    reply.tool_calls = calls
+                    self._event("note", text="", thinking="(Needle 3 turned the stated next step into a tool call: "
+                                + ", ".join(c.name for c in calls) + ")")
+            self._phase_of(reply)
             if not reply.tool_calls:
                 msgs.append({"role": "assistant", "content": reply.content})
                 self._event("note", text=reply.content, thinking=reply.thinking)
@@ -533,19 +571,71 @@ class ObjectiveProcess:
                 {"id": c.id, "type": "function", "function": {"name": c.name, "arguments": json.dumps(c.arguments)}}
                 for c in reply.tool_calls]})
             seen: list[tuple[str, str]] = []
+            pre = self._prefetch(reply.tool_calls)
             for c in reply.tool_calls:
-                out = self._act(c)
+                out = self._act(c, pre.get(c.id))
                 target = c.arguments.get("path") or c.arguments.get("command") or c.arguments.get("url") or c.arguments.get("query") or ""
                 self.keeper.stash(c.id, f"{c.name}({str(target)[:80]})", out)
                 msgs.append({"role": "tool", "tool_call_id": c.id, "content": out})
                 seen += [(c.name, p) for p in _IMAGE_RE.findall(out or "")]
             if seen:
                 self._show_images(msgs, seen)
+            level, why = self.progress.check()
+            if level == 1:                            # the strategy-change protocol
+                msgs.append({"role": "user", "content": why})
+                self._event("progress", level=level, **self.progress.state())
+            elif level == 2:
+                self.stuck = why
+                self._event("progress", level=level, **self.progress.state())
             if self.steps % max(1, int(CHECKPOINT_EVERY)) == 0:
                 self._save_checkpoint(msgs)
             if self.stuck:
                 self._event("note", text=render("alpha_code/stuck", why=self.stuck))
                 return
+
+    def _intent_calls(self, text: str) -> list:
+        """A reply that names its next step ("Let me read app.py") but calls nothing: the tool call it describes, by
+        Needle 3 (models/needle_tools.py); [] when it states no next step or Needle is not there."""
+        if not text or not _NEXT.search(text[-300:]):
+            return []
+        fn = getattr(self, "intent_to_calls", None)
+        try:
+            if fn is None:
+                from ..models.needle_tools import NeedleToolCaller, relevant
+                fn = lambda t, specs: NeedleToolCaller.get().call(t, relevant(specs, t))
+            found = fn(text[-1200:], self.box.specs())
+        except Exception:
+            return []
+        out = []
+        for c in found or []:
+            name, args = (c.get("name"), c.get("arguments") or {}) if isinstance(c, dict) else (c.name, c.arguments)
+            if name and self.box._ok(name):
+                out.append(ToolCall("n" + new_id("c")[-8:], name, dict(args)))
+        return out[:3]
+
+    PHASES = ("understand", "plan", "act", "verify", "complete")
+
+    def _phase_of(self, reply) -> None:
+        """The agentic runtime's state: understand (reading), plan (decisions), act (edits, commands), verify (checks),
+        complete (an answer with no call). Shown to the person; the job is nudged out of a long understand phase."""
+        names = [c.name for c in reply.tool_calls or []]
+        reads = {"read_file", "list_files", "grep", "glob", "outline", "find_symbol", "recall", "knowledge", "code_search",
+                 "read_attachment", "search_attachment", "view_image", "describe_image", "web_search", "web_fetch", "browse"}
+        if not names:
+            phase = "complete"
+        elif any(n in ("run_tests", "check_criteria", "compare_images") or n.startswith("run_") and "test" in n for n in names):
+            phase = "verify"
+        elif any(n in ("note_decision", "predict_effects", "list_agents", "task_graph") for n in names):
+            phase = "plan"
+        elif all(n in reads for n in names):
+            phase = "understand"
+        else:
+            phase = "act"
+        prev = getattr(self, "phase", "")
+        self.phase = phase
+        self.phase_steps = getattr(self, "phase_steps", 0) + 1 if phase == prev else 1
+        if phase != prev:
+            self._event("phase", phase=phase, step=self.steps)
 
     def _team(self) -> str:
         """The roster and when to deploy, for a job that has deploy_agent."""
@@ -622,7 +712,24 @@ class ObjectiveProcess:
             out += "\nStill failing: " + "; ".join(self.goals.failing())
         return out
 
-    def _act(self, call: ToolCall) -> str:
+    def _prefetch(self, calls: list[ToolCall]) -> dict:
+        """Independent reads of one reply (read_file, grep, list_files ...), run at once instead of one by one.
+        Only when every call is a read: anything that edits, runs or asks keeps the model's order. The results are
+        then recorded in order by _act, exactly as if they had run one after another."""
+        n = int(PARALLEL_READS)
+        box = self.box
+        if n <= 1 or len(calls) < 2 or box is None:
+            return {}
+        for c in calls:
+            t = box.tools.get(c.name)
+            if c.error or t is None or t.perm != "read" or t.group == "alpha" or c.name == "tool_search" or not box._ok(c.name):
+                return {}
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(max_workers=min(n, len(calls)), thread_name_prefix="read") as ex:
+            futs = {c.id: ex.submit(box.dispatch, c) for c in calls}
+        return {k: f.result() for k, f in futs.items()}
+
+    def _act(self, call: ToolCall, done: str | None = None) -> str:
         aid, key = new_id("act"), _key(call)
         target = str(call.arguments.get("path", ""))
         if self.journal is not None and call.name in ("write_file", "edit_file", "append_file") and \
@@ -633,22 +740,31 @@ class ObjectiveProcess:
         self._jot(aid, call.name, "planned", key=key, arguments=call.arguments)
         self._event("action", id=aid, tool=call.name, arguments=call.arguments)
         self._jot(aid, call.name, "started", key=key)
-        out = self.agency.act(call)
+        again = self.progress.before(call.name, call.arguments) if done is None else None
+        if again is not None:                         # an identical read with nothing changed: not run again
+            out = again
+        else:
+            out = self.agency.act(call, done) if done is not None else self.agency.act(call)
         cb = getattr(self, "on_tool_call", None)          # the model's tool-use record (instruments/profiles.py)
         if cb is not None:
             from ..instruments.profiles import is_valid_call
             ok, err = is_valid_call(call, out)
             cb(call.name, ok, err)
-        status = "failed" if out.startswith("error:") else "done"
+        from ..instruments.tools import tool_ok
+        status = "done" if tool_ok(out) else "failed"
+        note = self.progress.after(call.name, call.arguments, str(out), status == "done", repeated=again is not None)
+        if note:
+            out = str(out) + note
         if status == "failed":
             out = self._repeat_check(call, out)
         self._jot(aid, call.name, status, key=key)
         self._event("observation", action_id=aid, tool=call.name, status=status, output=out[:2000])
-        self.actions.append({"tool": call.name, "target": target, "status": status})
+        self.actions.append({"tool": call.name, "target": target or str(call.arguments.get("command", ""))[:200],
+                             "status": status})
         self.wm.observe(f"{call.name}({target}): {out[:200]}")
         if call.name == "run_tests" and self.organs.signals and self.ctx.test_runs:
             r = self.ctx.test_runs[-1]
-            s = self.health.register(True, not r.failed and not r.timed_out, 1.0)
+            s = self.health.register(True, r.ok, 1.0)
             self.risk.update(s)
             self._felt()
         out += self._caution(call, target, status)
@@ -670,7 +786,10 @@ class ObjectiveProcess:
     def _repeat_check(self, call: ToolCall, out: str) -> str:
         """The same error coming back means the approach is wrong, not unlucky: say so to the
         cortex, and past the limit stop rather than spend the run repeating it."""
-        sig = out.splitlines()[0][:200]
+        lines = [x for x in str(out).splitlines() if x.strip()]
+        sig = lines[0][:200] if lines else ""
+        if not str(out).startswith("error:"):         # a command that exited non-zero: the same command, the same ending
+            sig = f"{call.name} {json.dumps(call.arguments, sort_keys=True)[:200]} -> {sig} … {lines[-1][:120] if lines else ''}"
         n = self._fails[sig] = self._fails.get(sig, 0) + 1
         if n >= REPEAT_FAIL_LIMIT:
             self.stuck = f"the same action kept failing ({n} times): {sig}"
@@ -750,12 +869,16 @@ class ObjectiveProcess:
 
     def _criteria_from(self, ver: Verification, broken: list[str]) -> list[Criterion]:
         """A job's done-when checks are what verification ran: nothing for talk, tests for code."""
-        cs = [c for c in self.objective.criteria if c.command not in ("pytest", "tests", "", "syntax")]
+        cs = [c for c in self.objective.criteria if c.command not in ("pytest", "tests", "", "syntax")
+              and not c.command.startswith("check:")]
         if ver.syntax:
             cs.append(Criterion("syntax", "the changed code parses", "syntax", "fail"))
         if ver.ran_tests:
             cs.append(Criterion("tests", "the affected tests pass" if ver.tier == "targeted" else "the tests pass",
                                 "pytest", "pass" if ver.ok else "fail"))
+        for c in getattr(ver, "checks", []):
+            if not c.skipped:
+                cs.append(Criterion(c.name, f"{c.name} passes", "check:" + c.name, "pass" if c.ok else "fail"))
         if broken:
             cs.append(Criterion("no-regressions", "existing behaviour still works", "", "fail"))
         self.objective.criteria = cs
@@ -822,7 +945,7 @@ class ObjectiveProcess:
         person; changed code gets one review pass with its verification; failing checks send it back
         to work while it makes progress; "I'll do X next" with no action is nudged on. Only a budget,
         a question, a stop, or no progress ends it short of done, and `halt` says which."""
-        reviewed, continues, last = False, 0, None
+        reviewed, continues, last, nudged = False, 0, None, 0
         while True:
             self._loop(msgs, self.max_steps)
             why = self._out_of_budget()
@@ -831,6 +954,12 @@ class ObjectiveProcess:
                 return
             text = self._last_text(msgs).strip()
             if text.endswith("?"):
+                # Fully agentic: a job that has not changed anything yet and stops to ask is told to make the most
+                # reasonable assumption and carry on (once); a question after real work, or asked again, waits.
+                if not self._changed() and nudged < int(AUTONOMY_NUDGES) and self.steps < self.max_steps:
+                    nudged += 1
+                    msgs.append({"role": "user", "content": msg("alpha_code/autonomy")})
+                    continue
                 self.halt = "waiting for your answer"
                 return
             changed = self._changed()
@@ -841,6 +970,8 @@ class ObjectiveProcess:
                     msgs.append({"role": "user", "content": self._review_prompt(changed, matched, strategy, v)})
                     continue
                 if v.ok:
+                    if self._skills_unmet(msgs, True, v):
+                        continue
                     return
                 sig = (self._digest(changed), tuple(v.failing()))
                 if sig == last:
@@ -857,6 +988,21 @@ class ObjectiveProcess:
                 msgs.append({"role": "user", "content": msg("alpha_code/continue")})
                 continue
             return
+
+    def _skills_unmet(self, msgs: list[dict], changed: bool, ver=None) -> bool:
+        """An active skill's required steps not done: send the job back once to do them. True when it was sent."""
+        se = getattr(self, "skill_engine", None)
+        if se is None:
+            return False
+        ran = bool(ver is not None and getattr(ver, "ran_tests", False))
+        missing = se.unmet(self.actions, ran, changed)
+        if not missing:
+            return False
+        for name, steps in missing:
+            msgs.append({"role": "user", "content": render("alpha_code/skill_unmet", skill=name,
+                                                           steps="\n".join(f"- {x}" for x in steps))})
+            self._event("skills", enforced=name, missing=steps)
+        return True
 
     # ---- the whole objective ---------------------------------------------------------
     def run(self) -> RunResult:
@@ -894,11 +1040,31 @@ class ObjectiveProcess:
         # 5 decide
         strategy = self.regulation.choose(self.risk, self.health) if self.regulation is not None else "proceed"
         system = msg("alpha_code/job") if self.system_key == "job" else msg("alpha_code/coder")
+        if self.memory.engine is not None and self.recall != "none" and self.organs.project_memory:
+            lived = [h for h in self.memory.recall(self.objective.statement, 8) if h.store in ("graph", "episode")]
+            shown = self.memory.render(lived, self.memory_chars // 2)
+            if shown:
+                extra = (extra + "\n\n" if extra else "") + shown
+            if not self.resume:                          # memory-backed reconstruction of work already done on this
+                rebuilt = self.memory.reconstruct(self.objective.statement)
+                if rebuilt:
+                    extra += "\n\nEarlier progress on this same objective (from memory; verify the files before relying on it):\n" + rebuilt
         if self.history:
             extra = (extra + "\n\n" if extra else "") + "This session so far (earlier messages, compact):\n" + self.history
         for part in (block, extra, self._team(), self.guidance):
             if part:
                 system += "\n\n" + part
+        roots = getattr(self.ws, "roots", [self.ws.root])
+        if len(roots) > 1:                                # a multi-root workspace: say where else the job may work
+            system += ("\n\nFolders you can work in: the project " + str(self.ws.root) + " (relative paths), and "
+                       + "; ".join(f"{r.name} ({r})" for r in roots[1:])
+                       + ". Reach those with absolute paths or <folder name>:<path>.")
+        se = getattr(self, "skill_engine", None)
+        if se is not None and self.system_key == "job":   # the skills that fit this task, active and enforced (skills.py)
+            active = se.activate(self.objective.statement)
+            if active:
+                system += "\n\n" + active
+                self._event("skills", active=list(se.active))
         first = [{"type": "text", "text": self.objective.statement}, *self.images] if self.images else self.objective.statement
         msgs = [{"role": "system", "content": system}, {"role": "user", "content": first}]
         if self.resume and self.resume.get("cp"):    # a long session: continue the saved conversation

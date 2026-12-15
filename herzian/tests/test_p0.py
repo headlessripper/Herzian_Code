@@ -108,8 +108,10 @@ def test_failing_checks_send_the_job_back_until_it_stops_making_progress(tmp_pat
 
 
 def test_a_question_waits_for_the_person(tmp_path):
-    p, _, _ = _proc(tmp_path, [reply("Should add() also accept strings?")])
+    # Agentic first: a question before any work is answered with "look, assume, carry on" once; asked again, it waits.
+    p, f, _ = _proc(tmp_path, [reply("Should add() also accept strings?"), reply("I still need to know: strings too?")])
     assert p.run().halt == "waiting for your answer"
+    assert any("Do not stop to ask yet" in (m.get("content") or "") for m in f.seen[-1])
 
 
 def test_a_budget_pauses_with_the_reason(tmp_path):

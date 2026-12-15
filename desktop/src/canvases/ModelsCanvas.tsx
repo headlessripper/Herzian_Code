@@ -1,7 +1,7 @@
 import { useTick } from "@/lib/refresh";
 import { useAutosave, usePersisted } from "@/lib/persist";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { GpuStatus, HfCard, HfFile, HfRepo, HfSort, LocalModel, ModelDownload, ModelsOverview, RouterRoleStatus, RouterStatus, RunEstimate, RunSettings, RunStatus } from "@/contract/types";
+import type { EngineKind, GpuStatus, HfCard, HfFile, HfRepo, HfSort, LocalModel, ModelDownload, ModelsOverview, RouterRoleStatus, RouterStatus, RunEstimate, RunSettings, RunStatus, EngineRow } from "@/contract/types";
 import { Icon, type IconName } from "@/lib/icons";
 import { Markdown } from "@/lib/markdown";
 import { openUrl, pickFolder } from "@/native/tauri";
@@ -10,7 +10,7 @@ import { Confirm } from "@/overlays/Confirm";
 import { useBackend } from "@/rpc/BackendProvider";
 import { CanvasFrame } from "./CanvasFrame";
 
-const TABS = ["My models", "Discover", "Routing", "Server log"] as const;
+const TABS = ["My models", "Runtime", "Discover", "Routing", "Server log"] as const;
 type Tab = (typeof TABS)[number];
 const CACHE = ["f16", "bf16", "q8_0", "q5_1", "q5_0", "q4_1", "q4_0", "iq4_nl", "f32"];
 const CTX = [2048, 4096, 8192, 16384, 32768, 65536, 131072, 262144];
@@ -52,6 +52,10 @@ export function ModelsCanvas({ sessionId }: { sessionId: string }) {
   useEffect(load, [load, tick]);
   useEffect(() => c.onEvent(e => {
     if (e.type === "models.status") setO(x => (x ? { ...x, status: e.status } : x));
+    if (e.type === "models.engine") {
+      setO(x => (x ? { ...x, engine: { ...x.engine, update: e.progress } } : x));
+      if (e.progress.state === "done") load();
+    }
     if (e.type === "models.download") {
       setO(x => (x ? { ...x, downloads: [...x.downloads.filter(d => d.id !== e.download.id), e.download] } : x));
       if (e.download.state === "done") load();
@@ -81,7 +85,8 @@ export function ModelsCanvas({ sessionId }: { sessionId: string }) {
         {err && <div className="tag r" role="alert" style={{ margin: "16px 28px 0" }}>{err}</div>}
         {tab === "My models" && o && (
           <div className="col models-col">
-            <Engine o={o} vram={vram} onStop={() => void stop()} onAutostart={on => void act(() => c.call("models.autostart", { on }).then(load))} />
+            <Engine o={o} vram={vram} onStop={() => void stop()} onAutostart={on => void act(() => c.call("models.autostart", { on }).then(load))}
+              onRuntimes={() => setTab("Runtime")} />
             {models.length === 0 && (
               <div className="mdl-empty">
                 <Icon name="box" size={22} />
@@ -104,7 +109,16 @@ export function ModelsCanvas({ sessionId }: { sessionId: string }) {
                         <b className="mdl-name">{m.name}</b>
                         {m.params && <span className="cx">{m.params}</span>}
                         {m.quant && <span className="cx">{m.quant}</span>}
-                        {m.vision && <span className="tag g">vision</span>}
+                        {m.vision && <span className="tag g" title={m.mmproj ? `image encoder: ${m.mmproj}` : undefined}>vision</span>}
+                        {m.visionMissing && (
+                          <button type="button" className="tag a" title="A vision model without its image encoder (mmproj): it cannot see images until it has one."
+                            onClick={e => { e.stopPropagation(); void act(() => c.call("models.vision", { path: m.path }).then(r => { if (!r.ok) setErr(r.note); load(); })); }}>
+                            <Icon name="download" size={12} /> get image encoder
+                          </button>
+                        )}
+                        {running && st.mmproj && st.vision === false && <span className="tag r" title={`The image encoder loaded but the model could not describe a test image: ${st.visionCheck ?? ""}`}>image check failed</span>}
+                        {running && st.mmproj && st.vision === true && <span className="tag g" title={st.visionCheck}>sees images</span>}
+                        {running && st.engine && <span className="cx" title={st.enginePath}>on {st.engine.toUpperCase()}</span>}
                       </span>
                       <span className="mono dim mdl-file" title={m.path}>{m.file}</span>
                       <span className="row wrap" style={{ gap: 6 }}>
@@ -125,6 +139,11 @@ export function ModelsCanvas({ sessionId }: { sessionId: string }) {
           </div>
         )}
         {tab === "Discover" && <Discover vram={vram} downloads={o?.downloads ?? []} act={act} onLocal={() => { setTab("My models"); load(); }} />}
+        {tab === "Runtime" && o && (
+          <div className="col models-col">
+            <Runtimes o={o} onUpdate={kind => void act(() => c.call("models.engineUpdate", { kind }).then(r => { if (!r.ok && r.note) setErr(r.note); load(); }))} />
+          </div>
+        )}
         {tab === "Routing" && <Routing />}
         {tab === "Server log" && <ServerLog st={st} />}
       </div>
@@ -137,16 +156,26 @@ export function ModelsCanvas({ sessionId }: { sessionId: string }) {
   );
 }
 
-function Engine({ o, vram, onStop, onAutostart }: { o: ModelsOverview; vram: number; onStop: () => void; onAutostart: (on: boolean) => void }) {
+function Engine({ o, vram, onStop, onAutostart, onRuntimes }: { o: ModelsOverview; vram: number; onStop: () => void; onAutostart: (on: boolean) => void; onRuntimes: () => void }) {
   const g = o.gpus[0];
   const st = o.status;
+  const e = o.engine;
+  const busy = !!e.update && ["checking", "downloading", "unpacking"].includes(e.update.state);
+  const active = e.engines?.find(r => r.active);
   return (
     <div className="mdl-engine">
       <div className="col" style={{ gap: 4, minWidth: 0 }}>
         <span className="label">Runtime</span>
-        {o.engine.found
-          ? <span className="row" style={{ gap: 8 }}><b>llama.cpp</b><span className="cx">{o.engine.version || "llama-server"}</span><span className="tag g">{o.engine.backend.toUpperCase()}</span></span>
-          : <span className="tag r">llama-server is missing from this install</span>}
+        {e.found
+          ? <span className="row wrap" style={{ gap: 8 }}><b>llama.cpp</b><span className="cx" title={e.path}>{active?.build ? `b${active.build}` : e.version || "llama-server"}</span><span className="tag g">{e.backend.toUpperCase()}</span>
+              {e.pref === "auto" || !e.pref ? <span className="muted" style={{ fontSize: 12 }}>switches automatically</span> : null}</span>
+          : <span className="tag a">{busy ? "Installing llama.cpp…" : "No llama.cpp runtime yet"}</span>}
+        <span className="row" style={{ gap: 8 }}>
+          <button type="button" className={`btn sm${e.updateAvailable || !e.found ? " pri" : ""}`} onClick={onRuntimes}>
+            <Icon name="cpu" size={13} /> {e.updateAvailable ? "Update available · Runtimes" : "Manage runtimes"}
+          </button>
+          {busy && <span className="muted" style={{ fontSize: 12 }}>{e.update?.state === "downloading" ? `${e.update.doneMb ?? 0} of ${e.update.totalMb ?? "?"} MB` : `${e.update?.state}…`}</span>}
+        </span>
       </div>
       <div className="col" style={{ gap: 6, flex: 1, minWidth: 180 }}>
         <span className="label">{g ? g.name : "No NVIDIA GPU found"}</span>
@@ -609,19 +638,19 @@ const ROLE: Record<string, [string, string, IconName]> = {
   summarize: ["Summarize", "Condenses long tool output and files", "book"],
   review: ["Review", "Reads a diff and points out problems", "eye"],
   extract: ["Extract", "Pulls names, paths and facts out of text", "doc"],
-  embed_code: ["Code search", "Finds code by meaning, not just by name", "search"],
+  embed_code: ["Search by meaning", "Finds files, notes and code by what they mean, not just their words", "search"],
   reason: ["Reason", "Thinks through a hard step with a larger model", "brain"],
   describe_image: ["Describe images", "Reads screenshots, photos and attached images", "image"],
 };
 /** The backends a role can go to, named for people. */
 const BACKEND: Record<string, string> = {
-  specialist: "Chat specialist", internal: "The cortex", extractive: "Built-in rules", embedder: "Code embedder",
-  graph: "Code graph", needle: "Needle 3", reasoner: "Reasoner", vision: "Vision specialist",
+  specialist: "Chat specialist", internal: "Main model", extractive: "Built-in rules", embedder: "Embedding model",
+  graph: "Project map", needle: "Needle (tiny local model)", reasoner: "Reasoner", vision: "Vision specialist",
 };
 const roleName = (r: string) => ROLE[r]?.[0] ?? r.replace(/_/g, " ").replace(/^./, x => x.toUpperCase());
 const backendName = (b: string) => BACKEND[b] ?? b;
 
-const HELPER: Record<string, string> = { chat: "Chat specialist", embed: "Code search", vision: "Vision", reasoner: "Reasoner", "voice-hear": "Speech recognition", "voice-speak": "Voice" };
+const HELPER: Record<string, string> = { chat: "Chat specialist", embed: "Search by meaning", vision: "Vision", reasoner: "Reasoner", "voice-hear": "Speech recognition", "voice-speak": "Voice" };
 
 /** Where the helper models run: the GPU broker puts the ones in demand on the GPU when it has room, the rest on the CPU. */
 function GpuPlacement({ tick }: { tick: number }) {
@@ -672,6 +701,8 @@ function Routing() {
   // Why a role is not served yet: its specialist server's own status (downloading, not running, no model).
   const [sp, setSp] = useState<Record<string, string>>({});
   useEffect(() => { void c.call("router.interaction", {}).then(r => setSp(r.specialists ?? {})).catch(() => {}); }, [c, tick]);
+  const bk = (rs as unknown as { backends?: Record<string, { up?: boolean }> } | null)?.backends ?? {};
+  const up = (b: string) => bk[b]?.up !== false;
   const roles = Object.entries(rs ?? {}).filter((e): e is [string, RouterRoleStatus] => Array.isArray((e[1] as RouterRoleStatus).order));
   if (err) return <div className="tag r" role="alert" style={{ margin: "16px 28px 0" }}>{err}</div>;
   if (!rs) return <div className="placeholder">Loading…</div>;
@@ -700,7 +731,8 @@ function Routing() {
               {steps.map((b, i) => (
                 <span key={b} className="row" style={{ gap: 6 }}>
                   {i > 0 && <Icon name="right" size={12} />}
-                  <span className={b === on ? "route-step on" : "route-step"} title={r.stats[b] ? `${r.stats[b].calls} calls, ${r.stats[b].fails} failed` : undefined}>{backendName(b)}</span>
+                  <span className={b === on ? "route-step on" : up(b) ? "route-step" : "route-step off"} style={up(b) ? undefined : { opacity: 0.45, textDecoration: "line-through" }}
+                    title={[up(b) ? "" : "not available on this computer right now; skipped", r.stats[b] ? `${r.stats[b].calls} calls, ${r.stats[b].fails} failed` : ""].filter(Boolean).join(" · ") || undefined}>{backendName(b)}</span>
                 </span>
               ))}
             </div>
@@ -719,6 +751,81 @@ function Routing() {
         );
       })}
       </div>
+    </div>
+  );
+}
+
+
+/** Models > Runtime: the llama.cpp engines on this computer and the optional ones, which runs models (or Auto),
+ *  and updates: a button only when a newer build is out. */
+function Runtimes({ o, onUpdate }: { o: ModelsOverview; onUpdate: (kind?: EngineKind) => void }) {
+  const c = useBackend();
+  const e = o.engine;
+  const u = e.update;
+  const busy = !!u && ["checking", "downloading", "unpacking"].includes(u.state);
+  const rows = e.engines ?? [];
+  const installed = rows.filter(r => r.installed), optional = rows.filter(r => !r.installed);
+  const [checking, setChecking] = useState(false);
+  const recheck = () => { setChecking(true); void c.call("models.engineCheck", {}).catch(() => {}).finally(() => setChecking(false)); };
+  const ago = e.checked ? Math.round((Date.now() / 1000 - e.checked) / 60) : null;
+  const row = (r: EngineRow) => (
+    <div key={r.kind} className="li" style={{ alignItems: "center", gap: 10 }}>
+      <Icon name={r.kind === "cpu" ? "cpu" : "zap"} size={16} />
+      <div className="t" style={{ minWidth: 0, flex: 1 }}>
+        <div className="row wrap" style={{ gap: 8 }}>
+          <b>{r.label}</b>
+          {r.installed && <span className="cx" title={r.path}>{r.build ? `b${r.build}` : r.version || "installed"}</span>}
+          {r.running ? <span className="tag g">running the model</span> : r.active ? <span className="tag g">used now</span> : null}
+          {r.default && !r.installed && <span className="tag a">needed on this computer</span>}
+          {r.failedAt ? <span className="tag r" title="It failed to start a model, so Auto passes it over for a day.">failed recently</span> : null}
+        </div>
+        <div className="muted" style={{ fontSize: 12 }}>
+          {r.installed ? (r.updateAvailable ? `${r.latest} is out` : r.latest ? "up to date" : "installed") : r.latest ? `newest build ${r.latest}` : "not installed"}
+          {r.installed && r.path ? <span className="mono dim"> · {r.path}</span> : null}
+        </div>
+      </div>
+      {r.installed
+        ? r.updateAvailable && <button type="button" className="btn sm pri" disabled={busy} onClick={() => onUpdate(r.kind)}><Icon name="download" size={13} /> Update to {r.latest}</button>
+        : <button type="button" className={`btn sm${r.default ? " pri" : ""}`} disabled={busy} onClick={() => onUpdate(r.kind)}><Icon name="download" size={13} /> Install</button>}
+    </div>
+  );
+  return (
+    <div className="col" style={{ gap: 18 }}>
+      <div className="row wrap" style={{ gap: 12, justifyContent: "space-between" }}>
+        <span className="muted" style={{ fontSize: 12.5 }}>
+          llama.cpp runs the models. {e.hardware ? `This computer: ${e.hardware}.` : ""} The NVIDIA and CPU runtimes are installed by default; the others when you ask.
+        </span>
+        <label className="row" style={{ gap: 6, fontSize: 12.5 }} title="Auto uses the GPU runtime this computer can run, the CPU runtime for CPU-only models, and switches when a runtime fails to start a model.">
+          <span className="muted">Runs models with</span>
+          <select className="field sm" value={e.pref ?? "auto"} aria-label="Which llama.cpp runtime runs models"
+            onChange={ev => void c.call("models.enginePref", { pref: ev.target.value as EngineKind | "auto" })}>
+            <option value="auto">Auto (switch by GPU and model)</option>
+            {installed.map(r => <option key={r.kind} value={r.kind}>{r.label}</option>)}
+          </select>
+        </label>
+      </div>
+      {busy && (
+        <div className="tag a" role="status">
+          {u!.state === "checking" ? `Finding the newest ${u!.kind ?? ""} build…` : u!.state === "unpacking" ? `Unpacking ${u!.kind ?? ""}…`
+            : `Downloading ${u!.file ?? ""} · ${u!.doneMb ?? 0} of ${u!.totalMb ?? "?"} MB`}
+        </div>
+      )}
+      {u?.state === "error" && <span className="tag r" style={{ whiteSpace: "normal" }}>The last install did not finish: {u.error}</span>}
+      <div className="col" style={{ gap: 8 }}>
+        <span className="label">Installed</span>
+        <div className="list">{installed.length ? installed.map(row) : <div className="li muted">No runtime yet.</div>}</div>
+      </div>
+      {optional.length > 0 && (
+        <div className="col" style={{ gap: 8 }}>
+          <span className="label">Optional</span>
+          <div className="list">{optional.map(row)}</div>
+        </div>
+      )}
+      <span className="row wrap" style={{ gap: 8, fontSize: 12 }}>
+        <span className="muted">{ago !== null ? `Checked for updates ${ago < 1 ? "just now" : `${ago} min ago`}.` : "Not checked for updates yet."}</span>
+        <button type="button" className="linkish" disabled={checking} onClick={recheck}>{checking ? "checking…" : "check now"}</button>
+        {e.checkError && <span className="muted" title={e.checkError}>(could not reach GitHub)</span>}
+      </span>
     </div>
   );
 }

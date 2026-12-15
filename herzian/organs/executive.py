@@ -33,7 +33,9 @@ class Goals:
         for c in self.objective.criteria:
             if c.command in ("pytest", "tests", ""):
                 run = final or ws.run_tests()
-                c.last = "pass" if (not run.failed and not run.timed_out and run.passed) else "fail"
+                c.last = "pass" if (run.ok and run.passed) else "fail"
+            elif c.command == "syntax" or c.command.startswith("check:"):
+                continue                       # verification's own records, not shell commands
             else:
                 try:
                     r = subprocess.run(c.command, cwd=ws.root, shell=True, capture_output=True,

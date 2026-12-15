@@ -16,6 +16,22 @@ import { MicButton, VoiceModeButton } from "@/voice/VoiceButtons";
 export const MODES: [PermissionMode, string, IconName][] = [["plan", "Plan", "eye"], ["default", "Ask first", "shield"], ["accept-edits", "Accept edits", "check"], ["auto", "Auto", "sparkles"]];
 
 /** The composer. On a session it sends to that session; `variant="new"` is the new-session hero's: its own chips, Start, and `onSubmit` takes the text. */
+/** A send error in words a person can act on, not the backend's raw message. */
+export function friendly(e: unknown): string {
+  const m = (e instanceof Error ? e.message : String(e ?? "")).replace(/^(Not sent:\s*|Error:\s*)/i, "").trim();
+  if (/websocket|not connected|connection (closed|lost)|ECONNREFUSED|failed to fetch/i.test(m))
+    return "Herzian Code's backend is not reachable right now. It reconnects on its own; try again in a moment.";
+  if (/no cortex|no model|cortex is not reachable|llama-server|connection refused.*80\d\d/i.test(m))
+    return "No model is answering. Load one in Models (or pick another model at the top), then send again.";
+  if (/timed? ?out/i.test(m)) return "The model took too long to answer. Try again, or pick a faster model.";
+  const notFolder = /^(.+?) is not a folder$/.exec(m);
+  if (notFolder) {
+    const name = notFolder[1].split(/[\\/]/).filter(Boolean).pop() ?? notFolder[1];
+    return `The folder “${name}” could not be found. It may have been moved or renamed: pick it again, or choose “No folder” to just chat.`;
+  }
+  return m || "Something went wrong.";
+}
+
 export function Composer({ sessionId, mode, placeholder = "Answer Alpha, or tell it what to do next", onSubmit, onMode, variant = "session", chips, blocked, blockedAction }: {
   sessionId?: string; mode: PermissionMode; placeholder?: string;
   /** May return a promise: if it rejects, the text comes back and the reason shows. */
@@ -95,7 +111,7 @@ export function Composer({ sessionId, mode, placeholder = "Answer Alpha, or tell
     void Promise.resolve(sent).catch((e: unknown) => {
       setText(cur => cur || text);
       if (!useUi.getState().attachments.length) setUi({ attachments: files });
-      setFailed(`Not sent: ${e instanceof Error ? e.message : String(e)}`);
+      setFailed(friendly(e));
     });
   };
 
@@ -122,7 +138,15 @@ export function Composer({ sessionId, mode, placeholder = "Answer Alpha, or tell
       {uploading > 0 && <div className="muted" role="status" style={{ fontSize: 12 }}>Attaching {uploading} {uploading === 1 ? "file" : "files"}…</div>}
       <input ref={fileInput} type="file" multiple hidden aria-label="Choose files to attach"
         onChange={e => { const f = Array.from(e.currentTarget.files ?? []); e.currentTarget.value = ""; void upload(f); }} />
-      {failed && <div className="tag r" role="alert">{failed}</div>}
+      {failed && (
+        <div className="send-error" role="alert" style={{ display: "flex", gap: 10, alignItems: "flex-start", padding: "8px 12px", borderRadius: 10,
+          background: "color-mix(in srgb, var(--red, #e5484d) 12%, transparent)", border: "1px solid color-mix(in srgb, var(--red, #e5484d) 35%, transparent)", fontSize: 13 }}>
+          <Icon name="alert" size={15} style={{ marginTop: 2, flex: "none" }} />
+          <span className="col grow" style={{ gap: 2 }}><b>Your message was not sent</b><span style={{ whiteSpace: "normal" }}>{failed}</span>
+            <span className="muted" style={{ fontSize: 12 }}>Your text is back in the box: fix this and press Send again.</span></span>
+          <button type="button" className="ib sm" aria-label="Dismiss" onClick={() => setFailed(null)}><Icon name="x" size={13} /></button>
+        </div>
+      )}
       {blocked && <div className="row muted" style={{ fontSize: 12, gap: 10 }}>{blocked}{blockedAction}</div>}
       <textarea ref={box} aria-label={isNew ? "Objective" : "Message Alpha"} placeholder={placeholder} value={text}
         onChange={e => setText(e.target.value)}

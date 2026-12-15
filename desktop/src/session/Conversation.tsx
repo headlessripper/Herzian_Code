@@ -102,7 +102,7 @@ export function Conversation({ session, footer, onScrolled }: { session: Session
             <span className="av"><HerzianMark size="70%" /></span>
             <div className="mb">
               <div className="who"><b>Alpha</b></div>
-              <LiveReply text={live.text} thinking={live.thinking} />
+              <LiveReply text={live.text} thinking={live.thinking} activity={live.activity} />
               {footer}
             </div>
           </div>

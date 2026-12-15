@@ -82,7 +82,7 @@ const paneLabel = (p: PaneId) => ({ terminal: "Terminal", changes: "Changes", br
 const BOARDS: [string, Board, [string, string, string]][] = [
   ["Main", {}, ["Make the CSV importer accept quoted newlines without breaking the public API", "fix the tokenizer's quote state", "2 specialists out"]],
   ["MainPaper", { theme: "paper" }, ["Quoted fields with newlines in them split into two rows. Fix it, and don't change the public API.", "Ask first", "plan 4/7"]],
-  ["Empty", { route: "new" }, ["What should I work on?", "Projects on this PC", "remembered for this project"]],
+  ["Empty", { route: "new" }, ["What should I work on?", "Projects on this PC", "Open a folder"]],
   ["EmptyTide", { route: "new", theme: "tide" }, ["Done when: tests pass", "from GitHub, into a folder here", "Themes"]],
   ["Agents", { route: "agents" }, ["The team", "Resting ground", "Holds the mission. Sent out two questions and reads what comes back."]],
   ["Memory", { route: "memory", then: async () => {

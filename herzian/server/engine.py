@@ -59,6 +59,7 @@ class Engine:
         self._lock = threading.RLock()
         self._outcome = "assisted"
         self.cycles: deque[dict] = deque(maxlen=CYCLES_KEPT)
+        self._index = None                          # (observation count, ids, texts, persons, unit matrix, rows)
         self.last_sleep: dict | None = None
 
     # ---- life ---------------------------------------------------------------------------------
@@ -103,6 +104,65 @@ class Engine:
                     "SELECT content FROM observations WHERE COALESCE(person, '') = ?", (person,))}
                 mems = [m for m in mems if m in mine]
             return {"concepts": [c.name for c in r.concepts[:RECALL_CONCEPTS]], "memories": mems[:RECALL_MEMORIES]}
+
+    def _rows(self):
+        """Every memory with its embedding as one unit matrix, rebuilt only when the store changed (fast recall)."""
+        import numpy as np
+        st = self.mind.storage
+        n = st.conn.execute("SELECT COUNT(*), COALESCE(MAX(id), 0) FROM observations").fetchone()
+        key = (int(n[0]), int(n[1]))
+        if self._index is not None and self._index[0] == key:
+            return self._index
+        rows = [r for r in st.observations_with_meta() if r.embedding is not None]
+        persons = {int(r[0]): (r[1] or "") for r in st.conn.execute("SELECT id, COALESCE(person, '') FROM observations")} \
+            if "person" in [c[1] for c in st.conn.execute("PRAGMA table_info(observations)")] else {}
+        if rows:
+            M = np.vstack([np.asarray(r.embedding, dtype=np.float32) for r in rows])
+            nrm = np.linalg.norm(M, axis=1)
+            nrm[nrm == 0] = 1.0
+            M = M / nrm[:, None]
+        else:
+            M = np.zeros((0, 1), dtype=np.float32)
+        self._index = (key, rows, persons, M)
+        return self._index
+
+    def hybrid(self, text: str, person: str | None = None, k: int | None = None) -> list[tuple[str, float]]:
+        """Alpha's fused recall (Memory_Drive's MemoryController weights): what is similar, what is linked, what is
+        recent, over one cached matrix. [(memory, score)], best first; only memories at least RECALL_MIN_SIM alike."""
+        import numpy as np
+        with self._lock:
+            if self.mind is None or not (text or "").strip():
+                return []
+            try:
+                from Memory_Drive.Engine.memory_engine import W_ACT, W_REC, W_SEM
+                from Memory_Drive.Episodic.forgetting import ForgettingCurve
+                _, rows, persons, M = self._rows()
+                if not rows:
+                    return []
+                q = np.asarray(self.mind.embedder.embed(text), dtype=np.float32)
+                qn = float(np.linalg.norm(q)) or 1.0
+                if M.shape[1] != q.shape[0]:
+                    return []
+                sem = np.clip(M @ (q / qn), 0.0, 1.0)
+                act_rank = {c: 1.0 / (1.0 + i) for i, c in enumerate(self.mind.recall(text, reinforce=False).observations)}
+                fc, now = ForgettingCurve(), time.time()
+                out = []
+                for i, r in enumerate(rows):
+                    if sem[i] < float(RECALL_MIN_SIM):
+                        continue
+                    if person is not None and persons.get(int(r.id), "") != person:
+                        continue
+                    try:
+                        rec = float(fc.retention(r.strength, r.last_accessed, now))
+                    except Exception:
+                        rec = 0.0
+                    out.append((r.content, float(W_SEM) * float(sem[i]) + float(W_ACT) * act_rank.get(r.content, 0.0)
+                                + float(W_REC) * rec))
+                out.sort(key=lambda x: -x[1])
+                return out[:int(k or RECALL_MEMORIES * 2)]
+            except Exception as e:
+                log.warning("hybrid recall failed, graph recall only: %s", e)
+                return []
 
     def guidance(self, objective: str, project: str, person: str | None = None) -> str:
         r = self.recall(f"{project} {objective}", person)

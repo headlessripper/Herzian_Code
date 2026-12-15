@@ -55,6 +55,24 @@ class NoBackend(RuntimeError):
     pass
 
 
+def error_text(e: Exception) -> str:
+    """An exception in words, with an HTTP error's body (llama-server says why: no mmproj, context too small)."""
+    resp = getattr(e, "response", None)
+    if resp is not None:
+        try:
+            body = resp.text
+        except Exception:
+            body = ""
+        try:
+            data = resp.json()
+            err = data.get("error") if isinstance(data, dict) else None
+            body = (err.get("message") if isinstance(err, dict) else err) or body
+        except Exception:
+            pass
+        return f"HTTP {getattr(resp, 'status_code', '?')}: {str(body).strip()[:400]}"
+    return f"{type(e).__name__}: {e}"[:400]
+
+
 class ModelRouter:
     def __init__(self, backends: dict[str, Backend], stats_path: str | None = None):
         self.backends = backends
@@ -64,6 +82,8 @@ class ModelRouter:
         self._n = 0
         self.last: dict[str, dict] = {}        # role -> the backend and verdict of its latest result
         self.on_use = None                     # (backend name, ms): every successful call, heard by the GPU broker
+        self.errors: dict[str, str] = {}       # role -> the latest failure, with the server's own words
+        self.scheduler = None                  # the specialist dependency scheduler (specialist_deps.py), once built
 
     def order(self, role: str) -> list[str]:
         cap, names = ROLES[role]
@@ -90,17 +110,30 @@ class ModelRouter:
         return (q * (1 - fail) + float(ORDER_WEIGHT) * (n - rank) / max(n, 1)
                 - float(COST_WEIGHT) * s.get("cost", 0.0) - float(LATENCY_WEIGHT) * s.get("ms", 0.0) / 1000)
 
+    def refresh(self, role: str) -> None:
+        """Forget cached health for the backends that serve `role`, so the next look probes them again."""
+        for b in self.backends.values():
+            if self._serves(role, b) and hasattr(b, "_ok"):
+                try:
+                    with b._lock:
+                        b._ok = (0.0, False)
+                except Exception:
+                    pass
+
     def pick(self, role: str) -> Backend | None:
         """The backend the next call for this role goes to."""
         c = self.candidates(role)
         return c[0] if c else None
 
-    def _record(self, role: str, b: Backend, ok: bool, ms: float, verdict: Verdict | None = None) -> None:
+    def _record(self, role: str, b: Backend, ok: bool, ms: float, verdict: Verdict | None = None, error: str = "") -> None:
         with self._lock:
             k = f"{role}|{b.name}"
             s = self.stats.setdefault(k, {"calls": 0, "fails": 0, "ms": 0.0, "model": b.model_id})
             s["calls"] += 1
             s["fails"] += 0 if ok else 1
+            if error:                                       # why it failed, for the Models page (never just a count)
+                s["lastError"] = error[:500]
+                s["lastErrorAt"] = time.time()
             s["ms"] = round(s["ms"] + (ms - s["ms"]) / s["calls"], 1)       # running mean latency
             s["model"] = b.model_id
             if verdict is not None:
@@ -135,8 +168,10 @@ class ModelRouter:
             try:
                 out = fn(b)
             except Exception as e:
-                self._record(role, b, False, (time.monotonic() - t) * 1000)
-                errors.append(f"{b.name}: {e}")
+                why = error_text(e)
+                self._record(role, b, False, (time.monotonic() - t) * 1000, error=why)
+                errors.append(f"{b.name}: {why}")
+                self.errors[role] = f"{b.name}: {why}"
                 continue
             ms = (time.monotonic() - t) * 1000
             v = judge(role, request, out, b.where, ms) if request is not None else None

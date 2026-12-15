@@ -17,7 +17,7 @@ def main() -> int:
             print("have", p.file)
             continue
         print(f"downloading {p.file} ({p.size / 1e6:.0f} MB)", flush=True)
-        fetch(p, MODELS_DIR, lambda n, p=p: print(f"  {n * 100 // p.size}%", end="", flush=True))
+        fetch(p, MODELS_DIR, lambda n, p=p: print(f"\r  {n * 100 // p.size}%", end="", flush=True))
         print()
     return 0
 

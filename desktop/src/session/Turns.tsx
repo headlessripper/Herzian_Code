@@ -34,7 +34,7 @@ export function Thinking({ text }: { text: string }) {
 
 /** The reply the model is writing now: its thinking unfolds live (open while it thinks, folded once it answers),
  * then the answer streams in under it. The finished turn replaces this. */
-export function LiveReply({ text, thinking }: { text: string; thinking: string }) {
+export function LiveReply({ text, thinking, activity }: { text: string; thinking: string; activity?: string }) {
   const answering = text.trim().length > 0;
   const words = thinking.trim() ? thinking.trim().split(/\s+/).length : 0;
   const body = useRef<HTMLDivElement>(null);
@@ -44,14 +44,14 @@ export function LiveReply({ text, thinking }: { text: string; thinking: string }
       {thinking.trim() && (
         <details className="thinking live" open={!answering}>
           <summary>
-            <Icon name="brain" size={13} /> {answering ? "Thought process" : <span className="shimmer">Thinking</span>}
+            <Icon name="brain" size={13} /> {answering ? "Thought process" : <span className="shimmer">{activity && activity !== "Writing the reply" ? activity : "Thinking"}</span>}
             <span className="dim">· {words.toLocaleString()} words</span>
           </summary>
           <div className="thinking-body" ref={body}><Markdown text={thinking} className="md" /></div>
         </details>
       )}
       {answering ? <div className="live-text"><Rich text={text} /><span className="caret" aria-hidden /></div>
-        : !thinking.trim() && <div className="live-wait"><span className="shimmer">Writing</span><span className="dots" aria-hidden><i /><i /><i /></span></div>}
+        : !thinking.trim() && <div className="live-wait" aria-label={activity || "Working"}><span className="shimmer">{activity || "Getting started"}</span><span className="dots" aria-hidden><i /><i /><i /></span></div>}
     </div>
   );
 }

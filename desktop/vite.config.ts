@@ -13,5 +13,7 @@ export default defineConfig({
     css: false,
     globals: true,
     include: ["src/**/*.test.{ts,tsx}", "mock/**/*.test.{ts,tsx}"],
+    // Node 25+ has its own localStorage, which shadows jsdom's and breaks every persistence test.
+    poolOptions: { forks: { execArgv: ["--no-experimental-webstorage"] }, threads: { execArgv: ["--no-experimental-webstorage"] } },
   },
 });

@@ -65,7 +65,7 @@ export function NewSession() {
   const below = (el: HTMLElement) => { const r = el.getBoundingClientRect(); return { left: r.left, top: r.bottom + 6 }; };
   const setProjectMenu = (v: boolean) => setProjectMenuAt(v ? projectMenu : null);
   const [filter, setFilter] = useState<Filter>("all");
-  const chosen = project ?? projects[0]?.path ?? "";
+  const chosen = project ?? "";      // no folder unless one is picked: a conversation needs none
   const chosenName = chosen ? base(chosen) : "";
   const usable = cortexes.filter(x => x.available !== false);
   const cortex = usable.find(x => x.id === defaults["code.defaultCortex"]) ?? usable[0];
@@ -105,8 +105,7 @@ export function NewSession() {
   const blocked = !cortex ? "No cortex is reachable: load a model in Models, or switch to another cortex" : null;
   const start = async (objective: string, attachments: string[] = []) => {
     if (blocked) throw new Error(blocked);
-    const project = chosen || await addFolder();
-    if (!project) throw new Error("Pick the folder to work in first");
+    const project = chosen;            // "" = no folder: the backend gives the conversation a scratch folder
     const { id } = await c.call("session.create", { objective, project, cortexId: cortex.id, mode, ...(constraints.length ? { constraints } : {}), ...(attachments.length ? { attachments } : {}) });
     go({ view: "session", id });
   };
@@ -120,10 +119,11 @@ export function NewSession() {
     <>
       <span style={{ position: "relative" }}>
         <button type="button" className="chip on" aria-label={`Choose project: ${chosenName || "none"}`} aria-expanded={!!projectMenu} onClick={e => setProjectMenuAt(projectMenu ? null : below(e.currentTarget))}>
-          <Icon name="folder" size={14} /> {chosenName || "No project"} <Icon name="down" size={12} />
+          <Icon name="folder" size={14} /> {chosenName || "No folder"} <Icon name="down" size={12} />
         </button>
         {projectMenu && (
           <div className="menu" role="menu" style={projectMenu}>
+            <button type="button" role="menuitem" onClick={() => { setProject(""); setProjectMenu(false); }}><Icon name="chat" size={14} /> No folder (just chat)</button>
             {projects.map(p => (
               <button key={p.path} type="button" role="menuitem" title={p.path} onClick={() => { setProject(p.path); setProjectMenu(false); }}><Icon name="folder" size={14} /> {p.name}</button>
             ))}
@@ -171,7 +171,7 @@ export function NewSession() {
             <Composer variant="new" mode={mode} chips={chips} onSubmit={(t, files) => start(t, files)} blocked={blocked}
               blockedAction={!cortex ? <button type="button" className="btn sm pri" onClick={() => go({ view: "models", sessionId: "" })}><Icon name="play" size={13} /> Load a model</button> : undefined}
               placeholder={chosen ? "Describe the outcome. I'll keep it as the mission and check every step against it."
-                : "Describe the outcome; you pick the folder when you start."} />
+                : "Ask anything or describe what you want done. A folder is optional: pick one now or later."} />
             {folderErr && <span className="tag r" role="alert" style={{ whiteSpace: "normal" }}>{folderErr}</span>}
             {constraints.length > 0 && (
               <div className="row wrap" aria-label="Constraints">
